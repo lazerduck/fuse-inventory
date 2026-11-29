@@ -144,6 +144,14 @@ anonymous-access setting. API keys use their assigned roles; tool discovery and
 execution both enforce those permissions. Generic inventory readers additionally
 check the permission for the requested entity type.
 
+Use `inventory_list_applications` to find the application and instance IDs, then
+call `inventory_get_instance_access` with `applicationId` and `instanceId`.
+It returns each visible SQL account or Azure Service Bus managed identity dependency
+with its expected access, the latest stored observation, its status and the time of the check.
+The tool requires `application:read`. The caller's roles determine visibility of each
+principal, target, integration and its review evidence. An empty `rows` array means
+the instance has no supported dependencies visible to the caller.
+
 Secret creation and account creation are separate operations:
 
 1. Use `inventory_list_secret_providers` to find a Key Vault provider and its

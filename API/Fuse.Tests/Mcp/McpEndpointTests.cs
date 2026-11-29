@@ -19,7 +19,7 @@ namespace Fuse.Tests.Mcp;
 
 [Collection("ApiAuthCollection")]
 [Trait("Category", "Integration")]
-public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
+public sealed partial class McpEndpointTests(ApiIntegrationFixture fixture)
 {
     [Fact]
     public async Task Endpoint_IsHiddenWhenDisabled_AndRequiresAuthenticationWhenEnabled()
@@ -47,10 +47,9 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
         Assert.False(new Fuse.Core.Models.AppSettings().McpServerEnabled);
     }
 
-    [Fact]
-    public async Task AuthenticatedClient_CanInitializeAndDiscoverTools()
+    private async Task<HttpClient> CreateAdminMcpClient()
     {
-        using var client = fixture.CreateUnauthenticatedHttpClient();
+        var client = fixture.CreateUnauthenticatedHttpClient();
         var state = await client.GetFromJsonAsync<JsonElement>("/api/security/state");
         if (state.GetProperty("requiresSetup").GetBoolean())
         {
@@ -70,7 +69,13 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        return client;
+    }
 
+    [Fact]
+    public async Task AuthenticatedClient_CanInitializeAndDiscoverTools()
+    {
+        using var client = await CreateAdminMcpClient();
         var store = fixture.Services.GetRequiredService<IFuseStore>();
         try
         {
@@ -338,12 +343,14 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
     }
 
     private static string[] ToolNames(string response)
+        => McpMessage(response).GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+
+    private static JsonElement McpMessage(string response)
     {
         var json = response.TrimStart().StartsWith("{") ? response
             : string.Join("\n", response.Split('\n').Where(line => line.StartsWith("data: ")).Select(line => line[6..]));
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
-            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+        return JsonSerializer.Deserialize<JsonElement>(json);
     }
 
     private static async Task<string> SendMcpAsync(HttpClient client, int id, string method, object parameters)

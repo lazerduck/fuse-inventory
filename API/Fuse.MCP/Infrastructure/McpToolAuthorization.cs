@@ -21,14 +21,19 @@ public sealed class McpToolAuthorization(
             throw new McpException($"The caller requires the '{permissionKey}' permission.");
     }
 
+    internal Func<string, bool> RequireOnSnapshot(string permissionKey, Snapshot snapshot)
+    {
+        var can = ExplicitRoleGrants.For(contextAccessor.HttpContext?.User, snapshot.SecurityContext, requireAllRoles: true);
+        if (!can(permissionKey)) throw new McpException($"The caller requires the '{permissionKey}' permission.");
+        return can;
+    }
+
     public async Task<bool> HasPermissionAsync(ClaimsPrincipal user, string permissionKey, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (user.Identity?.IsAuthenticated != true) return false;
 
-        if (string.Equals(user.FindFirst(FuseAuthenticationClaims.IsAdmin)?.Value,
-                bool.TrueString, StringComparison.OrdinalIgnoreCase))
-            return true;
+        if (FuseAuthenticationClaims.IsAdministrator(user)) return true;
 
         var descriptor = permissionCatalogs
             .Select(c => c.TryGetPermissionDescriptor(permissionKey))
@@ -36,11 +41,7 @@ public sealed class McpToolAuthorization(
         if (descriptor is null)
             throw new McpException($"The MCP tool is configured with unknown permission '{permissionKey}'.");
 
-        var roleIds = user.FindAll(FuseAuthenticationClaims.RoleId)
-            .Select(c => Guid.TryParse(c.Value, out var id) ? id : (Guid?)null)
-            .Where(id => id.HasValue)
-            .Select(id => id!.Value)
-            .ToList();
+        var roleIds = FuseAuthenticationClaims.GetRoleIds(user);
         if (roleIds.Count == 0)
             return false;
 
