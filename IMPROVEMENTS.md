@@ -4,7 +4,7 @@ The November sweep combines browser observations and source review. The original
 
 ## November application sweep
 
-The browser sweep opened 37 routes at desktop and phone widths in a populated SQL and Service Bus lab. It covered the dashboard, inventory lists and editors, read-only documentation, graph and insights, integrations, roles, settings and logs. Source review also covered snapshot storage, import/export, deletion, device reporting and Scrum Poker. Provider-specific write operations and release installation were outside the live sweep.
+On 29 November 2026 the browser sweep opened 53 distinct views at desktop and phone widths in a populated SQL and Service Bus lab. It covered the dashboard, inventory lists and editors, read-only records, graph and insights, all integration landing pages, roles, settings, logs and Scrum Poker. Source review also covered snapshot storage, import/export, deletion and device reporting. Provider-specific writes and release installation were outside the live sweep.
 
 The first fixes protect saved account targets during edits, identify references that block environment deletion, align dashboard documentation counts with the detailed report, restore cleared Home filters and make mobile deep links open with their content accessible. The configuration screen now lists what the inventory export contains.
 
