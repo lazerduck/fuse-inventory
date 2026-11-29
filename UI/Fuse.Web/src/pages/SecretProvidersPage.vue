@@ -51,7 +51,7 @@
           </q-input>
         </div>
       </q-card-section>
-      <q-table flat :rows="visibleProviders" :columns="columns" :filter="filter" row-key="id" :loading="isLoading" :pagination="pagination" @update:pagination="Object.assign(pagination, $event)">
+      <q-table flat :rows="linkedConnections" :columns="columns" :filter="pageLink.connectionId ? '' : filter" row-key="id" :loading="isLoading" :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)">
         <template #body-cell-name="props">
           <q-td :props="props"><div class="text-weight-medium">{{ props.row.name }}</div><div class="text-caption text-grey-7">{{ props.row.vaultUri }}</div></q-td>
         </template>
@@ -113,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { computed, ref, reactive, watch } from 'vue'
 import AzureProfilePanel from '../components/secretProvider/AzureProfilePanel.vue'
 import { useRouter } from 'vue-router'
@@ -260,6 +261,16 @@ function confirmDelete(provider: SecretProviderResponse) {
 function openExplorer(provider: SecretProviderResponse) {
   if (provider.id) router.push({ name: isAppConfiguration(provider) ? 'appConfigExplorer' : 'keyVaultExplorer', params: { id: provider.id } })
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+watch(() => pageLink.connectionKind, kind => {
+  if (kind === 'appconfiguration' || kind === 'keyvault') activeKind.value = kind === 'appconfiguration' ? 'AppConfiguration' : 'KeyVault'
+}, { immediate: true })
+const linkedConnections = useIntegrationPageLink(pageLink, visibleProviders,
+  () => fuseStore.hasPermission('secretproviders:read') && canCreate.value, provider => {
+    activeKind.value = provider === 'appconfiguration' ? 'AppConfiguration' : 'KeyVault'
+    openCreateDialog()
+  })
 </script>
 
 <style scoped>

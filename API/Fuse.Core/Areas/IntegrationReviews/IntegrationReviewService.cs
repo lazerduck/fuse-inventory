@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Fuse.Core.Areas.IntegrationReviews;
 
-public sealed class IntegrationReviewService(IFuseStore store, IEnumerable<IIntegrationReviewProvider> providers,
+public sealed partial class IntegrationReviewService(IFuseStore store, IEnumerable<IIntegrationReviewProvider> providers,
     IAuditService audit, ICurrentUser user, ILogger<IntegrationReviewService> logger)
 {
     public IReadOnlyDictionary<string, IIntegrationReviewProvider> Providers { get; } = providers.ToDictionary(p => p.Provider, StringComparer.Ordinal);
@@ -30,21 +30,25 @@ public sealed class IntegrationReviewService(IFuseStore store, IEnumerable<IInte
                 result = Result<ReviewDefinition>.Failure(error);
                 return s;
             }
-            var input = command.Input;
-            // Only keep observations when the service, account, check and expectation still match.
-            var scope = ReviewSources.Scope(s, input);
-            var retain = existing is not null && existing.ScopeFingerprint == scope && existing.Input with { Fields = input.Fields } == input
-                && existing.Input.Fields.Count == input.Fields.Count && input.Fields.All(pair =>
-                    existing.Input.Fields.TryGetValue(pair.Key, out var value) && pair.Value == value);
-            var row = new ReviewDefinition(id ?? Guid.NewGuid(), Guid.NewGuid(), command.Name.Trim(), input,
-                command.RefreshMinutes, (command.ApplicationInstanceIds ?? []).Distinct().ToArray(),
-                retain ? existing!.LastAttempt : null, retain ? existing!.LastVerified : null, retain ? existing!.History : [], scope);
+            var row = BuildReview(s, command, existing);
             result = Result<ReviewDefinition>.Success(row);
             return s with { IntegrationReviews = existing is null ? [.. s.IntegrationReviews, row]
                 : s.IntegrationReviews.Select(r => r.Id == id ? row : r).ToArray() };
         }, ct);
         if (result.IsSuccess) await Log(id.HasValue ? AuditAction.IntegrationReviewUpdated : AuditAction.IntegrationReviewCreated, result.Value!, ct);
         return result;
+    }
+
+    private static ReviewDefinition BuildReview(Snapshot s, SaveReview command, ReviewDefinition? existing = null)
+    {
+        var input = command.Input;
+        var scope = ReviewSources.Scope(s, input);
+        var retain = existing is not null && existing.ScopeFingerprint == scope && existing.Input with { Fields = input.Fields } == input
+            && existing.Input.Fields.Count == input.Fields.Count && input.Fields.All(pair =>
+                existing.Input.Fields.TryGetValue(pair.Key, out var value) && pair.Value == value);
+        return new(existing?.Id ?? Guid.NewGuid(), Guid.NewGuid(), command.Name.Trim(), input,
+            command.RefreshMinutes, (command.ApplicationInstanceIds ?? []).Distinct().ToArray(),
+            retain ? existing!.LastAttempt : null, retain ? existing!.LastVerified : null, retain ? existing!.History : [], scope);
     }
 
     private string? Validate(Snapshot s, SaveReview command, ReviewDefinition? existing)
@@ -96,11 +100,13 @@ public sealed class IntegrationReviewService(IFuseStore store, IEnumerable<IInte
         return result;
     }
 
-    public async Task<Result<ReviewDefinition>> RefreshAsync(Guid id, CancellationToken ct)
+    public Task<Result<ReviewDefinition>> RefreshAsync(Guid id, CancellationToken ct) => RefreshAsync(id, ct, null);
+
+    private async Task<Result<ReviewDefinition>> RefreshAsync(Guid id, CancellationToken ct, Func<Snapshot, ReviewDefinition, bool>? stillInScope)
     {
         var snapshot = await store.GetAsync(ct);
         var row = snapshot.IntegrationReviews.FirstOrDefault(review => review.Id == id);
-        if (row is null) return Result<ReviewDefinition>.Failure(Missing, ErrorType.NotFound);
+        if (row is null || stillInScope?.Invoke(snapshot, row) == false) return Result<ReviewDefinition>.Failure(Missing, ErrorType.NotFound);
         var started = DateTimeOffset.UtcNow;
         var source = ReviewSources.Find(snapshot, row.Input);
         var evidence = new ReviewEvidence(ReviewStatus.Unknown, "The saved connection or account is unavailable.", []);
@@ -130,7 +136,7 @@ public sealed class IntegrationReviewService(IFuseStore store, IEnumerable<IInte
         await store.UpdateAsync(s =>
         {
             var current = s.IntegrationReviews.FirstOrDefault(review => review.Id == id);
-            if (current?.Revision != row.Revision || ReviewSources.Find(s, row.Input) != source
+            if (current?.Revision != row.Revision || stillInScope?.Invoke(s, current) == false || ReviewSources.Find(s, row.Input) != source
                 || ReviewSources.Scope(s, row.Input) != ReviewSources.Scope(snapshot, row.Input)) return s;
             if (current.LastAttempt?.CheckedAt >= started)
             {

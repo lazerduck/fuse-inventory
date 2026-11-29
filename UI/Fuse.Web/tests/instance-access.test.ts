@@ -1,10 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { defineComponent, h, reactive } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import * as components from 'quasar'
 import { QForm, QInput, QSelect, Quasar } from 'quasar'
 import { beforeEach, expect, it, vi } from 'vitest'
 import InstanceAccess from '../src/components/applications/InstanceAccess.vue'
+import { useInstanceAccess } from '../src/composables/useInstanceAccess'
 import IntegrationReviewsPage from '../src/pages/IntegrationReviewsPage.vue'
 
 const client = vi.hoisted(() => ({
@@ -29,6 +30,14 @@ const bus = {
   expected: ['Sender on queue invoices (queue scope only)'], observed: [], status: 'Unchecked'
 }
 const props = { applicationId: 'orders', instanceId: 'production' }
+const AccessPanel = defineComponent({
+  props: { applicationId: { type: String, required: true }, instanceId: { type: String, required: true }, readonly: Boolean,
+    hasDependencies: { type: Boolean, default: true } },
+  setup(panel) {
+    const access = useInstanceAccess(() => panel.applicationId, () => panel.instanceId, () => panel.hasDependencies)
+    return () => h(InstanceAccess, { applicationId: panel.applicationId, instanceId: panel.instanceId, readonly: panel.readonly, access })
+  }
+})
 async function setupRouter() {
   const page = { template: '<div />' }
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -44,11 +53,27 @@ beforeEach(() => {
   store.userPermissions = ['application:read', 'integrationreviews:read', 'integrationreviews:refresh', 'integrationreviews:manage', 'identities:read']
 })
 
+it('omits empty access, retains a retry for unavailable evidence, and loads when a dependency is added', async () => {
+  const router = await setupRouter()
+  client.instanceAccessGet.mockRejectedValueOnce(new Error('Access evidence is unavailable')).mockResolvedValue({ rows: [] })
+  const wrapper = mount(AccessPanel, { props: { ...props, hasDependencies: false }, global: { plugins: [router, [Quasar, { components }]] } })
+  expect(wrapper.find('section').exists()).toBe(false)
+  expect(client.instanceAccessGet).not.toHaveBeenCalled()
+  await wrapper.setProps({ hasDependencies: true })
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Access evidence is unavailable')
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('section').exists()).toBe(false)
+  expect(client.instanceAccessGet).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
+
 it('shows the expected scope, actual observation and date; refreshes just the chosen review', async () => {
   const router = await setupRouter()
   const role = { ...bus, reviewId: 'sender', status: 'Drift', observed: ['Sender on namespace billing', 'Scope: /subscriptions/example'] }
   client.instanceAccessGet.mockResolvedValue({ rows: [sql, role] })
-  const wrapper = mount(InstanceAccess, { props, global: { plugins: [router, [Quasar, { components }]] } })
+  const wrapper = mount(AccessPanel, { props, global: { plugins: [router, [Quasar, { components }]] } })
   await flushPromises()
   const [account, identity] = wrapper.findAll('article')
   expect(account!.get('time').attributes('datetime')).toBe(sql.checkedAt.toISOString())
@@ -74,7 +99,7 @@ it('keeps inaccessible evidence and mutations out of the read-only view, includi
   client.instanceAccessGet.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve })).mockResolvedValue({
     rows: [{ ...bus, principalId: undefined, principalName: 'Unknown identity', status: 'Unknown', canConfigureReview: false, observed: ['Review evidence is unavailable.'] }]
   })
-  const wrapper = mount(InstanceAccess, { props: { ...props, readonly: true }, global: { plugins: [router, [Quasar, { components }]] } })
+  const wrapper = mount(AccessPanel, { props: { ...props, readonly: true }, global: { plugins: [router, [Quasar, { components }]] } })
   await wrapper.setProps({ instanceId: 'test' })
   await flushPromises()
   resolveOld({ rows: [sql] })
@@ -94,19 +119,19 @@ it('links undocumented SQL grants to the account and only offers review setup fo
   store.userPermissions.push('accounts:update')
   const undocumented = { ...sql, expected: [], observed: [], status: 'Undocumented', reviewId: undefined, checkedAt: undefined }
   client.instanceAccessGet.mockResolvedValue({ rows: [undocumented, { ...bus, canConfigureReview: false }] })
-  const wrapper = mount(InstanceAccess, { props, global: { plugins: [router, [Quasar, { components }]] } })
+  const wrapper = mount(AccessPanel, { props, global: { plugins: [router, [Quasar, { components }]] } })
   await flushPromises()
   const [account, identity] = wrapper.findAll('article')
   expect(account!.text()).toContain('No expectation documented.')
   const grantLink = account!.findAll('a').find(a => a.text().includes('Document account grants'))
   expect(grantLink?.attributes('href')).toBe('/accountEdit/reader')
   expect(account!.get('a[href*="newReview"]').attributes('href')).toContain('principal=reader')
-  expect(identity!.text()).not.toContain('Add queue expectation')
+  expect(identity!.text()).not.toContain('View on dependency')
   expect(client.reviewsRefresh).not.toHaveBeenCalled()
   wrapper.unmount()
 })
 
-it('prefills a queue expectation from the Access card and only offers integrations linked to this broker', async () => {
+it('opens a queue check on its dependency and preserves existing links to the advanced review form', async () => {
   const router = await setupRouter()
   const matching = [
     { id: 'limited', name: 'Limited reader', provider: 'servicebus', targetId: 'broker' },
@@ -122,11 +147,16 @@ it('prefills a queue expectation from the Access card and only offers integratio
   client.identityAll.mockResolvedValue([{ id: 'worker', name: 'Billing worker', azurePrincipal: {} }])
   client.applicationAll.mockResolvedValue([{ id: 'orders', name: 'Orders', instances: [{ id: 'production' }] }])
   client.reviewsCreate.mockResolvedValue({ id: 'new' })
-  const panel = mount(InstanceAccess, { props, global: { plugins: [router, [Quasar, { components }]] } })
+  const panel = mount(AccessPanel, { props, global: { plugins: [router, [Quasar, { components }]] } })
   await flushPromises()
-  await panel.get('a[href*="newReview"]').trigger('click')
+  await panel.get('a[href*="checkAccess"]').trigger('click')
   await flushPromises()
+  expect(router.currentRoute.value.name).toBe('instanceEdit')
+  expect(router.currentRoute.value.query).toEqual({ tab: 'dependencies', checkAccess: 'queue' })
   panel.unmount()
+  await router.push({ name: 'integrationReviews', query: {
+    newReview: '1', provider: 'servicebus', target: 'broker', principal: 'worker', instance: 'production'
+  } })
   const wrapper = mount(IntegrationReviewsPage, { global: { plugins: [router, [Quasar, { components }]], stubs: {
     QDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' }
   } } })

@@ -61,7 +61,15 @@
             no-option-label="No targets available"
             class="dep-select-wide"
           />
-          <span v-else>{{ getTargetLabel(cellProps.row.dep.targetKind, cellProps.row.dep.targetId) }}</span>
+          <template v-else>
+            <span>{{ getTargetLabel(cellProps.row.dep.targetKind, cellProps.row.dep.targetId) }}</span>
+            <q-btn v-if="canOpenAccess(cellProps.row.dep)" class="q-ml-xs" dense flat no-caps color="primary"
+              :id="'check-access-' + cellProps.row.id"
+              :label="canRefreshAccess ? 'Check access' : 'View access'"
+              :aria-expanded="selectedAccessId === cellProps.row.id"
+              :aria-controls="selectedAccessId === cellProps.row.id ? 'dependency-service-bus-access' : undefined"
+              @click="openAccess(cellProps.row.id)" />
+          </template>
         </q-td>
       </template>
 
@@ -216,12 +224,22 @@
         <div class="q-pa-sm text-grey-7">No dependencies documented.</div>
       </template>
     </q-table>
+    <ServiceBusDependencyAccess v-if="selectedDependency" id="dependency-service-bus-access"
+      :key="[applicationId, instanceId, selectedDependency.id, selectedDependency.targetId, selectedDependency.identityId].join('/')"
+      :application-id="applicationId" :instance-id="instanceId" :dependency="selectedDependency"
+      :target-name="getTargetLabel(selectedDependency.targetKind, selectedDependency.targetId ?? null)"
+      :identity="identitiesQuery.data.value?.find(i => i.id === selectedDependency?.identityId)"
+      :known-queues="messageBrokersQuery.data.value?.find(b => b.id === selectedDependency?.targetId)?.queues"
+      :rows="(accessRows ?? []).filter(r => r.dependencyId === selectedDependency?.id && r.provider === 'servicebus')"
+      :can-edit-dependency="canUpdate" @close="closeAccess()" @edit-dependency="startEdit(selectedDependency)"
+      @changed="$emit('access-changed')" />
   </q-card>
 </template>
 
 <script setup lang="ts">
 import { useUnsavedChanges, confirmDiscardChanges } from '../../composables/useUnsavedChanges'
-import { computed, ref, reactive } from 'vue'
+import { computed, nextTick, ref, reactive, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
 import type { QTableColumn } from 'quasar'
 import {
@@ -231,10 +249,13 @@ import {
   CreateApplicationDependency,
   DependencyAuthKind,
   DependencySeverity,
+  type InstanceAccessRow,
   TargetKind,
   UpdateApplicationDependency
 } from 'api/client'
 import { useFuseClient } from '../../composables/useFuseClient'
+import { useFuseStore } from '../../stores/FuseStore'
+import ServiceBusDependencyAccess from './ServiceBusDependencyAccess.vue'
 import { useEnvironments } from '../../composables/useEnvironments'
 import { useDataStores } from '../../composables/useDataStores'
 import { useExternalResources } from '../../composables/useExternalResources'
@@ -274,9 +295,15 @@ interface Props {
   canCreate: boolean
   canUpdate: boolean
   canDelete: boolean
+  accessRows?: InstanceAccessRow[]
+  openAccessFor?: string
 }
 
 const props = defineProps<Props>()
+const emit = defineEmits<{ 'access-changed': [] }>()
+const store = useFuseStore()
+const route = useRoute()
+const router = useRouter()
 
 const client = useFuseClient()
 const queryClient = useQueryClient()
@@ -289,6 +316,33 @@ const environmentLocked = ref(true)
 const editingRowForms = reactive<Record<string, DependencyRowForm>>({})
 const draftRows = ref<DependencyRowForm[]>([])
 const originalRows: Record<string, string> = {}
+const selectedAccessId = ref<string>()
+const canRefreshAccess = computed(() => store.hasPermission('integrationreviews:refresh'))
+function canOpenAccess(dep: ApplicationInstanceDependency) {
+  return dep.id && dep.targetKind === TargetKind.MessageBroker &&
+    ['application:read', 'identities:read', 'messagebrokers:read', 'servicebusintegrations:read', 'integrationreviews:read']
+      .every(permission => store.hasPermission(permission)) &&
+    messageBrokersQuery.data.value?.some(broker => broker.id === dep.targetId && broker.kind?.toLowerCase() === 'azure service bus') &&
+    (canRefreshAccess.value && store.hasPermission('integrationreviews:manage') || props.accessRows?.some(row => row.dependencyId === dep.id && row.reviewId))
+}
+const selectedDependency = computed(() => props.instance?.dependencies?.find(dep =>
+  dep.id === selectedAccessId.value && !editingRowForms[dep.id!] && canOpenAccess(dep)))
+function openAccess(id: string) {
+  if (selectedAccessId.value === id) return closeAccess()
+  selectedAccessId.value = id
+  void router.replace({ query: { ...route.query, tab: 'dependencies', checkAccess: id } })
+}
+async function closeAccess() {
+  const previous = selectedAccessId.value
+  selectedAccessId.value = undefined
+  if (route.query.checkAccess) {
+    const { checkAccess: _check, ...query } = route.query
+    await router.replace({ query })
+  }
+  await nextTick()
+  if (previous) document.getElementById('check-access-' + previous)?.focus()
+}
+watch(() => [props.instanceId, props.openAccessFor] as const, ([, id]) => { selectedAccessId.value = id }, { immediate: true })
 function rowSnapshot(form: DependencyRowForm) {
   const { saving: _saving, ...values } = form
   return JSON.stringify(values)
@@ -617,6 +671,7 @@ const deleteDependencyMutation = useMutation({
   }) => client.dependenciesDELETE(appId, instanceId, dependencyId),
   onSuccess: () => {
     queryClient.invalidateQueries({ queryKey: ['applications'] })
+    emit('access-changed')
     Notify.create({ type: 'positive', message: 'Dependency removed' })
   },
   onError: (error) => {
@@ -653,6 +708,7 @@ async function saveRow(row: TableRow) {
         payload
       })
       queryClient.invalidateQueries({ queryKey: ['applications'] })
+      emit('access-changed')
       Notify.create({ type: 'positive', message: 'Dependency added' })
       draftRows.value = draftRows.value.filter((f) => f.draftId !== row.id)
     } else {
@@ -667,6 +723,7 @@ async function saveRow(row: TableRow) {
         payload
       })
       queryClient.invalidateQueries({ queryKey: ['applications'] })
+      emit('access-changed')
       Notify.create({ type: 'positive', message: 'Dependency updated' })
       delete editingRowForms[row.id]
     }

@@ -1,6 +1,6 @@
 # Read-only Keycloak integration
 
-Under **Integrations → Keycloak**, add the realm issuer, the inspection client ID and its secret. The issuer is the URL Keycloak uses in the token’s `iss` claim, for example `https://sso.example.org/auth/realms/inventory`. Fuse must be able to reach that address. Use HTTPS for deployed realms. Local development realms can use HTTP. The integration uses client credentials and supports Keycloak 26.x Admin REST endpoints.
+Under **Integrations → Add integration → Keycloak**, add the realm issuer, the inspection client ID and its secret. The issuer is the URL Keycloak uses in the token’s `iss` claim, for example `https://sso.example.org/auth/realms/inventory`. Fuse must be able to reach that address. Use HTTPS for deployed realms. Local development realms can use HTTP. The integration uses client credentials and supports Keycloak 26.x Admin REST endpoints.
 
 Create a confidential OpenID Connect client with service accounts enabled in each realm you want to inspect. The lab inspector has the realm-management roles `view-clients`, `view-users`, `view-realm`, `query-users` and `query-groups`. A `view-clients`-only inspector can list clients while service-account role inspection is denied. Ensure the roles are also in the client's token scope. On versions requiring an Admin API audience, assign the built-in `kc-admin-api` client scope. Saving a connection is offline. Fuse protects the secret using the server’s persisted data-protection keys. Supply a fresh secret when changing the issuer or inspection client ID.
 

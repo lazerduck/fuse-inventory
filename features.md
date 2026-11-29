@@ -336,7 +336,7 @@ A comprehensive list of features and capabilities in Fuse-Inventory.
 
 ## Scrum Poker
 
-- Enable the default-off Scrum Poker feature in App Settings, then open it from Integrations.
+- Enable the default-off Scrum Poker feature in App Settings, then open it from Insights.
 - Create or enter a room and share its URL/code; participants can join without Fuse accounts.
 - Choose a display name and avatar. Duplicate names are allowed; a private token identifies each participant.
 - Select or clear a card, reveal or hide votes, and reset for a new round. Other participants’ card values stay hidden until reveal.

@@ -26,11 +26,11 @@
       <q-table 
         flat 
         bordered 
-        :rows="integrations" 
+        :rows="linkedConnections"
         :columns="columns" 
         row-key="id" 
         :loading="isLoading"
-        :pagination="pagination"
+        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination"
         @update:pagination="Object.assign(pagination, $event)"
       >
         <template #body-cell-dataStore="props">
@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { computed, ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
@@ -265,6 +266,10 @@ function confirmDelete(integration: SqlIntegrationResponse) {
     persistent: true
   }).onOk(() => deleteMutation.mutate(integration.id!))
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+const linkedConnections = useIntegrationPageLink(pageLink, integrations,
+  () => fuseStore.hasPermission('sqlintegrations:read') && fuseStore.hasPermission(Permission.SqlConnectionsCreate), openCreateDialog)
 </script>
 
 <style scoped>

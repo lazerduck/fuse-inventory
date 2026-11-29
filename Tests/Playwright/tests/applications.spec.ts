@@ -23,7 +23,10 @@ test('application, instance and pipeline persist independently of details edits'
   const targetResponse = await adminApi.post('/api/externalResource', { data: { name: `${name}-dependency` } });
   expect(targetResponse.ok()).toBeTruthy();
   const target = await targetResponse.json();
-  await page.reload();
+  await page.goto(instanceUrl + '?tab=access');
+  await expect(page).toHaveURL(instanceUrl + '?tab=details');
+  await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Access', exact: true })).toHaveCount(0);
   const versionField = page.getByLabel('Version', { exact: true });
   await versionField.fill('unsaved draft');
   await page.getByRole('tab', { name: 'Dependencies (0)', exact: true }).click();

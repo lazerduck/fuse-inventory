@@ -1,6 +1,6 @@
 # RabbitMQ discovery
 
-Create a message broker with kind `RabbitMQ`, then open **Integrations → RabbitMQ**.
+Create a message broker with kind `RabbitMQ`, then open **Integrations → Add integration → RabbitMQ**.
 Configure the management server origin (for example `https://rabbit.example:15671`),
 inspection credentials and an explicit virtual host. Each broker record has one
 integration; its documented queues are compared only within that virtual host.

@@ -1,11 +1,14 @@
 using Fuse.Core.Areas.Account;
 using Fuse.Core.Areas.Application;
 using Fuse.Core.Areas.IntegrationReviews;
+using Fuse.Core.Areas.ServiceBusIntegration;
 using Fuse.Core.Areas.SqlIntegration;
+using Fuse.Core.Helpers;
 using Fuse.Core.Models;
 using Fuse.Core.Responses;
 using Fuse.Tests.TestInfrastructure;
 using Moq;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Fuse.Tests.Services;
@@ -49,6 +52,76 @@ public sealed class InstanceAccessTests
 
     private IReadOnlyList<InstanceAccessRow> Rows(Snapshot s, string? denied = null) =>
         InstanceAccess.Describe(s, instance, permission => permission != denied).Rows;
+
+    private (InMemoryFuseStore store, IntegrationReviewService service, Guid appId) DependencyCheck(params ReviewDefinition[] reviews)
+    {
+        var app = new Application(Guid.NewGuid(), "Worker", null, null, null, null, null, null, null, [], [instance], [], default, default);
+        var store = new InMemoryFuseStore(snapshot with { Applications = [app], IntegrationReviews = reviews });
+        var provider = new Mock<IIntegrationReviewProvider>();
+        provider.SetupGet(p => p.Provider).Returns("servicebus");
+        provider.SetupGet(p => p.Checks).Returns(new ServiceBusReviewProvider(null!).Checks);
+        provider.Setup(p => p.InspectAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewInput>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ReviewEvidence(ReviewStatus.Matched, "Sender on namespace lab", []));
+        return (store, new IntegrationReviewService(store, [provider.Object], new FakeAuditService(), new FakeCurrentUser(),
+            NullLogger<IntegrationReviewService>.Instance), app.Id);
+    }
+
+    [Fact]
+    public async Task DirectChecksReuseLegacyScopeOnlyForVisibleMatchingReviews()
+    {
+        var fields = new Dictionary<string, string>(busCheck.Fields);
+        fields.Remove("assignmentScope");
+        var visible = Saved(snapshot, busCheck with { Fields = fields }, null);
+        var otherInstance = visible with { Id = Guid.NewGuid(), ApplicationInstanceIds = [Guid.NewGuid()] };
+        var (store, service, appId) = DependencyCheck(otherInstance, visible);
+        var command = new CheckServiceBusAccess(identity.Id, bus.Id, "ORDERS", "Sender");
+        var dependencyId = instance.Dependencies[1].Id;
+        var reused = await service.CheckDependencyAsync(appId, instance.Id, dependencyId, command,
+            (_, key) => key != IntegrationReviewPermissions.ManageKey, default);
+        Assert.Equal(visible.Id, reused.Value?.ReviewId);
+        Assert.Null(store.Current!.IntegrationReviews[0].LastAttempt);
+        Assert.Equal(2, store.Current.IntegrationReviews.Count);
+        var bounded = command with { QueueOnly = true };
+        var denied = await service.CheckDependencyAsync(appId, instance.Id, dependencyId, bounded,
+            (_, key) => key != IntegrationReviewPermissions.ManageKey, default);
+        Assert.Equal(ErrorType.Unauthorized, denied.ErrorType);
+        var repeated = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => service.CheckDependencyAsync(appId,
+            instance.Id, dependencyId, bounded, (_, _) => true, default)));
+        var id = Assert.Single(repeated.Select(r => r.Value!.ReviewId).Distinct());
+        Assert.NotEqual(visible.Id, id);
+        Assert.Equal(3, store.Current.IntegrationReviews.Count);
+    }
+
+    [Theory]
+    [InlineData("application:read")]
+    [InlineData("servicebusintegrations:read")]
+    [InlineData("messagebrokers:read")]
+    [InlineData("identities:read")]
+    [InlineData("integrationreviews:read")]
+    [InlineData("integrationreviews:refresh")]
+    public async Task DirectCheckRequiresAllReadAndRefreshPermissions(string denied)
+    {
+        var (store, service, appId) = DependencyCheck();
+        var result = await service.CheckDependencyAsync(appId, instance.Id, instance.Dependencies[1].Id,
+            new(identity.Id, bus.Id, "orders", "Sender"), (_, key) => key != denied, default);
+        Assert.Equal(ErrorType.Unauthorized, result.ErrorType);
+        Assert.Empty(store.Current!.IntegrationReviews);
+    }
+
+    [Fact]
+    public async Task DirectCheckRefusesOtherDependenciesAndConnections()
+    {
+        var (store, service, appId) = DependencyCheck();
+        var command = new CheckServiceBusAccess(identity.Id, bus.Id, "orders", "Sender");
+        foreach (var (app, depId, body) in new[] { (Guid.NewGuid(), instance.Dependencies[1].Id, command),
+            (appId, instance.Dependencies[0].Id, command), (appId, instance.Dependencies[1].Id, command with { IntegrationId = Guid.NewGuid() }),
+            (appId, instance.Dependencies[1].Id, command with { IdentityId = Guid.NewGuid() }) })
+        {
+            var result = await service.CheckDependencyAsync(app, instance.Id, depId, body, (_, _) => true, default);
+            Assert.Equal(ErrorType.NotFound, result.ErrorType);
+        }
+        Assert.Empty(store.Current!.IntegrationReviews);
+    }
 
     [Fact]
     public void OnlyExactDependencyAndTargetMatchesContributeEvidence()
