@@ -103,6 +103,8 @@ watch([readable, () => store.currentUser?.id, attempt], async (_, __, onCleanup)
 </script>
 
 <style scoped>
+@import '../styles/pages.css';
+
 .header-actions, .picker-header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .integrations-page h2, .picker h2 { margin: 0; font-weight: 600; font-size: 1.2rem; line-height: 1.5; }
 .integrations-page section h2 { margin: 0 0 1rem; }
