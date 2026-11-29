@@ -35,7 +35,7 @@
       <q-tab v-if="fuseStore.hasPermission('integrationreviews:read')" name="integration-reviews" label="Integration findings" />
       <q-tab name="dependencies" :label="`Dependencies (${instance?.dependencies?.length ?? 0})`" />
     </q-tabs>
-    <q-tab-panels v-model="activeTab" keep-alive class="bg-transparent">
+    <q-tab-panels v-model="activeTab" keep-alive keep-alive-exclude="integration-reviews" class="bg-transparent">
       <q-tab-panel v-if="showAccess" name="access" class="q-px-none">
         <InstanceAccess :access="access" :application-id="applicationId" :instance-id="instanceId" />
       </q-tab-panel>

@@ -11,52 +11,43 @@
       aria-label="Loading integration findings"
     />
     <p v-else-if="!rows.length">No integration reviews are linked here.</p>
-    <q-list v-else bordered separator>
+    <q-list v-else bordered separator class="findings-list">
       <q-item
         v-for="{ review } in rows"
         :key="review?.id"
         clickable
+        class="finding"
         :to="{ name: 'integrationReviews', query: { review: review?.id } }"
       >
-        <q-item-section
-          ><q-item-label>{{ review?.name }}</q-item-label>
-          <q-item-label caption>{{
-            review?.lastAttempt?.evidence?.summary || "Awaiting first check"
-          }}</q-item-label>
-          <q-item-label caption v-if="review?.lastVerified?.checkedAt"
-            >Last verified
+        <div class="finding-copy">
+          <strong>{{ review?.name }}</strong>
+          <span v-if="review?.lastAttempt?.evidence?.summary" class="finding-summary">
+            {{ review.lastAttempt.evidence.summary }}
+          </span>
+        </div>
+        <div class="finding-meta">
+          <span class="finding-status" :class="review?.lastAttempt?.evidence?.status">
+            {{ reviewStatusLabel(review?.lastAttempt?.evidence?.status) }}
+          </span>
+          <span v-if="review?.lastAttempt?.checkedAt" class="finding-time">
+            Last checked
             <time
-              :datetime="review.lastVerified.checkedAt.toISOString()"
-              :title="review.lastVerified.checkedAt.toLocaleString()"
-              >{{ observationAge(review.lastVerified.checkedAt) }}</time
-            ></q-item-label
-          >
-        </q-item-section>
-        <q-item-section side><q-icon name="chevron_right" /></q-item-section>
+              :datetime="review.lastAttempt.checkedAt.toISOString()"
+              :title="review.lastAttempt.checkedAt.toLocaleString()"
+            >{{ checkedTime.format(review.lastAttempt.checkedAt) }}</time>
+          </span>
+        </div>
+        <q-icon name="chevron_right" class="finding-arrow" size="20px" aria-hidden="true" />
       </q-item>
     </q-list>
-    <template v-if="timeline.length">
-      <h3 class="text-subtitle1">Health and dependency timeline</h3>
-      <q-list dense
-        ><q-item v-for="(event, index) in timeline" :key="index"
-          ><q-item-section>
-            <q-item-label>{{ event.label }}</q-item-label><q-item-label
-              caption
-              >{{ event.at.toLocaleString() }}</q-item-label
-            >
-          </q-item-section></q-item
-        ></q-list
-      >
-    </template>
-    <p v-if="healthError" role="status">{{ healthError }}</p>
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import type { ReviewView, InstanceHealthTransition } from "api/client";
+import { onBeforeUnmount, ref, watch } from "vue";
+import type { ReviewView } from "api/client";
 import { useFuseStore } from "../../stores/FuseStore";
 import { useFuseClient } from "../../composables/useFuseClient";
-import { observationAge, reviewError } from "./reviewDisplay";
+import { reviewError, reviewStatusLabel } from "./reviewDisplay";
 const props = defineProps<{
   accountId?: string;
   applicationId?: string;
@@ -65,11 +56,10 @@ const props = defineProps<{
 }>();
 const client = useFuseClient(),
   store = useFuseStore();
-const rows = ref<ReviewView[]>([]),
-  health = ref<InstanceHealthTransition[]>([]);
+const checkedTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const rows = ref<ReviewView[]>([]);
 const busy = ref(false),
-  error = ref(""),
-  healthError = ref("");
+  error = ref("");
 let pending: AbortController | undefined;
 onBeforeUnmount(() => pending?.abort());
 watch(
@@ -82,16 +72,13 @@ watch(
     store.currentUser?.id,
     store.userPermissions,
     store.posturePermissions,
-    store.appSettings?.healthCheckProvider,
   ],
   async () => {
     pending?.abort();
     const ctl = new AbortController();
     pending = ctl;
     rows.value = [];
-    health.value = [];
     error.value = "";
-    healthError.value = "";
     busy.value = false;
     if (
       !store.hasPermission("integrationreviews:read") ||
@@ -113,21 +100,6 @@ watch(
         ctl.signal,
       );
       if (!ctl.signal.aborted) rows.value = result;
-      if (
-        props.instanceId &&
-        store.appSettings?.healthCheckProvider &&
-        store.appSettings.healthCheckProvider !== "None"
-      ) {
-        try {
-          const transitions = await client.healthMonitoringHistory(
-            props.instanceId,
-            ctl.signal,
-          );
-          if (!ctl.signal.aborted) health.value = transitions;
-        } catch (e) {
-          if (!ctl.signal.aborted) healthError.value = reviewError(e);
-        }
-      }
     } catch (e) {
       if (!ctl.signal.aborted) error.value = reviewError(e);
     } finally {
@@ -136,31 +108,45 @@ watch(
   },
   { immediate: true },
 );
-const timeline = computed(() => {
-  if (!props.instanceId) return [];
-  const events = health.value
-    .filter((e) => e.checkedAt)
-    .map((e) => ({
-      at: e.checkedAt!,
-      label: `${e.provider} health · ${e.previousState} → ${e.state}`,
-    }));
-  for (const { review } of rows.value)
-    for (const entry of review?.history ?? []) {
-      if (entry.checkedAt && entry.evidence)
-        events.push({
-          at: entry.checkedAt,
-          label: `${review?.name} · ${entry.evidence.summary}`,
-        });
-    }
-  return events.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 25);
-});
 </script>
 <style scoped>
 .review-findings {
   margin: 1.4rem 0;
   overflow-wrap: anywhere;
+  container-type: inline-size;
 }
+.review-findings:first-child { margin-top: 0; }
 .review-findings h2 {
   margin: 0 0 0.65rem;
+}
+.findings-list {
+  background: var(--fuse-card-bg);
+  border-color: var(--fuse-panel-border);
+  border-radius: 6px;
+}
+.finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: .4rem 1rem;
+  align-items: center;
+  padding: .85rem 1rem;
+  color: var(--fuse-text);
+}
+.finding-copy, .finding-meta { display: grid; gap: .25rem; }
+.finding-meta { justify-items: end; }
+.finding-summary, .finding-time, .finding-arrow { color: var(--fuse-text-muted); }
+.finding-time { font-size: .8rem; }
+.finding-status {
+  padding: .15rem .55rem;
+  border-radius: 1rem;
+  background: var(--fuse-status-na-bg);
+  font-size: .8rem;
+}
+.finding-status.Matched { background: var(--fuse-status-in-sync-bg); }
+.finding-status.Drift { background: var(--fuse-status-drift-bg); }
+@container (max-width: 36rem) {
+  .finding { grid-template-columns: minmax(0, 1fr) auto; }
+  .finding-meta { grid-column: 1; justify-items: start; }
+  .finding-arrow { grid-column: 2; grid-row: 1 / 3; }
 }
 </style>

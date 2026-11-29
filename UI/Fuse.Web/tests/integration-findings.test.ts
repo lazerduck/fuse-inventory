@@ -18,24 +18,27 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-it('shows the latest failed observation beside the last verified time and interleaves Kuma transitions', async () => {
-  const previous = new Date('2026-01-01T09:00:00Z')
-  const outage = new Date('2026-01-01T09:05:00Z')
-  const retried = new Date('2026-01-01T09:15:00Z')
-  client.reviewsList.mockResolvedValue([{review:{id:'r',name:'Read orders',lastVerified:{checkedAt:previous},
-    lastAttempt:{checkedAt:retried,evidence:{summary:'Scope unavailable'}},history:[
-      {checkedAt:retried,evidence:{summary:'Scope unavailable'}},{checkedAt:previous,evidence:{summary:'Read matched'}}]}}])
-  client.healthMonitoringHistory.mockResolvedValue([{checkedAt:outage,provider:'Kuma',previousState:'Up',state:'Down'}])
+it('links each review once, using the status and timestamp from its latest attempt', async () => {
+  const verified = { checkedAt: new Date('2026-01-01T09:00:00Z'), evidence: { status: 'Matched', summary: 'Read matched' } }
+  const retried = { checkedAt: new Date('2026-01-01T09:15:00Z'), evidence: { status: 'Unknown', summary: 'Scope unavailable' } }
+  client.reviewsList.mockResolvedValue([
+    { review: { id: 'r', name: 'Read orders', lastVerified: verified, lastAttempt: retried, history: [retried, verified] } },
+    { review: { id: 'new', name: 'Read orders', history: [] } }
+  ])
   const router = createRouter({history:createMemoryHistory(),routes:[
     {path:'/',component:{template:'<div />'}},{path:'/reviews',name:'integrationReviews',component:{template:'<div />'}}]})
   await router.push('/')
   const wrapper = mount(IntegrationFindings, {props:{instanceId:'orders'},global:{plugins:[router,[Quasar,{components}]]}})
   await flushPromises()
-  expect(client.healthMonitoringHistory).toHaveBeenCalledWith('orders', expect.any(AbortSignal))
-  expect(wrapper.get('time').attributes('datetime')).toBe(previous.toISOString())
-  const timeline = wrapper.findAll('.q-list').at(-1)!.text()
-  expect(timeline.indexOf('Scope unavailable')).toBeLessThan(timeline.indexOf('Kuma health'))
-  expect(timeline.indexOf('Kuma health')).toBeLessThan(timeline.indexOf('Read matched'))
+  const findings = wrapper.findAll('a')
+  expect(findings.map(finding => finding.attributes('href'))).toEqual(['/reviews?review=r', '/reviews?review=new'])
+  expect(findings[0]!.text()).toContain('Unknown coverage')
+  expect(findings[0]!.text()).toContain('Last checked')
+  expect(findings[0]!.get('time').attributes('datetime')).toBe(retried.checkedAt.toISOString())
+  expect(findings[1]!.text()).toContain('Awaiting first check')
+  expect(findings[1]!.find('time').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Read matched')
+  expect(client.healthMonitoringHistory).not.toHaveBeenCalled()
   permissions.allowed=false
   await flushPromises()
   expect(wrapper.text()).not.toContain('Read orders')

@@ -98,7 +98,7 @@
               <q-item-label caption
                 >{{ sourceName(review!) }} ·
                 {{
-                  labelFor(review?.lastAttempt?.evidence?.status)
+                  reviewStatusLabel(review?.lastAttempt?.evidence?.status)
                 }}</q-item-label
               >
             </q-item-section>
@@ -118,7 +118,7 @@
             </ul>
             <p v-if="review?.lastVerified">
               Last verified {{ time(review.lastVerified.checkedAt) }} ·
-              {{ labelFor(review.lastVerified.evidence?.status) }}
+              {{ reviewStatusLabel(review.lastVerified.evidence?.status) }}
             </p>
             <dl>
               <template
@@ -388,6 +388,7 @@ import { useFuseStore } from "../stores/FuseStore";
 import {
   providerNames,
   reviewLabels,
+  reviewStatusLabel,
   reviewError,
 } from "../components/integrations/reviewDisplay";
 import ReviewImportDialog from "../components/integrations/ReviewImportDialog.vue";
@@ -451,8 +452,6 @@ const statusOptions = Object.entries({
   ...reviewLabels,
   Pending: "Awaiting first check",
 }).map(([value, label]) => ({ value, label }));
-const labelFor = (status?: string) =>
-  status ? reviewLabels[status] || status : "Awaiting first check";
 const statusIcon = (s?: string) =>
   s === "Matched"
     ? "check_circle_outline"

@@ -5,7 +5,7 @@ An integration review records what an application needs from one saved connectio
 1. Open **Integrations** in the sidebar to see your configured connections. Select **Integration reviews** to see expectations across providers. When the page shows a **Tools** menu, it contains **Integration reviews** and **Azure settings** according to your permissions. **Add integration** lists the providers you can set up.
 2. Select **New review**, a connection, a check and the inventory account when required. Enter a representative resource or configuration. Use synthetic example keys, routing keys and property values because these fields appear in the saved review and its history.
 3. Save and select **Check now**. Expand the result for the observation time, scope, provider evidence, affected applications and inspection history.
-4. Open an affected instance to see its other findings alongside recorded health transitions. Fuse follows account and identity dependencies and explicit instance links. Owners, environments and assigned responsibilities appear according to the viewer's inventory permissions.
+4. Open an affected instance and select **Integration findings** to see each linked review's latest result and last check time. Select a finding and expand **Inspection history** for earlier attempts. When health monitoring is enabled, **Service Health** shows instance health transitions. Fuse follows account and identity dependencies and explicit instance links. Owners, environments and assigned responsibilities appear according to the viewer's inventory permissions.
 
 ## Access on an application instance
 
