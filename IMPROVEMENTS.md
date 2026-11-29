@@ -1,8 +1,22 @@
 # Fuse-Inventory — Feature backlog
 
-Last reviewed: 2026-10-31
+The November sweep combines browser observations and source review. The original backlog below records features found in the application and infrastructure repositories. See also the [Scrum Poker plan](SCRUM_POKER_PLAN.md) and [UI test plan](Tests/UI_TEST_PLAN.md).
 
-Reviewed against the local application source, tests, and infrastructure repository. “Implemented” means code is present, not that deployment or runtime verification was performed in this review. Pending items are proposals, not scheduled commitments. This is the main backlog; [Scrum Poker](SCRUM_POKER_PLAN.md) and the [UI test plan](Tests/UI_TEST_PLAN.md) track detailed follow-up work.
+## November application sweep
+
+The browser sweep opened 37 routes at desktop and phone widths in a populated SQL and Service Bus lab. It covered the dashboard, inventory lists and editors, read-only documentation, graph and insights, integrations, roles, settings and logs. Source review also covered snapshot storage, import/export, deletion, device reporting and Scrum Poker. Provider-specific write operations and release installation were outside the live sweep.
+
+The first fixes protect saved account targets during edits, identify references that block environment deletion, align dashboard documentation counts with the detailed report, restore cleared Home filters and make mobile deep links open with their content accessible. The configuration screen now lists what the inventory export contains.
+
+| Priority | Improvement | Evidence and next step |
+| --- | --- | --- |
+| 1 | Protect linked records on deletion | Source review found that data-store deletion checks Redis, PostgreSQL, MongoDB and Cosmos DB connections but skips SQL. Tag deletion relies on uneven snapshot validation across tagged records. Test the delete paths against persisted inventories and give operators an actionable result for every link that must be removed or reassigned. |
+| 2 | Preview inventory imports and test restoring a fresh installation | The nine exported collections can include an application dependency on a message broker whose definition is outside the file. Show unresolved references and changed records before import. Verify portability and full-volume recovery separately, using a fixture with accounts, brokers and reviews. |
+| 3 | Search inventory using the labels users see | The accounts and data-store tables display target, environment or tag names while filtering some columns by ID. Home also renders a broker dependency as a GUID even when its name is available on the instance. Use the resolved display labels for search and add a distinct filtered-empty state. |
+| 4 | Distinguish missing observations from a healthy or empty estate | Service Health defaults to zero counts when its overview is unavailable. A failed history request can show “No state changes recorded.” Registered Devices hides its list and open details after a failed background refresh. Retain the last successful observation, show its age and allow a retry. |
+| 5 | Make environment automation report exactly what it changed | The create-instances action can populate missing URIs on an existing instance and count it as created. Separate created, updated and skipped results and make the confirmation explain which existing fields it can fill. |
+| 6 | Keep inventory context during navigation | Clicking Edit on the Orders data store in Home opened the general list. An unknown URL showed a blank page, and all sampled routes had the same browser title. Open the selected record directly, give each page a useful title and recovery path, and preserve filters when returning to the graph. |
+| 7 | Make room invitations reliable on LAN deployments | The Scrum Poker copy action can report success when the Clipboard API is unavailable on an HTTP origin. Confirm the write succeeded or show the selectable room code and invite link. |
 
 ## Pending features and enhancements
 

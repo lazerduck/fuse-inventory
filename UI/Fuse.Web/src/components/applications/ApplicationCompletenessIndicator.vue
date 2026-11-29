@@ -80,64 +80,19 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Application, ApplicationHealth, ApplicationInstanceHealth } from 'api/client'
+import type { Application, ApplicationHealth } from 'api/client'
+import { documentationIssues } from '../../utils/documentationIssues'
 
 interface Props {
   app: Application
   completeness?: ApplicationHealth
 }
 
-interface InstanceIssue {
-  instanceId: string
-  issues: string[]
-}
-
 const props = defineProps<Props>()
-
-const requiredItems = computed(() => {
-  const items: string[] = []
-
-  if (!props.app.id) {
-    items.push('Application ID is missing')
-    return items
-  }
-
-  if (!props.completeness) {
-    items.push('Completeness data is unavailable')
-    return items
-  }
-
-  if (!props.completeness.descriptionSet) {
-    items.push('Description is not set')
-  }
-
-  return items
-})
-
-const recommendedItems = computed(() => {
-  if (!props.completeness) return []
-
-  const items: string[] = []
-  if (!props.completeness.versionSet) items.push('Version is not set')
-  if (!props.completeness.frameworkSet) items.push('Framework is not set')
-  if (!props.completeness.ownerSet) items.push('Owner is not set')
-
-  return items
-})
-
-const instanceIssues = computed(() => {
-  if (!props.completeness) return []
-
-  const issues: InstanceIssue[] = []
-  for (const instanceHealth of props.completeness.instanceHealths ?? []) {
-    const itemIssues = getInstanceIssues(instanceHealth)
-    if (itemIssues.length > 0 && instanceHealth.instanceId) {
-      issues.push({ instanceId: instanceHealth.instanceId, issues: itemIssues })
-    }
-  }
-
-  return issues
-})
+const issues = computed(() => documentationIssues(props.completeness))
+const requiredItems = computed(() => props.app.id ? issues.value.required : ['Application ID is missing'])
+const recommendedItems = computed(() => issues.value.recommended)
+const instanceIssues = computed(() => issues.value.instances.filter(instance => instance.instanceId))
 
 const indicator = computed(() => {
   const totalRequired = requiredItems.value.length + instanceIssues.value.reduce((sum, item) => sum + item.issues.length, 0)
@@ -174,15 +129,6 @@ function formatShortId(id?: string): string {
   return id.length > 8 ? `${id.slice(0, 8)}...` : id
 }
 
-function getInstanceIssues(instanceHealth: ApplicationInstanceHealth): string[] {
-  const issues: string[] = []
-  if (!instanceHealth.platformSet) issues.push('Platform is not set')
-  if (!instanceHealth.baseUriSet) issues.push('Base URI is not set')
-  if (!instanceHealth.healthUriSet) issues.push('Health URI is not set')
-  if (!instanceHealth.openApiUriSet) issues.push('OpenAPI URI is not set')
-  if (!instanceHealth.versionSet) issues.push('Version is not set')
-  return issues
-}
 </script>
 
 <style scoped>

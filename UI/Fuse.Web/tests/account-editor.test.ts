@@ -7,7 +7,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { Notify } from 'quasar'
 import { useAccountEdit } from '../src/pages/account-edit/composables/useAccountEdit'
 import { useFuseStore } from '../src/stores/FuseStore'
-import { SecurityPosture } from 'api/client'
+import { SecurityPosture, TargetKind } from 'api/client'
 import { confirmNavigation, hasUnsavedChanges } from '../src/composables/useUnsavedChanges'
 const api = vi.hoisted(() => {
   const methods: Record<string, ReturnType<typeof vi.fn>> = {}
@@ -21,8 +21,8 @@ let wrapper: VueWrapper | undefined
 let client: QueryClient
 afterEach(() => { wrapper?.unmount(); client?.clear(); vi.clearAllMocks() })
 
-async function render(create = false) {
-  const saved = { id: 'one', userName: 'Original', targetKind: 'Application', targetId: 'instance', grants: [], tagIds: [] }
+async function render(create = false, target = { targetKind: TargetKind.Application, targetId: 'instance' }) {
+  const saved = { id: 'one', userName: 'Original', ...target, grants: [], tagIds: [] }
   api.accountGET!.mockResolvedValue(saved)
   api.accountPUT!.mockImplementation(async () => saved)
   api.accountPOST!.mockResolvedValue(saved)
@@ -85,4 +85,57 @@ it('does not save when edit permissions are revoked', async () => {
   await flushPromises()
   expect(api.accountPUT).not.toHaveBeenCalled()
   expect(hasUnsavedChanges()).toBe(true)
+})
+
+it('preserves the saved target while its catalogue loads and across a later limited catalogue', async () => {
+  let loadStores!: (stores: { id: string; name: string }[]) => void
+  api.dataStoreAll!.mockReturnValueOnce(new Promise(resolve => { loadStores = resolve }))
+  const { editor } = await render(false, { targetKind: TargetKind.DataStore, targetId: 'orders' })
+  expect(editor.form.value.targetId).toBe('orders')
+  expect(editor.targetOptions.value).toContainEqual({ value: 'orders', label: 'Saved target · orders' })
+  expect(hasUnsavedChanges()).toBe(false)
+
+  loadStores([{ id: 'other', name: 'Other' }, { id: 'orders', name: 'Orders' }])
+  await flushPromises()
+  expect(editor.targetOptions.value.find(option => option.value === 'orders')?.label).toBe('Orders')
+  client.setQueryData(['dataStores'], [{ id: 'other', name: 'Other' }])
+  await flushPromises()
+  expect(hasUnsavedChanges()).toBe(false)
+  editor.form.value.userName = 'Edited'
+  editor.handleSave()
+  await flushPromises()
+  expect(api.accountPUT).toHaveBeenCalledWith('one', expect.objectContaining({ targetKind: TargetKind.DataStore, targetId: 'orders' }))
+})
+
+it('retains a legacy application target and only retargets on explicit selection', async () => {
+  api.messageBrokerAll!.mockResolvedValueOnce([{ id: 'first' }, { id: 'second' }])
+  const { editor } = await render(false, { targetKind: TargetKind.Application, targetId: 'app' })
+  expect(editor.form.value.targetId).toBe('app')
+  expect(editor.targetOptions.value).toContainEqual({ value: 'app', label: 'App (application)' })
+  expect(hasUnsavedChanges()).toBe(false)
+  editor.form.value.targetKind = TargetKind.MessageBroker
+  await flushPromises()
+  expect(editor.form.value.targetId).toBe('first')
+  editor.form.value.targetId = 'second'
+  editor.handleSave()
+  await flushPromises()
+  expect(api.accountPUT).toHaveBeenCalledWith('one', expect.objectContaining({ targetKind: TargetKind.MessageBroker, targetId: 'second' }))
+})
+
+it('selects an initial target for a new account when its broker options arrive, keeping other edits dirty', async () => {
+  let loadBrokers!: (brokers: { id: string }[]) => void
+  api.messageBrokerAll!.mockReturnValueOnce(new Promise(resolve => { loadBrokers = resolve }))
+  const { editor } = await render(true)
+  expect(editor.form.value.targetId).toBe('instance')
+  editor.form.value.targetKind = TargetKind.MessageBroker
+  editor.form.value.userName = 'New'
+  await flushPromises()
+  expect(editor.form.value.targetId).toBeNull()
+  loadBrokers([{ id: 'orders-broker' }])
+  await flushPromises()
+  expect(editor.form.value.targetId).toBe('orders-broker')
+  expect(hasUnsavedChanges()).toBe(true)
+  editor.handleSave()
+  await flushPromises()
+  expect(api.accountPOST).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'orders-broker', userName: 'New' }))
 })

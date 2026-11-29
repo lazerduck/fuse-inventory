@@ -1,5 +1,28 @@
 import { test, expect } from '../fixtures/auth';
 import { randomUUID } from 'node:crypto';
+
+test('Home and Documentation Completeness count the same required fields', async ({ authenticatedPage: page }) => {
+  const applicationId = randomUUID();
+  const instanceId = randomUUID();
+  await page.route('**/api/Application', route => route.fulfill({ json: [
+    { id: applicationId, name: 'Dispatch worker', instances: [{ id: instanceId, version: '2' }] }
+  ] }));
+  await page.route('**/api/Application/health', route => route.fulfill({ json: [
+    { applicationId, descriptionSet: false, versionSet: true, frameworkSet: false, ownerSet: false,
+      instanceHealths: [{ instanceId, platformSet: false, baseUriSet: true, healthUriSet: false, openApiUriSet: true, versionSet: true }] }
+  ] }));
+  await page.goto('/');
+  const gaps = page.getByRole('link', { name: /Required gaps/ });
+  await expect(gaps.locator('.summary-value')).toHaveText('3');
+  const instanceAlert = page.locator('.attention-card').getByRole('link').filter({ hasText: 'Platform is not set' });
+  const showAll = page.getByRole('button', { name: /Show all \d+/ });
+  if (await showAll.isVisible()) await showAll.click();
+  await expect(instanceAlert).toHaveAttribute('href', `/applications/${applicationId}/instances/${instanceId}`);
+  await gaps.click();
+  await expect(page.getByText('Required: 3', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recommended: 2', { exact: true })).toBeVisible();
+});
+
 test('configuration exports inventory and rejects malformed import without losing data', async ({ authenticatedPage: page, adminApi }) => {
   const name = `Export-${randomUUID()}`;
   expect((await adminApi.post('/api/tag', { data: { name } })).ok()).toBeTruthy();

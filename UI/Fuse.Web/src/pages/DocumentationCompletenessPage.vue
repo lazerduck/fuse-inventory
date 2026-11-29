@@ -109,6 +109,7 @@ import { useFuseClient } from '../composables/useFuseClient'
 import { useEnvironments } from '../composables/useEnvironments'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { getErrorMessage } from '../utils/error'
+import { documentationIssues } from '../utils/documentationIssues'
 
 interface CompletenessAlertRow {
   id: string
@@ -190,71 +191,20 @@ const alerts = computed<CompletenessAlertRow[]>(() => {
     const appName = app.name ?? app.id
     const completeness = completenessByAppId.value.get(app.id)
 
-    if (!completeness) {
-      rows.push({
-        id: `${app.id}:missing-completeness`,
-        severity: 'required',
-        entityType: 'Application',
-        issue: 'Completeness data is unavailable for this application',
-        applicationName: appName,
-        applicationId: app.id
-      })
-      continue
+    const gaps = documentationIssues(completeness)
+    for (const severity of ['required', 'recommended'] as const) {
+      for (const issue of gaps[severity]) {
+        rows.push({ id: `${app.id}:${issue}`, severity, entityType: 'Application',
+          issue, applicationName: appName, applicationId: app.id })
+      }
     }
-
-    if (!completeness.descriptionSet) {
-      rows.push({
-        id: `${app.id}:description`,
-        severity: 'required',
-        entityType: 'Application',
-        issue: 'Description is not set',
-        applicationName: appName,
-        applicationId: app.id
-      })
-    }
-
-    if (!completeness.versionSet) {
-      rows.push({
-        id: `${app.id}:version`,
-        severity: 'recommended',
-        entityType: 'Application',
-        issue: 'Version is not set',
-        applicationName: appName,
-        applicationId: app.id
-      })
-    }
-
-    if (!completeness.frameworkSet) {
-      rows.push({
-        id: `${app.id}:framework`,
-        severity: 'recommended',
-        entityType: 'Application',
-        issue: 'Framework is not set',
-        applicationName: appName,
-        applicationId: app.id
-      })
-    }
-
-    if (!completeness.ownerSet) {
-      rows.push({
-        id: `${app.id}:owner`,
-        severity: 'recommended',
-        entityType: 'Application',
-        issue: 'Owner is not set',
-        applicationName: appName,
-        applicationId: app.id
-      })
-    }
-
-    for (const instanceHealth of completeness.instanceHealths ?? []) {
-      const instance = (app.instances ?? []).find(i => i.id === instanceHealth.instanceId)
-      const instanceLabel = buildInstanceLabel(instance, instanceHealth.instanceId)
-
-      pushInstanceIssue(rows, appName, app.id, instanceHealth.instanceId, instanceLabel, !instanceHealth.platformSet, 'Platform is not set')
-      pushInstanceIssue(rows, appName, app.id, instanceHealth.instanceId, instanceLabel, !instanceHealth.baseUriSet, 'Base URI is not set')
-      pushInstanceIssue(rows, appName, app.id, instanceHealth.instanceId, instanceLabel, !instanceHealth.healthUriSet, 'Health URI is not set')
-      pushInstanceIssue(rows, appName, app.id, instanceHealth.instanceId, instanceLabel, !instanceHealth.openApiUriSet, 'OpenAPI URI is not set')
-      pushInstanceIssue(rows, appName, app.id, instanceHealth.instanceId, instanceLabel, !instanceHealth.versionSet, 'Instance version is not set')
+    for (const { instanceId, issues } of gaps.instances) {
+      const instance = app.instances?.find(i => i.id === instanceId)
+      const instanceLabel = buildInstanceLabel(instance, instanceId)
+      for (const issue of issues) {
+        rows.push({ id: `${app.id}:${instanceId}:${issue}`, severity: 'required', entityType: 'Instance',
+          issue, applicationName: appName, applicationId: app.id, instanceId, instanceLabel })
+      }
     }
   }
 
@@ -303,29 +253,6 @@ function buildInstanceLabel(instance: ApplicationInstance | undefined, instanceI
 
 function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id
-}
-
-function pushInstanceIssue(
-  rows: CompletenessAlertRow[],
-  applicationName: string,
-  applicationId: string,
-  instanceId: string | undefined,
-  instanceLabel: string,
-  condition: boolean,
-  issue: string
-) {
-  if (!condition) return
-
-  rows.push({
-    id: `${applicationId}:${instanceId ?? 'unknown'}:${issue}`,
-    severity: 'required',
-    entityType: 'Instance',
-    issue,
-    applicationName,
-    applicationId,
-    instanceId,
-    instanceLabel
-  })
 }
 
 function openApplication(row: CompletenessAlertRow) {

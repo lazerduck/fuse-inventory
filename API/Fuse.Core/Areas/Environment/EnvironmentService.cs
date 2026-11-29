@@ -63,23 +63,33 @@ public class EnvironmentService : IEnvironmentService
 
     public async Task<Result> DeleteEnvironmentAsync(DeleteEnvironment command)
     {
-        var environment = (await _fuseStore.GetAsync()).Environments
-            .FirstOrDefault(e => e.Id == command.Id);
-
-        if (environment is null)
-        {
-            return Result.Failure($"Environment with ID '{command.Id}' not found.", ErrorType.NotFound);
-        }
-
+        var result = Result.Success();
         await _fuseStore.UpdateAsync(store =>
         {
-            var updatedEnvironments = store.Environments
-                .Where(e => e.Id != command.Id)
-                .ToList();
-            return store with { Environments = updatedEnvironments };
+            if (!store.Environments.Any(e => e.Id == command.Id))
+            {
+                result = Result.Failure($"Environment with ID '{command.Id}' not found.", ErrorType.NotFound);
+                return store;
+            }
+
+            var references = new List<string>();
+            if (store.Applications.Any(app => app.Instances.Any(i => i.EnvironmentId == command.Id))) references.Add("application instances");
+            if (store.DataStores.Any(ds => ds.EnvironmentId == command.Id)) references.Add("data stores");
+            if (store.MessageBrokers.Any(b => b.EnvironmentId == command.Id)) references.Add("message brokers");
+            if (store.KumaIntegrations.Any(k => k.EnvironmentIds.Contains(command.Id))) references.Add("Kuma integrations");
+            if (store.ResponsibilityAssignments.Any(a => a.Scope == ResponsibilityScope.Environment && a.EnvironmentId == command.Id))
+                references.Add("environment-scoped responsibility assignments");
+
+            if (references.Count > 0)
+            {
+                result = Result.Failure($"This environment is used by {string.Join(", ", references)}. Reassign or remove those references before deleting it.", ErrorType.Conflict);
+                return store;
+            }
+
+            return store with { Environments = store.Environments.Where(e => e.Id != command.Id).ToList() };
         });
 
-        return Result.Success();
+        return result;
     }
 
     public async Task<IReadOnlyList<EnvironmentInfo>> GetEnvironments()

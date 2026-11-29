@@ -469,7 +469,7 @@ import LicenseChip from './components/license/LicenseChip.vue'
 import { saveThemePreference } from './utils/themePreference'
 import { useFuseClient } from './composables/useFuseClient'
 
-const leftDrawerOpen = ref(true)
+const leftDrawerOpen = ref(false)
 const quasar = useQuasar()
 const fuseStore = useFuseStore()
 const router = useRouter()

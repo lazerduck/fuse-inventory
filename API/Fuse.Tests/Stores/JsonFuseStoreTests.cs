@@ -25,6 +25,34 @@ public class JsonFuseStoreTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task EnvironmentScopes_AllowLegacyOrphansToBeRepaired_AndRejectNewOrphans()
+    {
+        var deleted = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var legacy = new KumaIntegration(Guid.NewGuid(), "Legacy monitor", [deleted], null, null, new Uri("https://kuma.test"), "", now, now);
+        var legacyAssignment = new ResponsibilityAssignment(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            ResponsibilityScope.Environment, deleted, null, false, now, now);
+        var json = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+        await File.WriteAllTextAsync(Path.Combine(_testDataDirectory, "kumaintegrations.json"), System.Text.Json.JsonSerializer.Serialize(new[] { legacy }, json));
+        await File.WriteAllTextAsync(Path.Combine(_testDataDirectory, "responsibilityassignments.json"), System.Text.Json.JsonSerializer.Serialize(new[] { legacyAssignment }, json));
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+
+        Assert.Single((await store.GetAsync()).KumaIntegrations);
+        await store.UpdateAsync(s => s with { Tags = [new Tag(Guid.NewGuid(), "unrelated edit", null, null)] });
+        // A stale writer might have validated this ID before a concurrent deletion committed.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with
+        {
+            KumaIntegrations = [.. s.KumaIntegrations, legacy with { Id = Guid.NewGuid() }]
+        }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with
+        {
+            ResponsibilityAssignments = [.. s.ResponsibilityAssignments, legacyAssignment with { Id = Guid.NewGuid() }]
+        }));
+        await store.UpdateAsync(s => s with { KumaIntegrations = [], ResponsibilityAssignments = [] });
+        Assert.Single((await store.LoadAsync()).Tags);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -400,6 +428,31 @@ public class JsonFuseStoreTests : IDisposable
         Assert.NotNull(reloadedAccount.SecretBinding.AzureKeyVault);
         Assert.Equal(providerId, reloadedAccount.SecretBinding.AzureKeyVault!.ProviderId);
         Assert.Equal("my-secret", reloadedAccount.SecretBinding.AzureKeyVault.SecretName);
+    }
+
+    [Fact]
+    public async Task ApplicationAccountTarget_RoundTripsLegacyApplicationId_AndRejectsUnknownId()
+    {
+        var now = DateTime.UtcNow;
+        var application = new Application(Guid.NewGuid(), "Orders", null, null, null, null, null, null, null,
+            [], [], [], now, now);
+        var account = new Account(Guid.NewGuid(), application.Id, TargetKind.Application, AuthKind.UserPassword,
+            new SecretBinding(SecretBindingKind.PlainReference, "orders-account", null),
+            "reader", null, [], [], now, now);
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+        await store.UpdateAsync(s => s with { Applications = [application], Accounts = [account] });
+
+        var saved = Assert.Single((await store.LoadAsync()).Accounts);
+        Assert.Equal(application.Id, saved.TargetId);
+        await store.UpdateAsync(s => s with { Accounts = [saved with { UserName = "renamed" }] });
+
+        var unknownId = Guid.NewGuid();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.UpdateAsync(s => s with { Accounts = [saved with { TargetId = unknownId }] }));
+        Assert.Contains($"Account {account.Id}: target Application/{unknownId} not found", error.Message);
+        var reloaded = Assert.Single((await store.LoadAsync()).Accounts);
+        Assert.Equal(application.Id, reloaded.TargetId);
+        Assert.Equal("renamed", reloaded.UserName);
     }
 
     private async Task CreateMinimalDataFiles()

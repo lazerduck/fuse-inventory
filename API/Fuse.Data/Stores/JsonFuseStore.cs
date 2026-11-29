@@ -121,6 +121,7 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
     private async Task SaveCoreAsync(Snapshot snapshot, CancellationToken ct)
     {
         var errors = SnapshotValidator.Validate(snapshot);
+        errors.AddRange(SnapshotValidator.ValidateEnvironmentScopeChanges(_cache, snapshot));
         if (errors.Count > 0)
             throw new InvalidOperationException("Data validation failed:\n" + string.Join("\n", errors));
 

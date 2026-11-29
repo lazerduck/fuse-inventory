@@ -59,6 +59,12 @@
             <q-item-section side><q-chip dense outline :color="item.color">{{ item.label }}</q-chip></q-item-section>
           </q-item>
         </q-list>
+        <q-card-section v-else-if="attentionLoading" class="empty-panel" role="status">
+          <q-spinner color="primary" size="28px" /><span>Loading attention items…</span>
+        </q-card-section>
+        <q-card-section v-else-if="attentionIncomplete" class="empty-panel">
+          <q-icon name="info_outline" size="28px" /><span>No alerts in the available data. Some checks are unavailable.</span>
+        </q-card-section>
         <q-card-section v-else class="empty-panel">
           <q-icon name="check_circle" color="positive" size="36px" />
           <span>No current health, risk, or required documentation alerts.</span>
@@ -148,6 +154,7 @@ import { useOnboardingStore } from '../stores/OnboardingStore'
 import { useOnboardingTour } from '../composables/useOnboardingTour'
 import { getErrorMessage, isAuthOrPermissionError } from '../utils/error'
 import { useFuseStore } from '../stores/FuseStore'
+import { documentationIssues } from '../utils/documentationIssues'
 
 type InventoryType = 'instance' | 'datastore' | 'external'
 interface InventoryItem { key: string; type: InventoryType; name: string; searchText: string; data: any }
@@ -161,9 +168,9 @@ const fuseStore = useFuseStore()
 const onboardingStore = useOnboardingStore()
 const { startTour } = useOnboardingTour()
 
-const searchText = ref('')
-const selectedEnvironments = ref<string[]>([])
-const selectedItemTypes = ref<InventoryType[]>([])
+const searchText = ref<string | null>('')
+const selectedEnvironments = ref<string[] | null>([])
+const selectedItemTypes = ref<InventoryType[] | null>([])
 const inventoryPage = ref(1)
 const explorerExpanded = ref(true)
 const showAllAttention = ref(false)
@@ -190,7 +197,7 @@ const healthEndpointCount = computed(() => (applicationsQuery.data.value ?? []).
 const healthMonitoringEnabled = computed(() => !!fuseStore.appSettings && fuseStore.appSettings.healthCheckProvider !== HealthCheckProvider.None)
 const unhealthyCount = computed(() => healthQuery.data.value?.unhealthy ?? 0)
 const unknownCount = computed(() => healthQuery.data.value?.unknown ?? 0)
-const requiredGapCount = computed(() => documentationGaps.value.length)
+const requiredGapCount = computed(() => documentationGaps.value?.reduce((total, gap) => total + gap.count, 0))
 const openHighRiskCount = computed(() => (risksQuery.data.value ?? []).filter(r => ![RiskStatus.Closed, RiskStatus.Mitigated].includes(r.status!) && [RiskImpact.High, RiskImpact.Critical].includes(r.impact!)).length)
 
 const summaries = computed(() => [
@@ -198,19 +205,29 @@ const summaries = computed(() => [
   healthMonitoringEnabled.value
     ? { label: 'Service health', value: unhealthyCount.value, detail: `${unknownCount.value} unknown · ${healthQuery.data.value?.healthy ?? 0} healthy`, icon: 'monitor_heart', color: unhealthyCount.value ? 'negative' : 'positive', to: '/health' }
     : { label: 'Health monitoring', value: 'Off', detail: `${healthEndpointCount.value} of ${instanceCount.value} endpoints ready · Configure`, icon: 'monitor_heart', color: 'grey-7', to: '/appsettings' },
-  { label: 'Required gaps', value: requiredGapCount.value, detail: 'Missing required documentation', icon: 'fact_check', color: requiredGapCount.value ? 'warning' : 'positive', to: '/insights/documentation-completeness' },
+  { label: 'Required gaps', value: requiredGapCount.value ?? '—', detail: requiredGapCount.value === undefined
+    ? (completenessQuery.isLoading.value || applicationsQuery.isLoading.value ? 'Loading documentation…' : 'Documentation assessment unavailable')
+    : 'Missing required documentation', icon: 'fact_check', color: requiredGapCount.value === undefined ? 'grey-7' : requiredGapCount.value ? 'warning' : 'positive', to: '/insights/documentation-completeness' },
   { label: 'High risks', value: openHighRiskCount.value, detail: 'Open high or critical risks', icon: 'warning', color: openHighRiskCount.value ? 'negative' : 'positive', to: '/risks' }
 ])
 
 const documentationGaps = computed(() => {
-  if (completenessQuery.isLoading.value || completenessQuery.error.value) return []
-  const byApp = new Map((completenessQuery.data.value ?? []).map(item => [item.applicationId, item]))
-  const gaps: Array<{ key: string; title: string; detail: string; to: string }> = []
-  for (const app of applicationsQuery.data.value ?? []) {
+  if (!fuseStore.hasPermission(Permission.ApplicationsRead) || !applicationsQuery.data.value || !completenessQuery.data.value ||
+      applicationsQuery.error.value || completenessQuery.error.value) return undefined
+  const byApp = new Map(completenessQuery.data.value.map(item => [item.applicationId, item]))
+  const gaps: Array<{ key: string; title: string; detail: string; to: string; count: number }> = []
+  for (const app of applicationsQuery.data.value) {
     if (!app.id) continue
-    const health = byApp.get(app.id)
-    const missing = [!health?.versionSet && 'version', !health?.descriptionSet && 'description', !health?.ownerSet && 'owner', !health?.frameworkSet && 'framework'].filter(Boolean)
-    if (!health || missing.length) gaps.push({ key: `docs-${app.id}`, title: app.name ?? 'Application', detail: !health ? 'Documentation assessment unavailable' : `Missing ${missing.join(', ')}`, to: `/applications/${app.id}` })
+    const name = app.name || 'Application'
+    const appUrl = `/applications/${app.id}`
+    const { required, instances } = documentationIssues(byApp.get(app.id))
+    if (required.length) gaps.push({ key: `docs-${app.id}`, title: name, detail: required.join(' · '), to: appUrl, count: required.length })
+    for (const { instanceId, issues } of instances) {
+      const instance = app.instances?.find(i => i.id === instanceId)
+      const environment = environmentsQuery.lookup.value[instance?.environmentId ?? '']
+      gaps.push({ key: `docs-${app.id}-${instanceId}`, title: `${name} — ${environment || 'Instance'}`,
+        detail: issues.join(' · '), to: instanceId ? `${appUrl}/instances/${instanceId}` : appUrl, count: issues.length })
+    }
   }
   return gaps
 })
@@ -225,10 +242,13 @@ const attentionItems = computed<AttentionItem[]>(() => {
     if ([RiskStatus.Closed, RiskStatus.Mitigated].includes(risk.status!) || ![RiskImpact.High, RiskImpact.Critical].includes(risk.impact!)) continue
     items.push({ key: `risk-${risk.id}`, severity: risk.impact === RiskImpact.Critical ? 90 : 80, title: risk.title ?? 'Untitled risk', detail: `${risk.impact} impact · ${risk.status}`, label: risk.impact ?? 'Risk', icon: 'warning', color: risk.impact === RiskImpact.Critical ? 'negative' : 'deep-orange', to: risk.id ? `/risks/${risk.id}/edit` : '/risks' })
   }
-  for (const gap of documentationGaps.value) items.push({ ...gap, severity: 50, label: 'Documentation', icon: 'description', color: 'warning' })
+  for (const gap of documentationGaps.value ?? []) items.push({ ...gap, severity: 50, label: 'Documentation', icon: 'description', color: 'warning' })
   return items.sort((a, b) => b.severity - a.severity || a.title.localeCompare(b.title))
 })
 const visibleAttentionItems = computed(() => showAllAttention.value ? attentionItems.value : attentionItems.value.slice(0, ATTENTION_LIMIT))
+const attentionLoading = computed(() => [applicationsQuery, completenessQuery, healthQuery, risksQuery].some(query => query.isLoading.value))
+const attentionIncomplete = computed(() => requiredGapCount.value === undefined || !fuseStore.hasPermission(Permission.RisksRead) ||
+  !!risksQuery.error.value || (healthMonitoringEnabled.value && (!healthQuery.data.value?.providerAvailable || !!healthQuery.error.value)))
 
 function makeLookup<T>(arr: T[] | undefined, getId: (item: T) => string | undefined, getLabel: (item: T) => string | undefined, fallback: string) {
   return (arr ?? []).reduce<Record<string, string>>((map, item) => { map[getId(item) ?? ''] = getLabel(item) ?? fallback; return map }, {})
@@ -241,13 +261,13 @@ const applicationLookup = computed(() => makeLookup(applicationsQuery.data.value
 const tagInfoLookup = tagsQuery.tagInfoLookup
 const environmentOptions = computed(() => (environmentsQuery.data.value ?? []).map(e => ({ label: e.name ?? 'Environment', value: e.id ?? '' })))
 const itemTypeOptions = [{ label: 'Instances', value: 'instance' }, { label: 'Data Stores', value: 'datastore' }, { label: 'External Resources', value: 'external' }]
-const environmentDisplay = computed(() => selectedEnvironments.value.length ? `${selectedEnvironments.value.length} environment${selectedEnvironments.value.length === 1 ? '' : 's'}` : 'All environments')
-const itemTypeDisplay = computed(() => selectedItemTypes.value.length ? `${selectedItemTypes.value.length} item type${selectedItemTypes.value.length === 1 ? '' : 's'}` : 'All item types')
+const environmentDisplay = computed(() => selectedEnvironments.value?.length ? `${selectedEnvironments.value.length} environment${selectedEnvironments.value.length === 1 ? '' : 's'}` : 'All environments')
+const itemTypeDisplay = computed(() => selectedItemTypes.value?.length ? `${selectedItemTypes.value.length} item type${selectedItemTypes.value.length === 1 ? '' : 's'}` : 'All item types')
 
 const filteredInventoryItems = computed<InventoryItem[]>(() => {
   const items: InventoryItem[] = []
-  const types = selectedItemTypes.value.length ? selectedItemTypes.value : ALL_ITEM_TYPES
-  const envs = selectedEnvironments.value
+  const types = selectedItemTypes.value?.length ? selectedItemTypes.value : ALL_ITEM_TYPES
+  const envs = selectedEnvironments.value ?? []
   const tags = tagInfoLookup.value
   if (types.includes('instance')) for (const app of applicationsQuery.data.value ?? []) for (const instance of app.instances ?? []) {
     if (envs.length && !envs.includes(instance.environmentId ?? '')) continue
@@ -268,7 +288,7 @@ const filteredInventoryItems = computed<InventoryItem[]>(() => {
     const tagNames = (resource.tagIds ?? []).map(id => tags[id]?.name ?? id).join(' ')
     items.push({ key: `external-${resource.id}`, type: 'external', name: resource.name ?? 'Unknown', searchText: `${resource.name} ${resource.description} ${resource.resourceUri} ${tagNames}`, data: { externalResource: resource } })
   }
-  const term = searchText.value.toLowerCase().trim()
+  const term = (searchText.value ?? '').toLowerCase().trim()
   return items.filter(item => !term || item.searchText.toLowerCase().includes(term)).sort((a, b) => a.name.localeCompare(b.name))
 })
 const pageCount = computed(() => Math.ceil(filteredInventoryItems.value.length / INVENTORY_PAGE_SIZE))
@@ -316,7 +336,7 @@ function formatRelativeDate(value?: Date) {
   return formatter.format(Math.round(seconds / 86400), 'day')
 }
 async function refreshDashboard() {
-  await Promise.all([...inventoryQueries, healthQuery, completenessQuery, risksQuery].map(query => query.refetch()))
+  await Promise.all([...inventoryQueries, healthQuery, completenessQuery, risksQuery].filter(query => query.isEnabled.value).map(query => query.refetch()))
   if (canReadActivity.value) await queryActivity({ page: 1, pageSize: 5 })
 }
 async function startOnboardingTour() {
