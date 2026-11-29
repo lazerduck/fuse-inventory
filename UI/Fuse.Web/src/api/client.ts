@@ -27480,6 +27480,7 @@ export class ApplicationHealth implements IApplicationHealth {
   tagCount?: number;
   pipelineCount?: number;
   instanceHealths?: ApplicationInstanceHealth[] | undefined;
+  readonly documentationGaps?: DocumentationGap[] | undefined;
 
   constructor(data?: IApplicationHealth) {
     if (data) {
@@ -27503,6 +27504,11 @@ export class ApplicationHealth implements IApplicationHealth {
         this.instanceHealths = [] as any;
         for (let item of _data["instanceHealths"])
           this.instanceHealths!.push(ApplicationInstanceHealth.fromJS(item));
+      }
+      if (Array.isArray(_data["documentationGaps"])) {
+        (this as any).documentationGaps = [] as any;
+        for (let item of _data["documentationGaps"])
+          (this as any).documentationGaps!.push(DocumentationGap.fromJS(item));
       }
     }
   }
@@ -27528,6 +27534,13 @@ export class ApplicationHealth implements IApplicationHealth {
       for (let item of this.instanceHealths)
         data["instanceHealths"].push(item ? item.toJSON() : (undefined as any));
     }
+    if (Array.isArray(this.documentationGaps)) {
+      data["documentationGaps"] = [];
+      for (let item of this.documentationGaps)
+        data["documentationGaps"].push(
+          item ? item.toJSON() : (undefined as any),
+        );
+    }
     return data;
   }
 }
@@ -27541,6 +27554,7 @@ export interface IApplicationHealth {
   tagCount?: number;
   pipelineCount?: number;
   instanceHealths?: ApplicationInstanceHealth[] | undefined;
+  documentationGaps?: DocumentationGap[] | undefined;
 }
 
 export class ApplicationInstance implements IApplicationInstance {
@@ -32264,6 +32278,54 @@ export interface IDiscoveredAzureResource {
   location?: string | undefined;
   alreadyAdded?: boolean;
   ignored?: boolean;
+}
+
+export class DocumentationGap implements IDocumentationGap {
+  scope?: string | undefined;
+  field?: string | undefined;
+  severity?: string | undefined;
+  instanceId?: string | undefined;
+
+  constructor(data?: IDocumentationGap) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.scope = _data["scope"];
+      this.field = _data["field"];
+      this.severity = _data["severity"];
+      this.instanceId = _data["instanceId"];
+    }
+  }
+
+  static fromJS(data: any): DocumentationGap {
+    data = typeof data === "object" ? data : {};
+    let result = new DocumentationGap();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["scope"] = this.scope;
+    data["field"] = this.field;
+    data["severity"] = this.severity;
+    data["instanceId"] = this.instanceId;
+    return data;
+  }
+}
+
+export interface IDocumentationGap {
+  scope?: string | undefined;
+  field?: string | undefined;
+  severity?: string | undefined;
+  instanceId?: string | undefined;
 }
 
 export class DriftResolutionOperation implements IDriftResolutionOperation {

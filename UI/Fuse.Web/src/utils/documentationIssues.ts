@@ -1,29 +1,31 @@
 import type { IApplicationHealth } from 'api/client'
 
+interface IssueGroup {
+  instanceId?: string
+  required: string[]
+  recommended: string[]
+}
+
+const labels: Record<string, string> = {
+  description: 'Description', version: 'Version', framework: 'Framework', owner: 'Owner',
+  platformId: 'Platform', baseUri: 'Base URI', healthUri: 'Health URI', openApiUri: 'OpenAPI URI'
+}
+
 export function documentationIssues(assessment?: IApplicationHealth) {
-  const required: string[] = []
-  const recommended: string[] = []
-  const instances: { instanceId?: string; issues: string[] }[] = []
-
-  if (!assessment) {
-    required.push('Completeness data is unavailable for this application')
-    return { required, recommended, instances }
+  const application: IssueGroup = { required: [], recommended: [] }
+  const instances = new Map<string, IssueGroup>()
+  if (!assessment?.documentationGaps) {
+    application.required.push('Completeness data is unavailable for this application')
   }
-
-  if (!assessment.descriptionSet) required.push('Description is not set')
-  if (!assessment.versionSet) recommended.push('Version is not set')
-  if (!assessment.frameworkSet) recommended.push('Framework is not set')
-  if (!assessment.ownerSet) recommended.push('Owner is not set')
-
-  for (const instance of assessment.instanceHealths ?? []) {
-    const issues: string[] = []
-    if (!instance.platformSet) issues.push('Platform is not set')
-    if (!instance.baseUriSet) issues.push('Base URI is not set')
-    if (!instance.healthUriSet) issues.push('Health URI is not set')
-    if (!instance.openApiUriSet) issues.push('OpenAPI URI is not set')
-    if (!instance.versionSet) issues.push('Instance version is not set')
-    if (issues.length) instances.push({ instanceId: instance.instanceId, issues })
+  for (const { scope, instanceId, field, severity } of assessment?.documentationGaps ?? []) {
+    if (!field || (severity !== 'required' && severity !== 'recommended')) continue
+    let group = application
+    if (scope === 'instance' && instanceId) {
+      group = instances.get(instanceId) ?? { instanceId, required: [], recommended: [] }
+      instances.set(instanceId, group)
+    }
+    const label = scope === 'instance' && field === 'version' ? 'Instance version' : labels[field] ?? field
+    group[severity].push(`${label} is not set`)
   }
-
-  return { required, recommended, instances }
+  return { application, instances: [...instances.values()] }
 }

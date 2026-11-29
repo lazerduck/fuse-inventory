@@ -55,10 +55,14 @@
                 :label="`Instance ${formatShortId(instanceIssue.instanceId)}`"
               >
                 <q-list dense>
-                  <q-item v-for="issue in instanceIssue.issues" :key="issue">
+                  <q-item v-for="issue in instanceIssue.required" :key="issue">
                     <q-item-section avatar>
                       <q-icon name="error_outline" color="negative" size="18px" />
                     </q-item-section>
+                    <q-item-section>{{ issue }}</q-item-section>
+                  </q-item>
+                  <q-item v-for="issue in instanceIssue.recommended" :key="issue">
+                    <q-item-section avatar><q-icon name="warning" color="orange" size="18px" /></q-item-section>
                     <q-item-section>{{ issue }}</q-item-section>
                   </q-item>
                 </q-list>
@@ -90,13 +94,13 @@ interface Props {
 
 const props = defineProps<Props>()
 const issues = computed(() => documentationIssues(props.completeness))
-const requiredItems = computed(() => props.app.id ? issues.value.required : ['Application ID is missing'])
-const recommendedItems = computed(() => issues.value.recommended)
-const instanceIssues = computed(() => issues.value.instances.filter(instance => instance.instanceId))
+const requiredItems = computed(() => props.app.id ? issues.value.application.required : ['Application ID is missing'])
+const recommendedItems = computed(() => issues.value.application.recommended)
+const instanceIssues = computed(() => issues.value.instances)
 
 const indicator = computed(() => {
-  const totalRequired = requiredItems.value.length + instanceIssues.value.reduce((sum, item) => sum + item.issues.length, 0)
-  const totalRecommended = recommendedItems.value.length
+  const totalRequired = requiredItems.value.length + instanceIssues.value.reduce((sum, item) => sum + item.required.length, 0)
+  const totalRecommended = recommendedItems.value.length + instanceIssues.value.reduce((sum, item) => sum + item.recommended.length, 0)
 
   if (totalRequired > 0) {
     return {

@@ -45,7 +45,7 @@ public sealed class ApplicationTools(
             .Where(a => environmentId is null || a.Instances.Any(i => i.EnvironmentId == environmentId))
             .Where(a => platformId is null || a.Instances.Any(i => i.PlatformId == platformId))
             .Where(a => tagId is null || a.TagIds.Contains(tagId.Value) || a.Instances.Any(i => i.TagIds.Contains(tagId.Value)))
-            .Where(a => !incompleteOnly || healthById.TryGetValue(a.Id, out var h) && HasGaps(h))
+            .Where(a => !incompleteOnly || healthById.TryGetValue(a.Id, out var h) && h.DocumentationGaps.Count > 0)
             .Select(a => new
             {
                 a.Id, a.Name, a.Version, a.Description, a.Owner, a.Framework, a.RepositoryUri,
@@ -283,25 +283,9 @@ public sealed class ApplicationTools(
 
     private static object ToCompletenessReview(ApplicationHealth h)
     {
-        var gaps = new List<object>();
-        if (!h.VersionSet) gaps.Add(new { Scope = "application", Field = "version", Severity = "required" });
-        if (!h.DescriptionSet) gaps.Add(new { Scope = "application", Field = "description", Severity = "required" });
-        if (!h.OwnerSet) gaps.Add(new { Scope = "application", Field = "owner", Severity = "required" });
-        if (!h.FrameworkSet) gaps.Add(new { Scope = "application", Field = "framework", Severity = "required" });
-        foreach (var i in h.InstanceHealths)
-        {
-            if (!i.PlatformSet) gaps.Add(new { Scope = "instance", Field = "platformId", Severity = "required", i.InstanceId });
-            if (!i.BaseUriSet) gaps.Add(new { Scope = "instance", Field = "baseUri", Severity = "recommended", i.InstanceId });
-            if (!i.HealthUriSet) gaps.Add(new { Scope = "instance", Field = "healthUri", Severity = "recommended", i.InstanceId });
-            if (!i.OpenApiUriSet) gaps.Add(new { Scope = "instance", Field = "openApiUri", Severity = "recommended", i.InstanceId });
-            if (!i.VersionSet) gaps.Add(new { Scope = "instance", Field = "version", Severity = "required", i.InstanceId });
-        }
+        var gaps = h.DocumentationGaps;
         return new { h.ApplicationId, IsComplete = gaps.Count == 0, Gaps = gaps };
     }
-
-    private static bool HasGaps(ApplicationHealth h) =>
-        !h.VersionSet || !h.DescriptionSet || !h.OwnerSet || !h.FrameworkSet
-        || h.InstanceHealths.Any(i => !i.PlatformSet || !i.BaseUriSet || !i.HealthUriSet || !i.OpenApiUriSet || !i.VersionSet);
 
     private static void EnsureCurrent(DateTime actual, DateTime expected)
     {

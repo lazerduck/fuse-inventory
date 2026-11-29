@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Fuse.Core.Models;
 
 public record ApplicationHealth
@@ -10,7 +12,37 @@ public record ApplicationHealth
     int TagCount,
     int PipelineCount,
     List<ApplicationInstanceHealth> InstanceHealths
-);
+)
+{
+    public IReadOnlyList<DocumentationGap> DocumentationGaps
+    {
+        get
+        {
+            var gaps = new List<DocumentationGap>();
+            if (!DescriptionSet) gaps.Add(new("application", "description", "required"));
+            if (!VersionSet) gaps.Add(new("application", "version", "recommended"));
+            if (!FrameworkSet) gaps.Add(new("application", "framework", "recommended"));
+            if (!OwnerSet) gaps.Add(new("application", "owner", "recommended"));
+
+            foreach (var instance in InstanceHealths)
+            {
+                if (!instance.PlatformSet) gaps.Add(new("instance", "platformId", "required", instance.InstanceId));
+                if (!instance.BaseUriSet) gaps.Add(new("instance", "baseUri", "required", instance.InstanceId));
+                if (!instance.HealthUriSet) gaps.Add(new("instance", "healthUri", "required", instance.InstanceId));
+                if (!instance.OpenApiUriSet) gaps.Add(new("instance", "openApiUri", "required", instance.InstanceId));
+                if (!instance.VersionSet) gaps.Add(new("instance", "version", "required", instance.InstanceId));
+            }
+
+            return gaps;
+        }
+    }
+}
+
+public sealed record DocumentationGap(
+    string Scope,
+    string Field,
+    string Severity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InstanceId = null);
 
 public record ApplicationInstanceHealth
 (

@@ -191,19 +191,15 @@ const alerts = computed<CompletenessAlertRow[]>(() => {
     const appName = app.name ?? app.id
     const completeness = completenessByAppId.value.get(app.id)
 
-    const gaps = documentationIssues(completeness)
-    for (const severity of ['required', 'recommended'] as const) {
-      for (const issue of gaps[severity]) {
-        rows.push({ id: `${app.id}:${issue}`, severity, entityType: 'Application',
-          issue, applicationName: appName, applicationId: app.id })
-      }
-    }
-    for (const { instanceId, issues } of gaps.instances) {
-      const instance = app.instances?.find(i => i.id === instanceId)
-      const instanceLabel = buildInstanceLabel(instance, instanceId)
-      for (const issue of issues) {
-        rows.push({ id: `${app.id}:${instanceId}:${issue}`, severity: 'required', entityType: 'Instance',
-          issue, applicationName: appName, applicationId: app.id, instanceId, instanceLabel })
+    const { application, instances } = documentationIssues(completeness)
+    for (const group of [application, ...instances]) {
+      const instanceId = group.instanceId
+      const instanceLabel = instanceId ? buildInstanceLabel(app.instances?.find(i => i.id === instanceId), instanceId) : undefined
+      for (const severity of ['required', 'recommended'] as const) {
+        for (const issue of group[severity]) {
+          rows.push({ id: `${instanceId ?? app.id}:${issue}`, severity, entityType: instanceId ? 'Instance' : 'Application',
+            issue, applicationName: appName, applicationId: app.id, instanceId, instanceLabel })
+        }
       }
     }
   }

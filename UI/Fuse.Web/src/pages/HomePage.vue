@@ -220,13 +220,14 @@ const documentationGaps = computed(() => {
     if (!app.id) continue
     const name = app.name || 'Application'
     const appUrl = `/applications/${app.id}`
-    const { required, instances } = documentationIssues(byApp.get(app.id))
-    if (required.length) gaps.push({ key: `docs-${app.id}`, title: name, detail: required.join(' · '), to: appUrl, count: required.length })
-    for (const { instanceId, issues } of instances) {
+    const { application, instances } = documentationIssues(byApp.get(app.id))
+    if (application.required.length) gaps.push({ key: `docs-${app.id}`, title: name, detail: application.required.join(' · '), to: appUrl, count: application.required.length })
+    for (const { instanceId, required } of instances) {
+      if (!required.length) continue
       const instance = app.instances?.find(i => i.id === instanceId)
       const environment = environmentsQuery.lookup.value[instance?.environmentId ?? '']
       gaps.push({ key: `docs-${app.id}-${instanceId}`, title: `${name} — ${environment || 'Instance'}`,
-        detail: issues.join(' · '), to: instanceId ? `${appUrl}/instances/${instanceId}` : appUrl, count: issues.length })
+        detail: required.join(' · '), to: instanceId ? `${appUrl}/instances/${instanceId}` : appUrl, count: required.length })
     }
   }
   return gaps
