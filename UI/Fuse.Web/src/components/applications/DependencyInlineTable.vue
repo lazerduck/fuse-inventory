@@ -128,7 +128,7 @@
             :options="authKindOptions"
             class="dep-select"
           />
-          <q-badge v-else :label="cellProps.row.dep.authKind ?? 'None'" outline />
+          <span v-else>{{ cellProps.row.dep.authKind ?? 'None' }}</span>
         </q-td>
       </template>
 
