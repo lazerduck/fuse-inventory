@@ -7,8 +7,8 @@
     <q-banner v-if="!canRead" dense class="bg-orange-1 text-orange-9 q-mb-md">You do not have permission to view Redis integrations.</q-banner>
     <q-banner v-if="integrationError" dense class="bg-red-1 text-negative q-mb-md">{{ integrationError }}</q-banner>
     <q-card v-if="canRead" class="content-card">
-      <q-table flat bordered :rows="integrations" :columns="columns" row-key="id" :loading="query.isLoading.value"
-        :pagination="pagination" @update:pagination="Object.assign(pagination, $event)" :filter="filter">
+      <q-table flat bordered :rows="linkedConnections" :columns="columns" row-key="id" :loading="query.isLoading.value"
+        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)" :filter="pageLink.connectionId ? '' : filter">
         <template #top-right><q-input v-model="filter" dense outlined placeholder="Search Redis integrations" aria-label="Search Redis integrations" /></template>
         <template #body-cell-dataStore="props"><q-td :props="props">{{ dataStoreLookup[props.row.dataStoreId] || props.row.dataStoreId }}</q-td></template>
         <template #body-cell-test="props"><q-td :props="props">
@@ -43,6 +43,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import IntegrationPasswordButton from '../components/integrations/IntegrationPasswordButton.vue'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -150,6 +151,10 @@ async function testSaved(item: RedisIntegrationResponse) {
     if (mounted && probeVersions.get(id) === version) Notify.create({ type: 'negative', message: getErrorMessage(error, 'Unable to test Redis connection') })
   } finally { activeProbes.delete(id) }
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+const linkedConnections = useIntegrationPageLink(pageLink, integrations,
+  () => canRead.value && canCreate.value, openCreate)
 </script>
 
 <style scoped>

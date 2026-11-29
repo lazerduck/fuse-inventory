@@ -2,17 +2,17 @@
 
 An integration review records what an application needs from one saved connection. For example, document that the orders worker's PostgreSQL account needs `SELECT` on `app.orders`, and that it should have no `DELETE` access. Create a separate expectation for each privilege. Either expectation can drift independently.
 
-1. Open **Integrations → Integration reviews** or open reviews from a provider's integration page.
+1. Open **Integrations** in the sidebar to see your configured connections. Select **Integration reviews** to see expectations across providers. When the page shows a **Tools** menu, it contains **Integration reviews** and **Azure settings** according to your permissions. **Add integration** lists the providers you can set up.
 2. Select **New review**, a connection, a check and the inventory account when required. Enter a representative resource or configuration. Use synthetic example keys, routing keys and property values because these fields appear in the saved review and its history.
 3. Save and select **Check now**. Expand the result for the observation time, scope, provider evidence, affected applications and inspection history.
-4. Open an affected instance to see its other findings alongside recorded health transitions. Fuse follows account and identity dependencies and explicit instance links. Owners, environments and assigned responsibilities appear according to the viewer's inventory permissions.
+4. Open an affected instance and select **Integration findings** to see each linked review's latest result and last check time. Select a finding and expand **Inspection history** for earlier attempts. When health monitoring is enabled, **Service Health** shows instance health transitions. Fuse follows account and identity dependencies and explicit instance links. Owners, environments and assigned responsibilities appear according to the viewer's inventory permissions.
 
 ## Access on an application instance
 
-Open an application instance and select **Access**. Each entry shows the dependency, the account or managed identity it uses, the documented expectation, the latest observation and when it was checked. You can open the underlying review for its history. **Check now** runs the inspection again for users with refresh permission.
+The **Access** tab appears when an application instance has a supported dependency visible to you. Each entry shows the dependency, the account or managed identity it uses, the documented expectation, the latest observation and when it was checked. You can open the underlying review for its history. **Check now** runs the inspection again for users with refresh permission.
 
 - **SQL account.** Document whole-database privileges on the account linked to the data-store dependency. Set up its grant review from **Access**. For example, if the account needs database-wide EXECUTE and SQL verifies access to 30 of 50 procedures through individual grants, the view can show both the missing database grant and the observed procedure count.
-- **Service Bus managed identity.** Link the broker dependency to a Fuse managed identity with its Entra tenant and principal object IDs. Add a queue expectation and select the built-in role, for example **Sender** on `orders`. The observation shows where Azure assigned that role. Select **Queue only** when an inherited assignment should count as drift. [Service Bus role evidence](servicebus.md#saved-reviews)
+- **Service Bus managed identity.** On the **Dependencies** tab, select **Check access** on the broker that uses the managed identity. Enter the queue, choose an action such as **Send**, then select **Save and check**. Fuse uses the linked identity and connection and shows the result there. When several connections cover the broker, choose which one to check. Select **Require queue-only assignment** when a role inherited from the namespace should count as drift. [Service Bus role evidence](servicebus.md#saved-reviews)
 
 A dependency can appear before its first check. **Undocumented** means there is no recorded access expectation. **Unknown coverage** means Fuse lacks evidence for a comparison. Opening the view reads saved observations. Refresh after an external permission change to see its effect.
 

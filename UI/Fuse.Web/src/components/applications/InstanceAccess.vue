@@ -1,5 +1,5 @@
 <template>
-  <section v-if="canRead" class="instance-access" aria-label="Instance access">
+  <section v-if="visible" class="instance-access" aria-label="Instance access">
     <h2>Access</h2>
     <p v-if="error" role="alert" class="request-error">
       {{ error }} <q-btn flat dense no-caps color="primary" label="Retry" @click="load(failedReview)" />
@@ -43,7 +43,7 @@
             </dd>
           </div>
         </dl>
-        <footer v-if="row.checkedAt || row.reviewId || canSetUp(row) || canDocumentGrants(row)" class="access-footer">
+        <footer v-if="row.checkedAt || row.reviewId || canOpenSetup(row) || canDocumentGrants(row)" class="access-footer">
           <span v-if="row.checkedAt" class="checked">Last checked
             <time :datetime="row.checkedAt.toISOString()">{{ row.checkedAt.toLocaleString() }}</time>
           </span>
@@ -51,9 +51,9 @@
             <q-btn v-if="canReadReviews && row.reviewId" flat dense no-caps color="primary" label="View review"
               :to="{ name: 'integrationReviews', query: { review: row.reviewId } }" />
             <q-btn v-if="canDocumentGrants(row)" flat dense no-caps color="primary" label="Document account grants" :to="principalRoute(row)" />
-            <q-btn v-if="canSetUp(row)" flat dense no-caps
-              color="primary" icon="add" :label="row.provider === 'sql' ? 'Set up grant review' : 'Add queue expectation'"
-              :to="newReviewRoute(row)" />
+            <q-btn v-if="canOpenSetup(row)" flat dense no-caps
+              color="primary" :icon="row.provider === 'sql' ? 'add' : 'link'" :label="row.provider === 'sql' ? 'Set up grant review' : 'View on dependency'"
+              :to="setupRoute(row)" />
             <q-btn v-if="!readonly && row.reviewId && canRefresh" outline dense no-caps color="primary" icon="refresh"
               label="Check now" :loading="refreshing === row.reviewId" :disable="!!refreshing"
               @click="load(row.reviewId)" />
@@ -61,37 +61,29 @@
         </footer>
       </article>
     </template>
-    <div v-else-if="!error" class="empty">
-      <p>No SQL account or Service Bus managed identity dependencies are visible for this instance.</p>
-      <q-btn v-if="!readonly" flat no-caps color="primary" label="View dependencies" @click="$emit('show-dependencies')" />
-    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useFuseClient } from '../../composables/useFuseClient'
+import { computed } from 'vue'
+import type { InstanceAccessRow as Row } from '../../api/client'
+import type { useInstanceAccess } from '../../composables/useInstanceAccess'
 import { useFuseStore } from '../../stores/FuseStore'
-import { providerNames, reviewError } from '../integrations/reviewDisplay'
+import { providerNames } from '../integrations/reviewDisplay'
 
-const props = defineProps<{ applicationId: string; instanceId: string; readonly?: boolean }>()
-defineEmits<{ 'show-dependencies': [] }>()
-const client = useFuseClient()
+const props = defineProps<{ access: ReturnType<typeof useInstanceAccess>; applicationId: string; instanceId: string; readonly?: boolean }>()
+const { rows, loading, refreshing, failedReview, error, visible, load } = props.access
 const store = useFuseStore()
-type Row = NonNullable<Awaited<ReturnType<typeof client.instanceAccessGet>>['rows']>[number]
-const rows = ref<Row[]>([])
-const loading = ref(false)
-const refreshing = ref<string>()
-const failedReview = ref<string>()
-const error = ref('')
-const canRead = computed(() => store.hasPermission('application:read'))
 const canReadReviews = computed(() => store.hasPermission('integrationreviews:read'))
 const canManageReviews = computed(() => canReadReviews.value && store.hasPermission('integrationreviews:manage'))
 const canRefresh = computed(() => canReadReviews.value && store.hasPermission('integrationreviews:refresh'))
 const columns = [{ key: 'expected', label: 'Expected access' }, { key: 'observed', label: 'Observed access' }] as const
 const previewCount = (row: Row, column: 'expected' | 'observed') => row.provider === 'sql' && column === 'observed' ? 2 : 1
-const canSetUp = (row: Row) => !props.readonly && canManageReviews.value && row.principalId &&
-  row.canConfigureReview && (!row.reviewId || row.provider === 'servicebus')
+function canOpenSetup(row: Row) {
+  if (props.readonly || !row.principalId || !canReadReviews.value) return false
+  if (row.provider === 'servicebus') return !!row.reviewId || (canRefresh.value && !!row.canConfigureReview)
+  return canManageReviews.value && row.canConfigureReview && !row.reviewId
+}
 const canDocumentGrants = (row: Row) => !props.readonly && row.principalId && row.provider === 'sql' &&
   !row.expected?.length && store.hasPermission('accounts:update')
 const statusLabels: Record<string, string> = {
@@ -109,54 +101,17 @@ function principalRoute(row: Row) {
     : (props.readonly ? 'viewIdentity' : 'identityEdit')
   return { name, params: { id: row.principalId } }
 }
-function newReviewRoute(row: Row) {
+function setupRoute(row: Row) {
+  if (row.provider === 'servicebus') return {
+    name: 'instanceEdit', params: { applicationId: props.applicationId, instanceId: props.instanceId },
+    query: { tab: 'dependencies', checkAccess: row.dependencyId }
+  }
   return { name: 'integrationReviews', query: {
     newReview: '1', provider: row.provider, integration: row.integrationId, target: row.targetId,
     principal: row.principalId, instance: props.instanceId
   } }
 }
 
-let pending: AbortController | undefined
-async function load(reviewId?: string) {
-  pending?.abort()
-  const controller = new AbortController()
-  pending = controller
-  const { signal } = controller
-  error.value = ''
-  failedReview.value = undefined
-  loading.value = !reviewId
-  refreshing.value = reviewId
-  let retryReview = reviewId
-  try {
-    if (reviewId) {
-      await client.reviewsRefresh(reviewId, signal)
-      retryReview = undefined
-    }
-    if (signal.aborted) return
-    const result = await client.instanceAccessGet(props.applicationId, props.instanceId, signal)
-    if (!signal.aborted) rows.value = result.rows ?? []
-  } catch (e) {
-    if (!signal.aborted) {
-      error.value = reviewError(e)
-      failedReview.value = retryReview
-    }
-  } finally {
-    if (!signal.aborted) {
-      loading.value = false
-      refreshing.value = undefined
-    }
-  }
-}
-watch(() => [props.applicationId, props.instanceId, canRead.value, store.currentUser,
-  store.userPermissions, store.posturePermissions], () => {
-  pending?.abort()
-  rows.value = []
-  error.value = ''
-  loading.value = false
-  refreshing.value = undefined
-  if (canRead.value && props.applicationId && props.instanceId) void load()
-}, { immediate: true, deep: true })
-onBeforeUnmount(() => pending?.abort())
 </script>
 
 <style scoped>
@@ -164,7 +119,7 @@ onBeforeUnmount(() => pending?.abort())
 h2, h3, p, dl, dd, ul { margin: 0; }
 h2 { font-size: 1.35rem; font-weight: 600; line-height: 1.4; margin-bottom: 1rem; }
 h3 { font-size: 1.15rem; font-weight: 600; line-height: 1.4; }
-.access-card, .empty { border: 1px solid var(--fuse-panel-border); border-radius: 8px; background: var(--fuse-card-bg); }
+.access-card { border: 1px solid var(--fuse-panel-border); border-radius: 8px; background: var(--fuse-card-bg); }
 .access-card { overflow-wrap: anywhere; }
 .access-card + .access-card { margin-top: 1rem; }
 .access-header, .access-footer { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
@@ -185,8 +140,6 @@ summary { cursor: pointer; color: var(--q-primary); width: fit-content; }
 ul { padding-left: 1.1em; margin-top: .3rem; }
 .access-footer { align-items: center; border-top: 1px solid var(--fuse-panel-border); padding: .55rem 1.25rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
-.empty { padding: 1rem 1.25rem; }
-.empty .q-btn { margin-top: .5rem; }
 .request-error { margin-bottom: .75rem; }
 @media (max-width: 600px) {
   .comparison { grid-template-columns: minmax(0, 1fr); }

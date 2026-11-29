@@ -21,7 +21,7 @@
     }}</q-banner>
     <q-linear-progress v-if="busy" indeterminate aria-label="Loading" />
     <q-list bordered separator>
-      <q-item v-for="item in items" :key="item.id" class="integration">
+      <q-item v-for="item in linkedConnections" :key="item.id" class="integration">
         <q-item-section
           ><q-item-label>{{ item.name }}</q-item-label
           ><q-item-label caption>{{
@@ -204,6 +204,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { onBeforeUnmount, ref, watch } from "vue";
 import AzureResourceSelection from "../components/secretProvider/AzureResourceSelection.vue";
 import { useQuasar } from "quasar";
@@ -331,6 +332,8 @@ async function edit(item?: ServiceBusConnection) {
     brokers.value = (await client.messageBrokerAll(signal)).filter(
       (b) => b.kind?.toLowerCase() === "azure service bus",
     );
+    if (!item && pageLink.initialBrokerId && brokers.value.some(b => b.id === pageLink.initialBrokerId))
+      form.value.messageBrokerId = pageLink.initialBrokerId;
   } catch (e) {
     formError.value = message(e);
   }
@@ -386,6 +389,10 @@ function remove(item: ServiceBusConnection) {
     }),
   );
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+const linkedConnections = useIntegrationPageLink(pageLink, items,
+  () => allowed('read') && allowed('create'), () => edit())
 </script>
 
 <style scoped src="../styles/pages.css"></style>

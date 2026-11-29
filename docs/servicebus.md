@@ -1,6 +1,6 @@
 # Read-only Azure Service Bus integration
 
-Create a message broker with kind **Azure Service Bus**. Under **Integrations → Azure Service Bus**, select that broker and paste the full Azure Resource Manager ID of its namespace. Choose the shared Azure client secret configured in Fuse, or the deployment's managed identity. A saved integration stores the resource ID and authentication mode. It uses the Azure public cloud management endpoint.
+Create a message broker with kind **Azure Service Bus**. Under **Integrations → Add integration → Azure Service Bus**, select that broker and paste the full Azure Resource Manager ID of its namespace. Choose the shared Azure client secret configured in Fuse, or the deployment's managed identity. A saved integration stores the resource ID and authentication mode. It uses the Azure public cloud management endpoint.
 
 **Test connection** reads the first page of queues. **Inspect** lists queues, reads authorization-rule metadata at the namespace and queue scopes, and compares the queues with the selected broker's inventory. A Reader assignment on the namespace allows metadata inspection. An identity with Reader on one queue can inspect that queue directly when it is named in the broker inventory, even when namespace enumeration is denied.
 

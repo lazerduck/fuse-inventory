@@ -101,6 +101,7 @@ body.body--dark {
 
 /* Shared working surfaces: compact, quiet, and consistent across entity pages. */
 body { color: var(--fuse-text); }
+.fuse-text-muted { color: var(--fuse-text-muted); }
 .q-card, .q-table__container { border-radius: 5px; box-shadow: none; border: 1px solid var(--fuse-panel-border); }
 .q-table__container { background: var(--fuse-card-bg); }
 .q-card > .q-table__container { border: 0; }

@@ -1,7 +1,6 @@
 # Read-only MongoDB integration
 
-Create a **MongoDB** data store, then add its connection under **MongoDB** in the
-Integrations menu. Each integration inspects one database at
+Create a **MongoDB** data store, then add its connection under **Integrations → Add integration → MongoDB**. Each integration inspects one database at
 `mongodb://host:27017/database`. Enter the inspection username, password and its
 **authentication database** separately. The authentication database can differ
 from the database being inspected. Saving does not contact MongoDB.

@@ -276,62 +276,17 @@
                 Blast Radius
               </q-item-section>
             </q-item>
-          </q-expansion-item>
-
-          <q-expansion-item label="Integrations" icon="cloud_sync" dense expand-separator class="nav-group nav-group--integrations">
-            <q-item v-if="fuseStore.hasPermission('integrationreviews:read')" clickable v-ripple :to="{name:'integrationReviews'}" active-class="nav-active">
-              <q-item-section avatar><q-icon name="fact_check" /></q-item-section>
-              <q-item-section>Integration reviews</q-item-section>
-            </q-item>
             <q-item v-if="fuseStore.appSettings?.scrumPokerEnabled" clickable v-ripple :to="{ name: 'scrumPoker' }" active-class="nav-active">
               <q-item-section avatar><q-icon name="style" /></q-item-section>
               <q-item-section>Scrum Poker</q-item-section>
             </q-item>
-            <q-item clickable v-ripple :to="{ name: 'kumaIntegrations' }" active-class="nav-active"
-              v-if="fuseStore.canRead"
-              data-tour-id="nav-kuma-integrations">
-              <q-item-section avatar>
-                <q-icon name="monitor_heart" />
-              </q-item-section>
-              <q-item-section>
-                Kuma Integrations
-              </q-item-section>
-            </q-item>
-
-            <q-item clickable v-ripple :to="{ name: 'secretProviders' }" active-class="nav-active"
-              v-if="fuseStore.canRead"
-              data-tour-id="nav-secret-providers">
-              <q-item-section avatar>
-                <q-icon name="cloud" />
-              </q-item-section>
-              <q-item-section>
-                Azure integrations
-              </q-item-section>
-            </q-item>
-
-            <q-item clickable v-ripple :to="{ name: 'sqlIntegrations' }" active-class="nav-active"
-              v-if="fuseStore.canRead"
-              data-tour-id="nav-sql-integrations">
-              <q-item-section avatar>
-                <q-icon name="storage" />
-              </q-item-section>
-              <q-item-section>
-                SQL Integrations
-              </q-item-section>
-            </q-item>
-            <q-item clickable :to="{ name: 'rabbitMqIntegrations' }" v-if="fuseStore.hasPermission('rabbitmqintegrations:read')"><q-item-section avatar><q-icon name="account_tree" /></q-item-section><q-item-section>RabbitMQ</q-item-section></q-item>
-            <q-item clickable :to="{ name: 'postgreSqlIntegrations' }" v-if="fuseStore.hasPermission('postgresqlintegrations:read')"><q-item-section avatar><q-icon name="table_chart" /></q-item-section><q-item-section>PostgreSQL</q-item-section></q-item>
-            <q-item clickable :to="{ name: 'mongoDbIntegrations' }" v-if="fuseStore.hasPermission('mongodbintegrations:read')"><q-item-section avatar><q-icon name="eco" /></q-item-section><q-item-section>MongoDB</q-item-section></q-item>
-            <q-item clickable :to="{ name: 'keycloakIntegrations' }" v-if="fuseStore.hasPermission('keycloakintegrations:read')"><q-item-section avatar><q-icon name="vpn_key" /></q-item-section><q-item-section>Keycloak</q-item-section></q-item>
-            <q-item clickable :to="{ name: 'serviceBusIntegrations' }" v-if="fuseStore.hasPermission('servicebusintegrations:read')"><q-item-section avatar><q-icon name="move_to_inbox" /></q-item-section><q-item-section>Azure Service Bus</q-item-section></q-item>
-            <q-item clickable :to="{ name: 'cosmosDbIntegrations' }" v-if="fuseStore.hasPermission('cosmosdbintegrations:read')"><q-item-section avatar><q-icon name="public" /></q-item-section><q-item-section>Azure Cosmos DB</q-item-section></q-item>
-            <q-item clickable v-ripple :to="{ name: 'redisIntegrations' }" active-class="nav-active"
-              v-if="fuseStore.hasPermission(Permission.RedisIntegrationsRead)"
-              data-tour-id="nav-redis-integrations">
-              <q-item-section avatar><q-icon name="memory" /></q-item-section>
-              <q-item-section>Redis Integrations</q-item-section>
-            </q-item>
           </q-expansion-item>
+
+          <q-item v-if="canSeeIntegrations" clickable v-ripple :to="{ name: 'integrations' }"
+            :active="integrationRoutes.has(String(route.name))" active-class="nav-active" data-tour-id="nav-integrations">
+            <q-item-section avatar><q-icon name="cloud_sync" /></q-item-section>
+            <q-item-section>Integrations</q-item-section>
+          </q-item>
 
           <q-expansion-item label="Administration" icon="settings" dense expand-separator class="nav-group nav-group--administration">
             <q-item clickable v-ripple :to="{ name: 'appSettings' }" active-class="nav-active"
@@ -421,6 +376,10 @@
     </q-drawer>
 
     <q-page-container>
+      <div v-if="focusedProvider" class="integration-list-back">
+        <q-btn flat dense no-caps icon="arrow_back" color="primary" :label="'All ' + focusedProvider.name + ' connections'"
+          :to="{ name: focusedProvider.route, query: { kind: focusedProvider.key } }" />
+      </div>
       <router-view :key="['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate', 'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'].includes(String(route.name)) ? route.path : undefined" />
     </q-page-container>
 
@@ -494,6 +453,7 @@
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useRouter, useRoute } from 'vue-router'
+import { integrationProviders, integrationRoutes } from './components/integrations/integrationProviders'
 import { Notify, Dialog, useQuasar } from 'quasar'
 import { useFuseStore } from './stores/FuseStore'
 import LoginDialog from './components/security/LoginDialog.vue'
@@ -514,6 +474,10 @@ const quasar = useQuasar()
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()
+const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
+  integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
+const focusedProvider = computed(() => route.query?.connection ?
+  integrationProviders.find(p => p.route === route.name && p.key === route.query.kind) : undefined)
 const onboardingStore = useOnboardingStore()
 const { startTour } = useOnboardingTour()
 const client = useFuseClient()
@@ -893,11 +857,12 @@ h1 {
 .nav-list { padding: 16px 12px; }
 .nav-list .q-item { border-radius: 4px; min-height: 42px; }
 .nav-list .q-item__section--avatar { min-width: 34px; color: var(--fuse-text-muted); }
+.integration-list-back { padding: 1rem clamp(1rem, 3vw, 2.5rem) 0; }
 .nav-group { margin-bottom: 8px; }
 .nav-group > .q-expansion-item__container > .q-item { font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .nav-group .q-expansion-item__content .q-item { margin-top: 2px; font-size: 13px; padding-left: 20px; }
-.nav-list .nav-active { color: var(--q-primary); background: var(--fuse-accent-soft); box-shadow: inset 3px 0 var(--q-primary); font-weight: 600; }
-.nav-list .nav-active .q-item__section--avatar { color: inherit; }
+.nav-list .nav-active { color: var(--fuse-text); background: var(--fuse-accent-soft); box-shadow: inset 3px 0 var(--q-primary); font-weight: 600; }
+.nav-list .nav-active .q-item__section--avatar { color: var(--q-primary); }
 @media (max-width: 600px) {
   .app-header .q-toolbar { padding: 0 8px; gap: 2px; }
   .app-brand img { width: 104px; height: 52px; }

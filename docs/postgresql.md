@@ -1,7 +1,7 @@
 # PostgreSQL integration
 
 Create a data store with kind **PostgreSQL**, then add its connection under
-**PostgreSQL Integrations**. Each data store has one integration and one selected
+**Integrations → Add integration → PostgreSQL**. Each data store has one integration and one selected
 database. Separate data stores/integrations can describe different databases on
 the same cluster. PostgreSQL 16 or newer is required; the lab exercises 18.
 

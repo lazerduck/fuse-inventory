@@ -266,8 +266,8 @@
           </q-item>
         </q-list>
       </section>
-      <section v-if="application?.id && store.hasPermission('application:read')" class="detail-section">
-        <InstanceAccess :application-id="application.id" :instance-id="id" readonly />
+      <section v-if="application?.id && showAccess" class="detail-section">
+        <InstanceAccess :access="access" :application-id="application.id" :instance-id="id" readonly />
       </section>
       <IntegrationFindings :instance-id="id" />
     </div>
@@ -277,6 +277,7 @@
 <script setup lang="ts">
 import IntegrationFindings from '../../components/integrations/IntegrationFindings.vue'
 import InstanceAccess from '../../components/applications/InstanceAccess.vue'
+import { useInstanceAccess } from '../../composables/useInstanceAccess'
 import SecretReferenceButton from "../../components/secretProvider/SecretReferenceButton.vue"
 import { useRoute, useRouter } from 'vue-router'
 import { computed, ref, watch } from 'vue'
@@ -335,6 +336,8 @@ const applicationAndInstance = computed(() => {
 
 const application = computed(() => applicationAndInstance.value?.application)
 const instance = computed(() => applicationAndInstance.value?.instance)
+const access = useInstanceAccess(() => application.value?.id, () => instance.value?.id, () => !!instance.value?.dependencies?.length)
+const { visible: showAccess } = access
 const appConfigurationProviderId = computed(() => instance.value?.appConfigurationProviderId ?? null)
 const appConfigurationKeySuffix = computed(() => (instance.value?.appConfigurationKeySuffix ?? '').trim())
 const appConfigurationProvider = computed(() =>

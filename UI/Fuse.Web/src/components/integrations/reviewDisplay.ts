@@ -13,6 +13,9 @@ export const reviewLabels: Record<string, string> = {
   Drift: "Drift detected",
   Unknown: "Unknown coverage",
 };
+export function reviewStatusLabel(status?: string): string {
+  return status ? reviewLabels[status] || status : "Awaiting first check";
+}
 export function reviewError(error: unknown): string {
   if (
     error &&
@@ -30,22 +33,4 @@ export function reviewError(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "The request could not be completed.";
-}
-
-export function observationAge(
-  checkedAt: Date,
-  currentTime = Date.now(),
-): string {
-  const minutes = Math.max(
-    0,
-    Math.floor((currentTime - checkedAt.getTime()) / 60000),
-  );
-  if (minutes === 0) return "just now";
-  const formatter = new Intl.RelativeTimeFormat(undefined, {
-    numeric: "always",
-  });
-  if (minutes < 60) return formatter.format(-minutes, "minute");
-  if (minutes < 1440)
-    return formatter.format(-Math.floor(minutes / 60), "hour");
-  return formatter.format(-Math.floor(minutes / 1440), "day");
 }

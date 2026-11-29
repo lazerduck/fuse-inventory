@@ -1,7 +1,19 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { confirmNavigation } from './composables/useUnsavedChanges'
 import { useFuseStore } from './stores/FuseStore'
 import { validateDocumentationOrigin } from './utils/documentationNavigation'
+
+import { integrationProviders } from './components/integrations/integrationProviders'
+
+function integrationPageProps(route: RouteLocationNormalized) {
+  const provider = integrationProviders.find(p => p.route === route.name && p.key === route.query.setup)
+  return {
+    setupProvider: provider?.key,
+    connectionId: typeof route.query.connection === 'string' ? route.query.connection : undefined,
+    connectionKind: typeof route.query.kind === 'string' ? route.query.kind : undefined,
+    initialBrokerId: typeof route.query.broker === 'string' ? route.query.broker : undefined
+  }
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -136,14 +148,15 @@ const router = createRouter({
       name: 'kumaDashboard',
       component: () => import('./pages/KumaDashboardPage.vue')
     },
+    { path: '/integrations', name: 'integrations', component: () => import('./pages/IntegrationsPage.vue') },
     {
       path: '/kuma-integrations',
-      name: 'kumaIntegrations',
+      name: 'kumaIntegrations', props: integrationPageProps,
       component: () => import('./pages/KumaIntegrationsPage.vue')
     },
     {
       path: '/secret-providers',
-      name: 'secretProviders',
+      name: 'secretProviders', props: integrationPageProps,
       component: () => import('./pages/SecretProvidersPage.vue')
     },
     {
@@ -158,7 +171,7 @@ const router = createRouter({
     },
     {
       path: '/sql-integrations',
-      name: 'sqlIntegrations',
+      name: 'sqlIntegrations', props: integrationPageProps,
       component: () => import('./pages/SqlIntegrationsPage.vue')
     },
     {
@@ -166,16 +179,16 @@ const router = createRouter({
       name: 'sqlPermissionsOverview',
       component: () => import('./pages/SqlPermissionsOverviewPage.vue')
     },
-    { path: '/rabbitmq-integrations', name: 'rabbitMqIntegrations', component: () => import('./pages/RabbitMqIntegrationsPage.vue') },
+    { path: '/rabbitmq-integrations', name: 'rabbitMqIntegrations', props: integrationPageProps, component: () => import('./pages/RabbitMqIntegrationsPage.vue') },
     { path: '/integration-reviews', name: 'integrationReviews', component: () => import('./pages/IntegrationReviewsPage.vue') },
-    { path: '/postgresql-integrations', name: 'postgreSqlIntegrations', component: () => import('./pages/PostgreSqlIntegrationsPage.vue') },
-    { path: '/mongodb-integrations', name: 'mongoDbIntegrations', component: () => import('./pages/MongoDbIntegrationsPage.vue') },
-    { path: '/keycloak-integrations', name: 'keycloakIntegrations', component: () => import('./pages/KeycloakIntegrationsPage.vue') },
-    { path: '/servicebus-integrations', name: 'serviceBusIntegrations', component: () => import('./pages/ServiceBusIntegrationsPage.vue') },
-    { path: '/cosmosdb-integrations', name: 'cosmosDbIntegrations', component: () => import('./pages/CosmosDbIntegrationsPage.vue') },
+    { path: '/postgresql-integrations', name: 'postgreSqlIntegrations', props: integrationPageProps, component: () => import('./pages/PostgreSqlIntegrationsPage.vue') },
+    { path: '/mongodb-integrations', name: 'mongoDbIntegrations', props: integrationPageProps, component: () => import('./pages/MongoDbIntegrationsPage.vue') },
+    { path: '/keycloak-integrations', name: 'keycloakIntegrations', props: integrationPageProps, component: () => import('./pages/KeycloakIntegrationsPage.vue') },
+    { path: '/servicebus-integrations', name: 'serviceBusIntegrations', props: integrationPageProps, component: () => import('./pages/ServiceBusIntegrationsPage.vue') },
+    { path: '/cosmosdb-integrations', name: 'cosmosDbIntegrations', props: integrationPageProps, component: () => import('./pages/CosmosDbIntegrationsPage.vue') },
     {
       path: '/redis-integrations',
-      name: 'redisIntegrations',
+      name: 'redisIntegrations', props: integrationPageProps,
       component: () => import('./pages/RedisIntegrationsPage.vue')
     },
     {
@@ -314,7 +327,8 @@ router.beforeEach((to, from) => {
   if (origin) return { path: to.path, query: { ...to.query, from: origin }, hash: to.hash }
 })
 
-router.beforeEach((to, from) => to.fullPath === from.fullPath || confirmNavigation())
+router.beforeEach((to, from) =>
+  to.fullPath === from.fullPath || (to.name === 'instanceEdit' && to.path === from.path) || confirmNavigation())
 
 router.beforeEach((to) => {
   const fuseStore = useFuseStore()

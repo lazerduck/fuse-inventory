@@ -7,7 +7,7 @@ create users, change ACLs or apply permissions.
 ## Configure a connection
 
 1. Create a datastore with kind **Redis** in the appropriate environment.
-2. Open **Integrations → Redis** and create an integration for that datastore.
+2. Open **Integrations → Add integration → Redis** and select that datastore.
 3. Enter a server endpoint such as `redis://redis.example:6379` or
    `rediss://redis.example:6380` for TLS. Supply the username and password in the
    separate fields; an omitted username means `default`.

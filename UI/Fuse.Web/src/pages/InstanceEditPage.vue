@@ -5,7 +5,7 @@
         <q-btn aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
         <div style="display: inline-block">
           <h1>{{ pageTitle }}</h1>
-          <p class="subtitle">Manage instance details, dependencies and access.</p>
+          <p class="subtitle">Manage instance details and dependencies.</p>
         </div>
       </div>
       <div class="row items-center q-gutter-xs">
@@ -31,14 +31,13 @@
 
     <q-tabs v-model="activeTab" align="left" narrow-indicator class="text-primary">
       <q-tab name="details" label="Details" />
-      <q-tab v-if="canReadInstance" name="access" label="Access" />
+      <q-tab v-if="showAccess" name="access" label="Access" />
       <q-tab v-if="fuseStore.hasPermission('integrationreviews:read')" name="integration-reviews" label="Integration findings" />
       <q-tab name="dependencies" :label="`Dependencies (${instance?.dependencies?.length ?? 0})`" />
     </q-tabs>
-    <q-tab-panels v-model="activeTab" keep-alive class="bg-transparent">
-      <q-tab-panel name="access" class="q-px-none">
-        <InstanceAccess v-if="canReadInstance && activeTab === 'access'" :application-id="applicationId" :instance-id="instanceId"
-          @show-dependencies="activeTab = 'dependencies'" />
+    <q-tab-panels v-model="activeTab" keep-alive keep-alive-exclude="integration-reviews" class="bg-transparent">
+      <q-tab-panel v-if="showAccess" name="access" class="q-px-none">
+        <InstanceAccess :access="access" :application-id="applicationId" :instance-id="instanceId" />
       </q-tab-panel>
       <q-tab-panel name="integration-reviews"><IntegrationFindings :instance-id="instanceId" /></q-tab-panel>
       <q-tab-panel name="details" class="q-pa-none">
@@ -81,7 +80,7 @@
 
               <q-separator class="q-my-md" />
               <div class="text-subtitle2 q-mb-sm">API Key</div>
-              <div class="text-caption text-grey-7 q-mb-md">
+              <div class="text-caption fuse-text-muted q-mb-md">
                 Optional API key to allow other services to authenticate with this instance.
               </div>
               <div class="form-grid">
@@ -137,7 +136,7 @@
 
               <q-separator class="q-my-md" />
               <div class="text-subtitle2 q-mb-sm">Azure App Configuration</div>
-              <div class="text-caption text-grey-7 q-mb-md">
+              <div class="text-caption fuse-text-muted q-mb-md">
                 Optional association to load this instance configuration from Azure App Configuration.
               </div>
               <div class="form-grid">
@@ -174,9 +173,9 @@
                   @click="isAppConfigurationExpanded = !isAppConfigurationExpanded"
                 />
                 <div v-if="isAppConfigurationExpanded" class="q-mt-sm">
-                  <div v-if="appConfigurationEntriesLoading" class="text-caption text-grey-7">Loading App Configuration…</div>
+                  <div v-if="appConfigurationEntriesLoading" class="text-caption fuse-text-muted">Loading App Configuration…</div>
                   <div v-else-if="appConfigurationEntriesError" class="text-caption text-negative">{{ appConfigurationEntriesError }}</div>
-                  <div v-else-if="filteredAppConfigurationEntries.length === 0" class="text-caption text-grey-7">
+                  <div v-else-if="filteredAppConfigurationEntries.length === 0" class="text-caption fuse-text-muted">
                     No matching App Configuration entries found.
                   </div>
                   <q-list v-else bordered separator>
@@ -229,6 +228,9 @@
           :application-id="applicationId"
           :instance-id="instanceId"
           :instance="instance"
+          :access-rows="accessRows"
+          :open-access-for="typeof route.query.checkAccess === 'string' ? route.query.checkAccess : undefined"
+          @access-changed="access.load()"
           :can-create="fuseStore.hasPermission(Permission.ApplicationsCreate)"
           :can-update="fuseStore.hasPermission(Permission.ApplicationsUpdate)"
           :can-delete="fuseStore.hasPermission(Permission.ApplicationsDelete)"
@@ -242,13 +244,14 @@
 import SecretReferenceButton from "../components/secretProvider/SecretReferenceButton.vue"
 import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
 import InstanceAccess from '../components/applications/InstanceAccess.vue'
+import { useInstanceAccess } from '../composables/useInstanceAccess'
 import type { QForm } from 'quasar'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { usePersistedFilter } from '../composables/usePersistedTableState'
 import { useSaveShortcut } from '../composables/useSaveShortcut'
 import SaveStatus from '../components/shared/SaveStatus.vue'
 import { computed, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import {
@@ -278,14 +281,6 @@ const fuseStore = useFuseStore()
 const applicationId = computed(() => route.params.applicationId as string)
 const instanceId = computed(() => route.params.instanceId as string)
 
-const activeTab = ref('details')
-usePersistedFilter(`instance_${instanceId.value}_tab`, activeTab)
-const canReadInstance = computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
-watch([() => route.query.tab, canReadInstance], ([tab, canRead]) => {
-  if (tab === 'dependencies' || tab === 'details' || (tab === 'access' && canRead)) activeTab.value = tab
-  else if (activeTab.value === 'access' && !canRead) activeTab.value = 'details'
-}, { immediate: true })
-
 const showApiKey = ref(false)
 const isAppConfigurationExpanded = ref(false)
 const secretProvidersQuery = useSecretProviders()
@@ -312,6 +307,33 @@ const application = computed(() =>
 const instance = computed(() => 
   application.value?.instances?.find((inst) => inst.id === instanceId.value)
 )
+
+const access = useInstanceAccess(applicationId, () => instance.value?.id, () => !!instance.value?.dependencies?.length)
+const { rows: accessRows, visible: showAccess } = access
+const selectedTab = ref('details')
+usePersistedFilter(`instance_${instanceId.value}_tab`, selectedTab)
+watch(() => route.query.tab, (tab, previous) => {
+  if (tab === 'access' || tab === 'details' || tab === 'dependencies' || tab === 'integration-reviews') selectedTab.value = tab
+  else if (previous) selectedTab.value = 'details'
+}, { immediate: true })
+const activeTab = computed({
+  get: () => {
+    if (selectedTab.value === 'access' && !showAccess.value) return 'details'
+    if (selectedTab.value === 'integration-reviews' && !fuseStore.hasPermission('integrationreviews:read')) return 'details'
+    return selectedTab.value
+  },
+  set: (tab: string) => {
+    selectedTab.value = tab
+    if (route.query.tab !== tab) {
+      const query: LocationQueryRaw = { ...route.query, tab }
+      if (tab !== 'dependencies') delete query.checkAccess
+      void router.replace({ query })
+    }
+  }
+})
+watch([access.loaded, showAccess, selectedTab], ([loaded, visible, tab]) => {
+  if (loaded && !visible && tab === 'access') activeTab.value = 'details'
+}, { immediate: true })
 
 const pageTitle = computed(() => {
   const appName = application.value?.name ?? 'Application'

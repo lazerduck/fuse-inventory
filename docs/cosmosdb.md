@@ -1,6 +1,6 @@
 # Azure Cosmos DB for NoSQL
 
-Create a data store with kind **Azure Cosmos DB**. Open **Integrations → Azure Cosmos DB**, select **Add integration**, choose the data store and paste the account's full Azure Resource Manager ID. Select the shared Azure client secret configured in Fuse or the deployment’s managed identity. Fuse saves the link, resource ID and authentication mode.
+Create a data store with kind **Azure Cosmos DB**. Open **Integrations → Add integration → Azure Cosmos DB**, choose the data store and paste the account's full Azure Resource Manager ID. Select the shared Azure client secret configured in Fuse or the deployment’s managed identity. Fuse saves the link, resource ID and authentication mode.
 
 **Test connection** attempts to list the first page of NoSQL databases. **Inspect** lists databases and their containers. Expand a container to see its partition key kind, version and paths in order. The indexing summary shows automatic indexing, mode and included and excluded paths. **Full indexing policy** also shows composite indexes, spatial indexes and other policy fields returned by Azure.
 

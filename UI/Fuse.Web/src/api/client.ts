@@ -237,6 +237,18 @@ export interface IFuseApiClient {
 
   /**
    * @param body (optional)
+   * @return OK
+   */
+  checkDependencyServiceBusAccess(
+    applicationId: string,
+    instanceId: string,
+    dependencyId: string,
+    body: CheckServiceBusAccess | undefined,
+    signal?: AbortSignal,
+  ): Promise<InstanceAccessRow>;
+
+  /**
+   * @param body (optional)
    * @return Created
    */
   instancesPOST(
@@ -951,6 +963,11 @@ export interface IFuseApiClient {
    * @return OK
    */
   reviewsRefresh(id: string, signal?: AbortSignal): Promise<ReviewDefinition>;
+
+  /**
+   * @return OK
+   */
+  integrationsList(signal?: AbortSignal): Promise<ConfiguredIntegration[]>;
 
   /**
    * @return OK
@@ -4634,6 +4651,153 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<InstanceAccessResponse>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  checkDependencyServiceBusAccess(
+    applicationId: string,
+    instanceId: string,
+    dependencyId: string,
+    body: CheckServiceBusAccess | undefined,
+    signal?: AbortSignal,
+  ): Promise<InstanceAccessRow> {
+    let url_ =
+      this.baseUrl +
+      "/api/Application/{applicationId}/instances/{instanceId}/dependencies/{dependencyId}/servicebus-access";
+    if (applicationId === undefined || applicationId === null)
+      throw new globalThis.Error(
+        "The parameter 'applicationId' must be defined.",
+      );
+    url_ = url_.replace(
+      "{applicationId}",
+      encodeURIComponent("" + applicationId),
+    );
+    if (instanceId === undefined || instanceId === null)
+      throw new globalThis.Error("The parameter 'instanceId' must be defined.");
+    url_ = url_.replace("{instanceId}", encodeURIComponent("" + instanceId));
+    if (dependencyId === undefined || dependencyId === null)
+      throw new globalThis.Error(
+        "The parameter 'dependencyId' must be defined.",
+      );
+    url_ = url_.replace(
+      "{dependencyId}",
+      encodeURIComponent("" + dependencyId),
+    );
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processCheckDependencyServiceBusAccess(_response);
+    });
+  }
+
+  protected processCheckDependencyServiceBusAccess(
+    response: Response,
+  ): Promise<InstanceAccessRow> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = InstanceAccessRow.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status === 400) {
+      return response.text().then((_responseText) => {
+        let result400: any = null;
+        let resultData400 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result400 = ProblemDetails.fromJS(resultData400);
+        return throwException(
+          "Bad Request",
+          status,
+          _responseText,
+          _headers,
+          result400,
+        );
+      });
+    } else if (status === 403) {
+      return response.text().then((_responseText) => {
+        let result403: any = null;
+        let resultData403 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result403 = ProblemDetails.fromJS(resultData403);
+        return throwException(
+          "Forbidden",
+          status,
+          _responseText,
+          _headers,
+          result403,
+        );
+      });
+    } else if (status === 404) {
+      return response.text().then((_responseText) => {
+        let result404: any = null;
+        let resultData404 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result404 = ProblemDetails.fromJS(resultData404);
+        return throwException(
+          "Not Found",
+          status,
+          _responseText,
+          _headers,
+          result404,
+        );
+      });
+    } else if (status === 409) {
+      return response.text().then((_responseText) => {
+        let result409: any = null;
+        let resultData409 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result409 = ProblemDetails.fromJS(resultData409);
+        return throwException(
+          "Conflict",
+          status,
+          _responseText,
+          _headers,
+          result409,
+        );
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<InstanceAccessRow>(null as any);
   }
 
   /**
@@ -11161,6 +11325,63 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<ReviewDefinition>(null as any);
+  }
+
+  /**
+   * @return OK
+   */
+  integrationsList(signal?: AbortSignal): Promise<ConfiguredIntegration[]> {
+    let url_ = this.baseUrl + "/api/Integrations";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "GET",
+      signal,
+      headers: {
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processIntegrationsList(_response);
+    });
+  }
+
+  protected processIntegrationsList(
+    response: Response,
+  ): Promise<ConfiguredIntegration[]> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        if (Array.isArray(resultData200)) {
+          result200 = [] as any;
+          for (let item of resultData200)
+            result200!.push(ConfiguredIntegration.fromJS(item));
+        } else {
+          result200 = null as any;
+        }
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<ConfiguredIntegration[]>(null as any);
   }
 
   /**
@@ -29043,6 +29264,58 @@ export interface ICachedPermissionsOverviewResponse {
   isCached?: boolean;
 }
 
+export class CheckServiceBusAccess implements ICheckServiceBusAccess {
+  identityId?: string;
+  integrationId?: string;
+  queue?: string | undefined;
+  role?: string | undefined;
+  queueOnly?: boolean;
+
+  constructor(data?: ICheckServiceBusAccess) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.identityId = _data["identityId"];
+      this.integrationId = _data["integrationId"];
+      this.queue = _data["queue"];
+      this.role = _data["role"];
+      this.queueOnly = _data["queueOnly"];
+    }
+  }
+
+  static fromJS(data: any): CheckServiceBusAccess {
+    data = typeof data === "object" ? data : {};
+    let result = new CheckServiceBusAccess();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["identityId"] = this.identityId;
+    data["integrationId"] = this.integrationId;
+    data["queue"] = this.queue;
+    data["role"] = this.role;
+    data["queueOnly"] = this.queueOnly;
+    return data;
+  }
+}
+
+export interface ICheckServiceBusAccess {
+  identityId?: string;
+  integrationId?: string;
+  queue?: string | undefined;
+  role?: string | undefined;
+  queueOnly?: boolean;
+}
+
 export class CloneAccount implements ICloneAccount {
   sourceId?: string;
   targetIds?: string[] | undefined;
@@ -29179,6 +29452,50 @@ export interface ICloneTarget {
   id?: string;
   label?: string | undefined;
   environmentName?: string | undefined;
+}
+
+export class ConfiguredIntegration implements IConfiguredIntegration {
+  provider?: string | undefined;
+  id?: string;
+  name?: string | undefined;
+
+  constructor(data?: IConfiguredIntegration) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.provider = _data["provider"];
+      this.id = _data["id"];
+      this.name = _data["name"];
+    }
+  }
+
+  static fromJS(data: any): ConfiguredIntegration {
+    data = typeof data === "object" ? data : {};
+    let result = new ConfiguredIntegration();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["provider"] = this.provider;
+    data["id"] = this.id;
+    data["name"] = this.name;
+    return data;
+  }
+}
+
+export interface IConfiguredIntegration {
+  provider?: string | undefined;
+  id?: string;
+  name?: string | undefined;
 }
 
 export class CosmosDbConnection implements ICosmosDbConnection {

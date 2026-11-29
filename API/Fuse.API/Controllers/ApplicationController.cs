@@ -7,6 +7,7 @@ namespace Fuse.API.Controllers
     using Fuse.Core.Helpers;
     using Fuse.Core.Responses;
     using Fuse.Core.Areas.Application;
+    using Fuse.Core.Areas.IntegrationReviews;
     using Fuse.Core.Areas.KumaIntegration;
     using System.Formats.Asn1;
 
@@ -134,6 +135,25 @@ namespace Fuse.API.Controllers
             var snapshot = await store.GetAsync(ct);
             var instance = snapshot.Applications.FirstOrDefault(a => a.Id == applicationId)?.Instances.FirstOrDefault(i => i.Id == instanceId);
             return instance is null ? NotFound() : Ok(InstanceAccess.Describe(snapshot, instance, key => permissions.Allows(User, snapshot, key)));
+        }
+
+        [HttpPost("{applicationId:guid}/instances/{instanceId:guid}/dependencies/{dependencyId:guid}/servicebus-access")]
+        [SwaggerOperation(OperationId = "checkDependencyServiceBusAccess")]
+        [RequirePermissionKey(IntegrationReviewPermissions.RefreshKey)]
+        [ProducesResponseType(200, Type = typeof(InstanceAccessRow))]
+        [ProducesResponseType(400)]
+        [ProducesResponseType(403)]
+        [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
+        public async Task<ActionResult<InstanceAccessRow>> CheckDependencyServiceBusAccess(Guid applicationId, Guid instanceId,
+            Guid dependencyId, [FromBody] CheckServiceBusAccess command, [FromServices] IntegrationReviewService reviews,
+            [FromServices] CurrentUser.RequestPermissions permissions, CancellationToken ct)
+        {
+            var result = await reviews.CheckDependencyAsync(applicationId, instanceId, dependencyId, command,
+                (snapshot, key) => permissions.Allows(User, snapshot, key), ct);
+            if (result.IsSuccess) return Ok(result.Value);
+            return StatusCode(result.ErrorType switch { ErrorType.NotFound => 404, ErrorType.Unauthorized => 403,
+                ErrorType.Conflict => 409, _ => 400 }, new { error = result.Error });
         }
 
         [HttpPost("{appId}/instances")]

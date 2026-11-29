@@ -18,8 +18,8 @@
     </q-banner>
 
     <q-card v-if="fuseStore.canRead" class="content-card">
-      <q-table flat bordered :rows="integrations" :columns="columns" row-key="id" :loading="isLoading"
-        :pagination="pagination"
+      <q-table flat bordered :rows="linkedConnections" :columns="columns" row-key="id" :loading="isLoading"
+        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination"
         @update:pagination="Object.assign(pagination, $event)">
         <template #body-cell-environments="props">
           <q-td :props="props">
@@ -64,6 +64,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { computed, ref, reactive } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -209,6 +210,10 @@ function confirmDelete(integration: KumaIntegrationResponse) {
     persistent: true
   }).onOk(() => deleteMutation.mutate(integration.id!))
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+const linkedConnections = useIntegrationPageLink(pageLink, integrations,
+  () => fuseStore.hasPermission('kumaintegrations:read') && fuseStore.hasPermission(Permission.KumaIntegrationsCreate), openCreateDialog)
 </script>
 
 <style scoped>
