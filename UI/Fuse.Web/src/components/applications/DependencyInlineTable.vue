@@ -3,7 +3,7 @@
     <q-card-section class="dialog-header">
       <div>
         <div class="text-h6">Dependencies</div>
-        <div class="text-caption text-grey-7">
+        <div class="text-caption fuse-text-muted">
           Describe downstream systems this instance relies on.
         </div>
       </div>
@@ -161,8 +161,8 @@
               :hint="identityOptions.length === 0 ? 'No identities available' : undefined"
               class="dep-select-wide"
             />
-            <span v-else-if="cellProps.row.form.authKind === DependencyAuthKind.ApiKey" class="text-grey-6 text-caption">Uses target's API key</span>
-            <span v-else class="text-grey-5">—</span>
+            <span v-else-if="cellProps.row.form.authKind === DependencyAuthKind.ApiKey" class="fuse-text-muted text-caption">Uses target's API key</span>
+            <span v-else class="fuse-text-muted">—</span>
           </template>
           <span v-else>{{ getCredentialLabel(cellProps.row.dep) }}</span>
         </q-td>
@@ -221,7 +221,7 @@
       </template>
 
       <template #no-data>
-        <div class="q-pa-sm text-grey-7">No dependencies documented.</div>
+        <div class="q-pa-sm fuse-text-muted">No dependencies documented.</div>
       </template>
     </q-table>
     <ServiceBusDependencyAccess v-if="selectedDependency" id="dependency-service-bus-access"

@@ -80,7 +80,7 @@
 
               <q-separator class="q-my-md" />
               <div class="text-subtitle2 q-mb-sm">API Key</div>
-              <div class="text-caption text-grey-7 q-mb-md">
+              <div class="text-caption fuse-text-muted q-mb-md">
                 Optional API key to allow other services to authenticate with this instance.
               </div>
               <div class="form-grid">
@@ -136,7 +136,7 @@
 
               <q-separator class="q-my-md" />
               <div class="text-subtitle2 q-mb-sm">Azure App Configuration</div>
-              <div class="text-caption text-grey-7 q-mb-md">
+              <div class="text-caption fuse-text-muted q-mb-md">
                 Optional association to load this instance configuration from Azure App Configuration.
               </div>
               <div class="form-grid">
@@ -173,9 +173,9 @@
                   @click="isAppConfigurationExpanded = !isAppConfigurationExpanded"
                 />
                 <div v-if="isAppConfigurationExpanded" class="q-mt-sm">
-                  <div v-if="appConfigurationEntriesLoading" class="text-caption text-grey-7">Loading App Configuration…</div>
+                  <div v-if="appConfigurationEntriesLoading" class="text-caption fuse-text-muted">Loading App Configuration…</div>
                   <div v-else-if="appConfigurationEntriesError" class="text-caption text-negative">{{ appConfigurationEntriesError }}</div>
-                  <div v-else-if="filteredAppConfigurationEntries.length === 0" class="text-caption text-grey-7">
+                  <div v-else-if="filteredAppConfigurationEntries.length === 0" class="text-caption fuse-text-muted">
                     No matching App Configuration entries found.
                   </div>
                   <q-list v-else bordered separator>
