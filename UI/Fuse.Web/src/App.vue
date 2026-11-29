@@ -861,8 +861,8 @@ h1 {
 .nav-group { margin-bottom: 8px; }
 .nav-group > .q-expansion-item__container > .q-item { font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .nav-group .q-expansion-item__content .q-item { margin-top: 2px; font-size: 13px; padding-left: 20px; }
-.nav-list .nav-active { color: var(--q-primary); background: var(--fuse-accent-soft); box-shadow: inset 3px 0 var(--q-primary); font-weight: 600; }
-.nav-list .nav-active .q-item__section--avatar { color: inherit; }
+.nav-list .nav-active { color: var(--fuse-text); background: var(--fuse-accent-soft); box-shadow: inset 3px 0 var(--q-primary); font-weight: 600; }
+.nav-list .nav-active .q-item__section--avatar { color: var(--q-primary); }
 @media (max-width: 600px) {
   .app-header .q-toolbar { padding: 0 8px; gap: 2px; }
   .app-brand img { width: 104px; height: 52px; }
