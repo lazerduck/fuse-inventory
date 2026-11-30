@@ -5,6 +5,7 @@ using Fuse.Core.Areas.Environment;
 using Fuse.Core.Areas.Platform;
 using Fuse.Core.Areas.Tag;
 using Fuse.Core.Commands;
+using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -19,6 +20,7 @@ public sealed class ApplicationTools(
     IEnvironmentService environments,
     IPlatformService platforms,
     ITagService tags,
+    IFuseStore store,
     McpToolAuthorization authorization)
 {
     [McpServerTool(Name = "inventory_list_applications", ReadOnly = true)]
@@ -62,6 +64,18 @@ public sealed class ApplicationTools(
         await authorization.RequireAsync(ApplicationPermissions.ReadKey, cancellationToken);
         var app = await GetRequiredApplication(applicationId);
         return SafeApplication(app);
+    }
+
+    [McpServerTool(Name = "inventory_get_instance_access", ReadOnly = true, UseStructuredContent = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Description("Read the expected SQL account and Azure Service Bus identity access for an application instance, its last recorded observations, status and check times. Only dependencies visible to the caller are returned.")]
+    public async Task<InstanceAccessResponse> GetInstanceAccess(Guid applicationId, Guid instanceId, CancellationToken ct = default)
+    {
+        var snapshot = await store.GetAsync(ct);
+        var hasPermission = authorization.RequireOnSnapshot(ApplicationPermissions.ReadKey, snapshot);
+        var instance = snapshot.Applications.FirstOrDefault(a => a.Id == applicationId)?.Instances.FirstOrDefault(i => i.Id == instanceId)
+            ?? throw new McpException($"Instance '{instanceId}' was not found in application '{applicationId}'.");
+        return InstanceAccess.Describe(snapshot, instance, hasPermission);
     }
 
     [McpServerTool(Name = "inventory_review_completeness", ReadOnly = true)]

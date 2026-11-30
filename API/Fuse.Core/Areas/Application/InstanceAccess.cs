@@ -7,9 +7,11 @@ using Fuse.Core.Areas.ServiceBusIntegration;
 using Fuse.Core.Areas.SqlIntegration;
 using Fuse.Core.Helpers;
 using Fuse.Core.Models;
+using System.Text.Json.Serialization;
 
 namespace Fuse.Core.Areas.Application;
 
+[JsonConverter(typeof(JsonStringEnumConverter<InstanceAccessStatus>))]
 public enum InstanceAccessStatus { Matched, Drift, Unknown, Unchecked, Undocumented }
 
 public sealed record InstanceAccessRow(Guid DependencyId, string Provider, Guid TargetId, string TargetName,
