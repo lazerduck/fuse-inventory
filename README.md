@@ -27,7 +27,7 @@ Fuse Inventory lets development and DevOps teams:
 * Map applications, environments, and platforms (servers, clusters, ACA, etc.)
 * Record dependencies, databases, and accounts with linked grants and roles
 * Capture how systems actually work — not just where they run
-* Import/export everything as simple YAML or JSON
+* Import and export core inventory and Uptime Kuma connections as YAML or JSON. Back up the Fuse data volume for a full restore.
 * Visualise applications and dependencies in a graph view with highlightable nodes
 * Explore the blast radius of a change across connected systems
 * Track risks, responsibilities, and documentation completeness

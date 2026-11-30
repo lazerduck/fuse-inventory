@@ -125,7 +125,7 @@ export function useAccountEdit() {
     value
   }))
 
-  const targetOptions = computed<TargetOption[]>(() => {
+  const availableTargets = computed<TargetOption[]>(() => {
     const kind = form.value.targetKind ?? TargetKind.Application
     if (kind === TargetKind.Application) {
       const apps = applicationsQuery.data.value ?? []
@@ -158,6 +158,20 @@ export function useAccountEdit() {
     return (externalResourcesQuery.data.value ?? [])
       .filter((item) => !!item.id)
       .map((item) => ({ label: item.name ?? item.id!, value: item.id! }))
+  })
+
+  const targetOptions = computed<TargetOption[]>(() => {
+    const options = availableTargets.value
+    const saved = account.value
+    if (!saved?.targetId || saved.targetKind !== form.value.targetKind || options.some(option => option.value === saved.targetId)) {
+      return options
+    }
+    // Older accounts can target the application itself rather than a deployment.
+    const application = saved.targetKind === TargetKind.Application
+      ? applicationsQuery.data.value?.find(app => app.id === saved.targetId)
+      : undefined
+    const label = application?.name ? `${application.name} (application)` : `Saved target · ${saved.targetId}`
+    return [...options, { label, value: saved.targetId }]
   })
 
   // Grant dialogs update the saved account immediately, even when its form has unsaved edits.
@@ -213,38 +227,25 @@ export function useAccountEdit() {
           tagIds: [...(acc.tagIds ?? [])],
           grants: (acc.grants ?? []).map(cloneGrant)
         })
-        ensureTarget()
         draft.markClean()
       }
     },
     { immediate: true }
   )
 
-  watch(
-    () => form.value.targetKind,
-    () => ensureTarget()
-  )
+  watch(() => form.value.targetKind, kind => {
+    form.value.targetId = account.value?.targetKind === kind
+      ? account.value.targetId ?? null
+      : availableTargets.value[0]?.value ?? null
+  })
 
-  watch(
-    () => [
-      applicationsQuery.data.value,
-      dataStoresQuery.data.value,
-      externalResourcesQuery.data.value,
-      messageBrokersQuery.data.value,
-      environmentsQuery.data.value
-    ],
-    () => {
-      const wasClean = !draft.isDirty.value
-      if (wasClean) { ensureTarget(); draft.markClean() }
-    }
-  )
-
-  function ensureTarget() {
-    const options = targetOptions.value
-    if (!form.value.targetId || !options.some((option) => option.value === form.value.targetId)) {
-      form.value.targetId = options[0]?.value ?? null
-    }
-  }
+  watch(availableTargets, ([first]) => {
+    if (!first || form.value.targetId) return
+    if (isEditMode.value && (!account.value || form.value.targetKind === account.value.targetKind)) return
+    const wasClean = !draft.isDirty.value
+    form.value.targetId = first.value
+    if (wasClean) draft.markClean()
+  }, { immediate: true })
 
   function convertParametersToPairs(parameters?: Record<string, string>): KeyValuePair[] {
     if (!parameters) return []
@@ -421,7 +422,7 @@ export function useAccountEdit() {
   }
 
   function handleSave(close: boolean | Event = false) {
-    if (isSaving.value || !canModify.value) return
+    if (isSaving.value || isLoadingInitialData.value || loadError.value || !canModify.value) return
     closeAfterSave.value = close === true
     if (form.value.secret.providerId && !form.value.secret.secretName) {
       Notify.create({ type: 'warning', message: 'Select a secret name before saving.' })

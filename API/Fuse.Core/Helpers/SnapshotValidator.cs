@@ -6,6 +6,32 @@ namespace Fuse.Core.Helpers;
 
 public static class SnapshotValidator
 {
+    // Older inventories can contain dangling environment scopes. Let operators repair them
+    // while preventing a concurrent update, import or undo from adding another one.
+    public static IEnumerable<string> ValidateEnvironmentScopeChanges(Snapshot? previous, Snapshot next)
+    {
+        if (ReferenceEquals(previous?.Environments, next.Environments)
+            && ReferenceEquals(previous?.KumaIntegrations, next.KumaIntegrations)
+            && ReferenceEquals(previous?.ResponsibilityAssignments, next.ResponsibilityAssignments))
+            return [];
+
+        static IEnumerable<(string Kind, Guid Owner, Guid? Environment)> MissingScopes(Snapshot snapshot)
+        {
+            var environments = snapshot.Environments.Select(e => e.Id).ToHashSet();
+            foreach (var kuma in snapshot.KumaIntegrations)
+                foreach (var environment in kuma.EnvironmentIds)
+                    if (!environments.Contains(environment))
+                        yield return ("Kuma integration", kuma.Id, environment);
+            foreach (var assignment in snapshot.ResponsibilityAssignments)
+                if (assignment.Scope == ResponsibilityScope.Environment
+                    && (assignment.EnvironmentId is not Guid id || !environments.Contains(id)))
+                    yield return ("Responsibility assignment", assignment.Id, assignment.EnvironmentId);
+        }
+
+        return MissingScopes(next).Except(previous is null ? [] : MissingScopes(previous))
+            .Select(scope => $"{scope.Kind} {scope.Owner}: the scoped environment does not exist.");
+    }
+
     public static List<string> Validate(Snapshot s)
     {
         var errs = new List<string>();
@@ -155,7 +181,9 @@ public static class SnapshotValidator
         // Accounts
         foreach (var acc in s.Accounts)
         {
-            if (!TargetExists(acc.TargetKind, acc.TargetId))
+            // Older accounts may target an application directly instead of one of its instances.
+            var isLegacyApplicationTarget = acc.TargetKind == TargetKind.Application && apps.ContainsKey(acc.TargetId);
+            if (!isLegacyApplicationTarget && !TargetExists(acc.TargetKind, acc.TargetId))
                 errs.Add($"Account {acc.Id}: target {acc.TargetKind}/{acc.TargetId} not found");
             TagsMustExist(acc.TagIds, $"Account {acc.Id}");
         }

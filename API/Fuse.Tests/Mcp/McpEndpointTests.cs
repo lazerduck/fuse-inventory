@@ -212,6 +212,7 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
             });
             targetInstanceResponse.EnsureSuccessStatusCode();
             var targetInstanceId = (await targetInstanceResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            await AssertCompletenessMatchesHealthEndpoint(client, targetId, targetInstanceId);
 
             var instanceResponse = await client.PostAsJsonAsync($"/api/application/{applicationId}/instances", new
             {
@@ -254,6 +255,43 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
         {
             await store.UpdateAsync(s => s with { AppSettings = s.AppSettings with { McpServerEnabled = false } });
         }
+    }
+
+    private static async Task AssertCompletenessMatchesHealthEndpoint(HttpClient client, Guid applicationId, Guid instanceId)
+    {
+        async Task<JsonElement> Call(string name, object arguments, int requestId)
+        {
+            var response = await SendMcpAsync(client, requestId, "tools/call", new { name, arguments });
+            var result = McpMessage(response).GetProperty("result");
+            var text = Assert.Single(result.GetProperty("content").EnumerateArray()).GetProperty("text").GetString()!;
+            return JsonSerializer.Deserialize<JsonElement>(text);
+        }
+
+        async Task AssertCurrentGaps(JsonElement review)
+        {
+            var health = await client.GetFromJsonAsync<JsonElement>($"/api/application/health/{applicationId}");
+            Assert.Equal(applicationId, review.GetProperty("applicationId").GetGuid());
+            Assert.False(review.GetProperty("isComplete").GetBoolean());
+            Assert.True(JsonElement.DeepEquals(health.GetProperty("documentationGaps"), review.GetProperty("gaps")));
+        }
+
+        var review = await Call("inventory_review_completeness", new { applicationId }, 30);
+        await AssertCurrentGaps(review[0]);
+
+        var app = await client.GetFromJsonAsync<JsonElement>($"/api/application/{applicationId}");
+        var appPatch = await Call("inventory_patch_application", new
+        {
+            applicationId, expectedUpdatedAt = app.GetProperty("updatedAt").GetDateTime(), owner = "Inventory team"
+        }, 31);
+        await AssertCurrentGaps(appPatch.GetProperty("completeness"));
+
+        var instance = Assert.Single(app.GetProperty("instances").EnumerateArray());
+        var instancePatch = await Call("inventory_patch_application_instance", new
+        {
+            applicationId, instanceId, expectedUpdatedAt = instance.GetProperty("updatedAt").GetDateTime(),
+            healthUri = "https://dispatch.example/health"
+        }, 32);
+        await AssertCurrentGaps(instancePatch.GetProperty("completeness"));
     }
 
     [Fact]
@@ -338,12 +376,14 @@ public sealed class McpEndpointTests(ApiIntegrationFixture fixture)
     }
 
     private static string[] ToolNames(string response)
+        => McpMessage(response).GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+
+    private static JsonElement McpMessage(string response)
     {
         var json = response.TrimStart().StartsWith("{") ? response
             : string.Join("\n", response.Split('\n').Where(line => line.StartsWith("data: ")).Select(line => line[6..]));
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
-            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+        return JsonSerializer.Deserialize<JsonElement>(json);
     }
 
     private static async Task<string> SendMcpAsync(HttpClient client, int id, string method, object parameters)

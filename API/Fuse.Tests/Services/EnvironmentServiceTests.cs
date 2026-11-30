@@ -178,6 +178,39 @@ public class EnvironmentServiceTests
     Assert.Empty(await service.GetEnvironments());
     }
 
+    [Theory]
+    [InlineData("application instances")]
+    [InlineData("data stores")]
+    [InlineData("message brokers")]
+    [InlineData("Kuma integrations")]
+    [InlineData("environment-scoped responsibility assignments")]
+    public async Task DeleteEnvironment_InUse_IdentifiesReferenceCategoryAndPreservesInventory(string category)
+    {
+        var id = Guid.NewGuid();
+        var store = NewStore(envs: [new EnvironmentInfo(id, "Production", null, [])]);
+        var now = DateTime.UtcNow;
+        var instance = new ApplicationInstance(Guid.NewGuid(), id, null, null, null, null, null, [], [], now, now);
+        const string name = "Private workload";
+        await store.UpdateAsync(s => category switch
+        {
+            "application instances" => s with { Applications = [new Application(Guid.NewGuid(), name, null, null, null, null, null, null, null, [], [instance], [], now, now)] },
+            "data stores" => s with { DataStores = [new DataStore(Guid.NewGuid(), name, null, "SQL", id, null, null, [], now, now)] },
+            "message brokers" => s with { MessageBrokers = [new MessageBroker(Guid.NewGuid(), name, null, "RabbitMQ", id, null, [], now, now)] },
+            "Kuma integrations" => s with { KumaIntegrations = [new KumaIntegration(Guid.NewGuid(), name, [id], null, null, new Uri("https://kuma.test"), "", now, now)] },
+            "environment-scoped responsibility assignments" => s with { ResponsibilityAssignments = [new ResponsibilityAssignment(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), ResponsibilityScope.Environment, id, null, false, now, now)] },
+            _ => throw new ArgumentOutOfRangeException(nameof(category))
+        });
+        var before = store.Current;
+        var service = new EnvironmentService(store, new TagLookupService(store));
+
+        var result = await service.DeleteEnvironmentAsync(new DeleteEnvironment(id));
+
+        Assert.Equal(ErrorType.Conflict, result.ErrorType);
+        Assert.Contains(category, result.Error);
+        Assert.DoesNotContain(name, result.Error);
+        Assert.Same(before, store.Current);
+    }
+
     [Fact]
     public async Task ApplyAutomation_NoEnvironmentsWithAutomation_ReturnsZero()
     {

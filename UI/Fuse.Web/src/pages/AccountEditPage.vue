@@ -7,7 +7,7 @@
       :is-saving="isSaving"
       :dirty="draft.isDirty.value"
       :saved="draft.hasSaved.value"
-      :can-modify="canModify"
+      :can-modify="canModify && !isLoadingInitialData && !loadError"
       :show-clone="isEditMode && account?.targetKind !== TargetKind.External"
       @cancel="handleCancel"
       @save="handleSave"

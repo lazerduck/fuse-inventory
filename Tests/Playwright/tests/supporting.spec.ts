@@ -1,5 +1,30 @@
 import { test, expect } from '../fixtures/auth';
 import { randomUUID } from 'node:crypto';
+
+test('Home and Documentation Completeness count the same required fields', async ({ authenticatedPage: page, adminApi }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const app = await (await adminApi.post('/api/application', { data: { name: `Dispatch ${suffix}`, version: '2' } })).json();
+  const env = await (await adminApi.post('/api/environment', { data: { name: `Dispatch QA ${suffix}` } })).json();
+  const instance = await (await adminApi.post(`/api/application/${app.id}/instances`, {
+    data: { environmentId: env.id, version: '2', baseUri: 'https://dispatch.example', openApiUri: 'https://dispatch.example/openapi' }
+  })).json();
+  // Keep the estate-wide totals deterministic while using the server's actual assessment.
+  const application = await (await adminApi.get(`/api/application/${app.id}`)).json();
+  await page.route('**/api/Application', route => route.fulfill({ json: [application] }));
+  await page.goto('/');
+  const gaps = page.getByRole('link', { name: /Required gaps/ });
+  await expect(gaps.locator('.summary-value')).toHaveText('3');
+  const instanceAlert = page.locator('.attention-card').getByRole('link').filter({ hasText: 'Platform is not set' });
+  const showAll = page.getByRole('button', { name: /Show all \d+/ });
+  if (await showAll.isVisible()) await showAll.click();
+  await expect(instanceAlert).toHaveAttribute('href', `/applications/${app.id}/instances/${instance.id}`);
+  await gaps.click();
+  await expect(page.getByText('Required: 3', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recommended: 2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Owner is not set' })).toContainText('Recommended');
+  await expect(page.getByRole('row').filter({ hasText: 'Health URI is not set' })).toContainText('Required');
+});
+
 test('configuration exports inventory and rejects malformed import without losing data', async ({ authenticatedPage: page, adminApi }) => {
   const name = `Export-${randomUUID()}`;
   expect((await adminApi.post('/api/tag', { data: { name } })).ok()).toBeTruthy();

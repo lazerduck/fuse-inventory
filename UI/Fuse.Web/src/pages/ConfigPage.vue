@@ -24,8 +24,8 @@
               <q-icon name="download" class="q-mr-sm" />
               Export Configuration
             </div>
-            <p class="text-grey-7 q-mb-md">
-              Download your current inventory configuration as a single file.
+            <p class="fuse-text-muted q-mb-md">
+              Export applications, data stores, platforms, external resources, accounts, identities, tags, environments and Uptime Kuma connections.
             </p>
             <div class="q-gutter-sm">
               <q-select
@@ -148,7 +148,7 @@
               About Import/Export
             </div>
             <ul class="q-pl-md" :class="helpTextClass">
-              <li><strong>Export:</strong> Creates a complete snapshot of your current configuration</li>
+              <li>For a full restore, back up the Fuse data volume. Message brokers, other integration connections, saved reviews and security settings are stored separately from this export.</li>
               <li><strong>Template:</strong> Provides example data to help you understand the file structure</li>
               <li><strong>Import:</strong> Merges uploaded data with existing configuration (additive mode)</li>
               <li><strong>Formats:</strong> Both JSON and YAML formats are supported</li>
