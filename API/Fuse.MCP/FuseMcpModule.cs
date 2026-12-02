@@ -19,6 +19,7 @@ public static class FuseMcpModule
             .AddAuthorizationFilters()
             .WithTools<ApplicationTools>()
             .WithTools<InventoryReadTools>()
+            .WithTools<IntegrationReportTools>()
             .WithTools<AccountTools>()
             .WithTools<InfrastructureTools>()
             .WithTools<GovernanceTools>()

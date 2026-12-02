@@ -35,14 +35,34 @@ public sealed class InventoryReadTools(
 {
     [McpServerTool(Name = "inventory_list_items", ReadOnly = true)]
     [Authorize(Policy = McpAuthorizationPolicies.InventoryRead)]
-    [Description("List one kind of inventory item with its full editable definition. Use inventory_list_applications for applications.")]
+    [Description("List up to 200 items of one inventory kind with their full editable definitions. For counts and further results, use inventory_list_items_page. Use inventory_list_applications for applications.")]
     public async Task<object> ListItems(InventoryEntityType entityType, string? query = null,
         IReadOnlyList<Guid>? ids = null, IReadOnlyList<Guid>? tagIds = null,
         Guid? environmentId = null, Guid? platformId = null, int limit = 50,
         CancellationToken ct = default)
     {
         await authorization.RequireAsync(ReadPermission(entityType), ct);
-        if (limit is < 1 or > 200) throw new McpException("limit must be between 1 and 200.");
+        ReportPage<object>.ValidateBounds(0, limit);
+        var items = await FindItems(entityType, query, ids, tagIds, environmentId, platformId);
+        return items.Take(limit).ToList();
+    }
+
+    [McpServerTool(Name = "inventory_list_items_page", ReadOnly = true, UseStructuredContent = true)]
+    [Authorize(Policy = McpAuthorizationPolicies.InventoryRead)]
+    [Description("Page through one inventory kind ordered by ID. Returns items, total matching the filters, and nextOffset (null at the end). Limit is 1–200. Each call reads the current inventory; use the same filters for subsequent pages.")]
+    public async Task<ReportPage<object>> ListItemsPage(InventoryEntityType entityType, string? query = null,
+        IReadOnlyList<Guid>? ids = null, IReadOnlyList<Guid>? tagIds = null,
+        Guid? environmentId = null, Guid? platformId = null, int offset = 0, int limit = 50,
+        CancellationToken ct = default)
+    {
+        await authorization.RequireAsync(ReadPermission(entityType), ct);
+        var items = await FindItems(entityType, query, ids, tagIds, environmentId, platformId);
+        return ReportPage<object>.From(items.OrderBy(item => GetGuid(item, "Id")), offset, limit);
+    }
+
+    private async Task<IEnumerable<object>> FindItems(InventoryEntityType entityType, string? query,
+        IReadOnlyList<Guid>? ids, IReadOnlyList<Guid>? tagIds, Guid? environmentId, Guid? platformId)
+    {
         IEnumerable<object> items = entityType switch
         {
             InventoryEntityType.Account => (await accounts.GetAccountsAsync()).Cast<object>(),
@@ -66,9 +86,7 @@ public sealed class InventoryReadTools(
             .Where(item => tagSet is null || GetGuids(item, "TagIds").Any(tagSet.Contains))
             .Where(item => environmentId is null || GetGuid(item, "EnvironmentId") == environmentId)
             .Where(item => platformId is null || GetGuid(item, "PlatformId") == platformId || GetGuid(item, "Id") == platformId)
-            .Where(item => string.IsNullOrWhiteSpace(query) || JsonSerializer.Serialize(item).Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Take(limit)
-            .ToList();
+            .Where(item => string.IsNullOrWhiteSpace(query) || JsonSerializer.Serialize(item).Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
     [McpServerTool(Name = "inventory_get_item", ReadOnly = true)]

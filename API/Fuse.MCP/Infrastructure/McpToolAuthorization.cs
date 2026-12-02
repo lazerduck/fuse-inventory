@@ -28,6 +28,13 @@ public sealed class McpToolAuthorization(
         return can;
     }
 
+    internal Func<string, bool> RequireAnyOnSnapshot(IReadOnlyList<string> permissionKeys, Snapshot snapshot)
+    {
+        var can = ExplicitRoleGrants.For(contextAccessor.HttpContext?.User, snapshot.SecurityContext, requireAllRoles: true);
+        if (!permissionKeys.Any(can)) throw new McpException("The caller requires read permission for at least one integration provider.");
+        return can;
+    }
+
     public async Task<bool> HasPermissionAsync(ClaimsPrincipal user, string permissionKey, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

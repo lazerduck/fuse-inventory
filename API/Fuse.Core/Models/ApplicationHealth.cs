@@ -14,6 +14,33 @@ public record ApplicationHealth
     List<ApplicationInstanceHealth> InstanceHealths
 )
 {
+    public static ApplicationHealth FromApplication(Application application)
+    {
+        var instanceHealths = application.Instances.Select(instance =>
+            new ApplicationInstanceHealth(
+                instance.Id,
+                instance.PlatformId != null,
+                instance.BaseUri != null,
+                instance.HealthUri != null,
+                instance.OpenApiUri != null,
+                !string.IsNullOrEmpty(instance.Version),
+                instance.Dependencies.Count,
+                instance.TagIds.Count
+            )
+        ).ToList();
+
+        return new ApplicationHealth(
+            application.Id,
+            !string.IsNullOrEmpty(application.Version),
+            !string.IsNullOrEmpty(application.Description),
+            !string.IsNullOrEmpty(application.Owner),
+            !string.IsNullOrEmpty(application.Framework),
+            application.TagIds.Count,
+            application.Pipelines.Count,
+            instanceHealths
+        );
+    }
+
     public IReadOnlyList<DocumentationGap> DocumentationGaps
     {
         get
