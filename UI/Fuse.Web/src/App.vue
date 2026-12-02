@@ -440,7 +440,7 @@
           first deployed instance, and inspect the resulting inventory.
         </q-card-section>
         <q-card-actions align="right">
-          <q-btn flat label="Maybe later" color="primary" @click="showOnboardingPrompt = false" />
+          <q-btn flat label="Maybe later" color="primary" @click="onboardingStore.dismissBanner()" />
           <q-btn flat label="Open guide" color="primary" @click="handlePromptStart" />
         </q-card-actions>
       </q-card>
