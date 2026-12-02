@@ -1,14 +1,5 @@
 <template>
   <div class="dashboard-page">
-    <q-banner v-if="showOnboardingBanner" class="bg-primary text-white" inline-actions rounded>
-      <template #avatar><q-icon name="school" color="white" /></template>
-      Continue setting up your first application inventory.
-      <template #action>
-        <q-btn flat color="white" label="Open guide" @click="startOnboardingTour" />
-        <q-btn flat color="white" label="Skip for now" @click="skipOnboarding" />
-      </template>
-    </q-banner>
-
     <section class="page-header">
       <div>
         <div class="dashboard-eyebrow">Your inventory</div>
@@ -24,6 +15,25 @@
       <template #avatar><q-icon name="error" /></template>
       {{ errorMessage }} Some dashboard information may be unavailable.
     </q-banner>
+
+    <section v-if="showEmptyApplications" aria-labelledby="empty-applications-title">
+      <q-card flat bordered class="empty-applications">
+        <q-card-section class="empty-applications-content">
+          <q-avatar rounded size="44px" icon="apps" text-color="primary" aria-hidden="true" />
+          <div>
+            <h2 id="empty-applications-title">{{ canCreateApplication ? 'No applications yet' : 'No applications to show' }}</h2>
+            <p v-if="canCreateApplication">Start with an application name. Add deployments and dependencies when they’re useful to you.</p>
+            <p v-else>Applications you have access to will appear here when they’re added.</p>
+            <div v-if="canCreateApplication || canImportInventory" class="empty-applications-actions">
+              <q-btn v-if="canCreateApplication" unelevated no-caps color="primary" icon="add"
+                label="Add an application" :to="{ name: 'applications', query: { create: '1' } }" />
+              <q-btn v-if="canImportInventory" flat no-caps color="primary" icon="upload"
+                label="Import inventory" :to="{ name: 'config' }" />
+            </div>
+          </div>
+        </q-card-section>
+      </q-card>
+    </section>
 
     <section class="summary-grid" aria-label="Estate summary">
       <q-card v-for="summary in summaries" :key="summary.label" flat bordered class="summary-card">
@@ -135,7 +145,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { Notify } from 'quasar'
 import { HealthCheckProvider, InstanceHealthState, RiskImpact, RiskStatus, SecurityPosture, TargetKind, type ActivityFeedItem } from 'api/client'
 import { Permission } from 'permissions'
 import { useApplications } from '../composables/useApplications'
@@ -150,8 +159,6 @@ import { useFuseClient } from '../composables/useFuseClient'
 import InventoryInstanceCard from '../components/home/InventoryInstanceCard.vue'
 import InventoryDataStoreCard from '../components/home/InventoryDataStoreCard.vue'
 import InventoryExternalResourceCard from '../components/home/InventoryExternalResourceCard.vue'
-import { useOnboardingStore } from '../stores/OnboardingStore'
-import { useOnboardingTour } from '../composables/useOnboardingTour'
 import { getErrorMessage, isAuthOrPermissionError } from '../utils/error'
 import { useFuseStore } from '../stores/FuseStore'
 import { documentationIssues } from '../utils/documentationIssues'
@@ -165,8 +172,6 @@ const ATTENTION_LIMIT = 6
 const ALL_ITEM_TYPES: InventoryType[] = ['instance', 'datastore', 'external']
 const client = useFuseClient()
 const fuseStore = useFuseStore()
-const onboardingStore = useOnboardingStore()
-const { startTour } = useOnboardingTour()
 
 const searchText = ref<string | null>('')
 const selectedEnvironments = ref<string[] | null>([])
@@ -190,7 +195,10 @@ const canReadActivity = computed(() => {
   if (fuseStore.securityPosture === SecurityPosture.Unrestricted) return true
   return fuseStore.isLoggedIn && fuseStore.hasPermission(Permission.ActivityRead)
 })
-const showOnboardingBanner = computed(() => fuseStore.hasPermission(Permission.ApplicationsCreate) && !onboardingStore.hasCompletedTour && !onboardingStore.dismissedBanner)
+const canCreateApplication = computed(() => fuseStore.hasPermission(Permission.ApplicationsCreate))
+const canImportInventory = computed(() => fuseStore.hasPermission(Permission.ConfigImport))
+const showEmptyApplications = computed(() => fuseStore.hasPermission(Permission.ApplicationsRead) &&
+  applicationsQuery.isSuccess.value && applicationsQuery.data.value?.length === 0)
 const applicationCount = computed(() => applicationsQuery.data.value?.length ?? 0)
 const instanceCount = computed(() => (applicationsQuery.data.value ?? []).reduce((total, app) => total + (app.instances?.length ?? 0), 0))
 const healthEndpointCount = computed(() => (applicationsQuery.data.value ?? []).reduce((total, app) => total + (app.instances ?? []).filter(instance => !!instance.healthUri).length, 0))
@@ -340,12 +348,6 @@ async function refreshDashboard() {
   await Promise.all([...inventoryQueries, healthQuery, completenessQuery, risksQuery].filter(query => query.isEnabled.value).map(query => query.refetch()))
   if (canReadActivity.value) await queryActivity({ page: 1, pageSize: 5 })
 }
-async function startOnboardingTour() {
-  try { if (!(await startTour())) Notify.create({ type: 'info', message: 'All onboarding steps are already complete.' }) }
-  catch (error) { Notify.create({ type: 'negative', message: getErrorMessage(error, 'Unable to start tour') }) }
-}
-function skipOnboarding() { onboardingStore.dismissBanner() }
-
 onMounted(() => { if (canReadActivity.value) queryActivity({ page: 1, pageSize: 5 }) })
 </script>
 
@@ -356,6 +358,12 @@ onMounted(() => { if (canReadActivity.value) queryActivity({ page: 1, pageSize: 
 h1 { font-size: 2rem; line-height: 1.25; letter-spacing: -.035em; margin: 0 0 .375rem; font-weight: 600; }
 h2 { font-size: 1.15rem; margin: 0; font-weight: 600; }
 .subtitle, .section-header p, .card-heading p { margin: .25rem 0 0; color: var(--fuse-text-muted); }
+.empty-applications { border-radius: 5px; }
+.empty-applications-content { display: flex; align-items: flex-start; gap: .875rem; padding: clamp(1rem, 3vw, 1.5rem); }
+.empty-applications-content > .q-avatar { flex: none; background: color-mix(in srgb, var(--q-primary) 9%, transparent); }
+.empty-applications-content h2 { line-height: 1.35; }
+.empty-applications-content p { margin: .35rem 0 0; color: var(--fuse-text-muted); }
+.empty-applications-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .875rem; }
 .summary-card { cursor: pointer; border-radius: 5px; transition: border-color .2s ease; }
 .summary-card:hover { border-color: var(--q-primary); }
