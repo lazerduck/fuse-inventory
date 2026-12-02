@@ -146,6 +146,31 @@ anonymous-access setting. API keys use their assigned roles; tool discovery and
 execution both enforce those permissions. Generic inventory readers additionally
 check the permission for the requested entity type.
 
+For an inventory count or a complete list, use the paged reporting tools.
+
+| Question | MCP tool and example arguments |
+| --- | --- |
+| How many applications are deployed in this environment? | `inventory_list_applications_page` with `{"environmentId":"<environment-id>","limit":1}`. Read `total` for the application count. |
+| Which accounts are recorded? | `inventory_list_items_page` with `{"entityType":"Account","limit":100}`. The same tool accepts other inventory kinds such as `DataStore` or `MessageBroker`. |
+| Which Redis connections are configured? | `inventory_list_integrations` with `{"provider":"redis"}`. Use the returned ID to look up findings for that connection. |
+| What was last observed for this connection? | `inventory_list_findings` with `{"integrationId":"<integration-id>"}`. Each saved review appears once. |
+
+Each report returns `items`, the filtered `total` visible to the caller, `offset`,
+`limit` and `nextOffset`. Pages default to 50 items and accept up to 200. Pass
+`nextOffset` as the next request’s `offset`, keeping the same filters, until it
+is `null`. Each request reads current inventory, so additions and deletions during
+a multi-page report can change the total or shift later pages. The original
+`inventory_list_items` and `inventory_list_applications` still return arrays.
+
+Findings use the latest **saved** check. `checkedAt` gives its time and
+`lastVerifiedAt` gives the time of the most recent conclusive check. A pending
+review is awaiting its first check. `sourceAvailable: false` means the configured
+connection is gone. `scopeMatches: false` means the connection or principal has
+changed since the evidence was saved. An absent or null `scopeMatches` means
+Fuse could not verify the scope. A configured integration can have zero
+saved reviews. Uptime Kuma, Key Vault and App Configuration are included in
+connection reports and do not produce saved integration reviews.
+
 Use `inventory_list_applications` to find the application and instance IDs, then
 call `inventory_get_instance_access` with `applicationId` and `instanceId`.
 It returns each visible SQL account or Azure Service Bus managed identity dependency
