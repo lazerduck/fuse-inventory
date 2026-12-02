@@ -76,6 +76,8 @@ Similarly, if you configure full Azure Key Vault integration (read/create/update
 
 ### 🐳 Using Docker (Recommended)
 
+> **Stable and pre-release builds:** This README tracks `main`, so some features may not be in the stable `:latest` image yet. To try them, replace `:latest` with `:pre-release` in both commands below.
+
 Pull and run the latest image from GitHub Container Registry:
 
 ```bash
