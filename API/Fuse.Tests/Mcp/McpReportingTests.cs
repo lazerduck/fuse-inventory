@@ -86,11 +86,15 @@ public sealed partial class McpEndpointTests
             var instanceId = app.Instances.Single().Id;
             var snapshot = await store.GetAsync();
             var sql = snapshot.IntegrationReviews.Single(r => r.Input.Provider == "sql" && r.ApplicationInstanceIds.Contains(instanceId));
+            var priorEvidence = new ReviewEvidence(ReviewStatus.Drift, "Missing database grant", ["Expected Execute"]) {
+                ObservedAccess = ["Orders: Select"]
+            };
+            var priorAttempt = new ReviewAttempt(verified, priorEvidence);
             var latest = new ReviewAttempt(checkedAt, new ReviewEvidence(ReviewStatus.Unknown, "Metadata unavailable", []));
             var pending = sql with { Id = Guid.NewGuid(), Name = "Pending permissions", LastAttempt = null, LastVerified = null, History = [] };
             await store.UpdateAsync(s => s with {
                 IntegrationReviews = [..s.IntegrationReviews.Select(r => r.Id == sql.Id
-                    ? r with { LastAttempt = latest, History = [..r.History, latest] } : r), pending],
+                    ? r with { LastAttempt = latest, LastVerified = priorAttempt, History = [latest, priorAttempt] } : r), pending],
                 SqlIntegrations = s.SqlIntegrations.Select(i => i.Id == sql.Input.IntegrationId
                     ? i with { ConnectionString = "Server=moved;Database=Orders;Password=test-only-secret" } : i).ToArray()
             });
@@ -119,11 +123,18 @@ public sealed partial class McpEndpointTests
             Assert.Equal(checkedAt, unknown.GetProperty("checkedAt").GetDateTimeOffset());
             Assert.Equal(verified, unknown.GetProperty("lastVerifiedAt").GetDateTimeOffset());
             Assert.Equal("Metadata unavailable", unknown.GetProperty("summary").GetString());
+            var prior = unknown.GetProperty("previousVerified");
+            Assert.Equal(verified, prior.GetProperty("checkedAt").GetDateTimeOffset());
+            Assert.Equal("Drift", prior.GetProperty("status").GetString());
+            Assert.Equal(priorEvidence.Summary, prior.GetProperty("summary").GetString());
+            Assert.Equal("Expected Execute", Assert.Single(prior.GetProperty("details").EnumerateArray()).GetString());
+            Assert.Equal("Orders: Select", Assert.Single(prior.GetProperty("observedAccess").EnumerateArray()).GetString());
             Assert.False(unknown.GetProperty("scopeMatches").GetBoolean());
             Assert.Equal(instanceId, Assert.Single(unknown.GetProperty("applications").EnumerateArray()).GetProperty("instanceId").GetGuid());
             var pendingRow = rows.Single(row => row.GetProperty("id").GetGuid() == pending.Id);
             Assert.Equal("Pending", pendingRow.GetProperty("status").GetString());
             Assert.False(pendingRow.TryGetProperty("checkedAt", out var absent) && absent.ValueKind != JsonValueKind.Null);
+            Assert.All(rows.Where(r => r.GetProperty("id").GetGuid() != sql.Id), r => Assert.False(r.TryGetProperty("previousVerified", out _)));
             Assert.DoesNotContain("private-reference", findings.GetRawText());
             Assert.DoesNotContain("test-only-secret", findings.GetRawText());
 

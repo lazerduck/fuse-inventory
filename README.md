@@ -163,8 +163,10 @@ a multi-page report can change the total or shift later pages. The original
 `inventory_list_items` and `inventory_list_applications` still return arrays.
 
 Findings use the latest **saved** check. `checkedAt` gives its time and
-`lastVerifiedAt` gives the time of the most recent conclusive check. A pending
-review is awaiting its first check. `sourceAvailable: false` means the configured
+`lastVerifiedAt` gives the time of the most recent conclusive check. When the
+latest attempt is inconclusive, `previousVerified` carries the earlier result
+and its evidence if available. A pending review is awaiting its first check.
+`sourceAvailable: false` means the configured
 connection is gone. `scopeMatches: false` means the connection or principal has
 changed since the evidence was saved. An absent or null `scopeMatches` means
 Fuse could not verify the scope. A configured integration can have zero

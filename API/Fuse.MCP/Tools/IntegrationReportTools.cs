@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using Fuse.Core.Areas.Account;
 using Fuse.Core.Areas.Application;
 using Fuse.Core.Areas.IntegrationReviews;
@@ -10,11 +11,15 @@ using ModelContextProtocol.Server;
 
 namespace Fuse.MCP;
 
+public sealed record FindingVerification(DateTimeOffset CheckedAt, string Status, string Summary,
+    IReadOnlyList<string> Details, IReadOnlyList<string> ObservedAccess);
+
 public sealed record IntegrationFinding(
     Guid Id, string Name, string Provider, Guid IntegrationId, string? IntegrationName, string Kind,
     string Status, DateTimeOffset? CheckedAt, DateTimeOffset? LastVerifiedAt, string? Summary,
     IReadOnlyList<string> Details, IReadOnlyList<string> ObservedAccess,
-    bool SourceAvailable, bool? ScopeMatches, IReadOnlyList<ReviewApplication> Applications);
+    bool SourceAvailable, bool? ScopeMatches, IReadOnlyList<ReviewApplication> Applications,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FindingVerification? PreviousVerified);
 
 [McpServerToolType]
 public sealed class IntegrationReportTools(IFuseStore store, McpToolAuthorization authorization)
@@ -33,7 +38,7 @@ public sealed class IntegrationReportTools(IFuseStore store, McpToolAuthorizatio
 
     [McpServerTool(Name = "inventory_list_findings", ReadOnly = true, UseStructuredContent = true)]
     [Authorize(Policy = IntegrationReviewPermissions.ReadKey)]
-    [Description("List saved integration findings with the latest attempt's status, evidence and checkedAt, lastVerifiedAt, and visible related applications. Status is Matched, Drift, Unknown or Pending (never checked). scopeMatches describes whether saved evidence still belongs to the current connection and principal, when verifiable. Filter by provider, integration, status, account, application or instance. Returns the filtered total and nextOffset without running checks.")]
+    [Description("List saved integration findings with the latest attempt's status, evidence and checkedAt, lastVerifiedAt, and visible related applications. Status is Matched, Drift, Unknown or Pending (never checked). When the latest attempt is Unknown, previousVerified contains the earlier conclusive evidence if available. scopeMatches describes whether saved evidence still belongs to the current connection and principal, when verifiable. Filter by provider, integration, status, account, application or instance. Returns the filtered total and nextOffset without running checks.")]
     public async Task<ReportPage<IntegrationFinding>> ListFindings(string? provider = null, Guid? integrationId = null,
         string? status = null, Guid? accountId = null, Guid? applicationId = null, Guid? instanceId = null,
         int offset = 0, int limit = 50, CancellationToken ct = default)
@@ -69,11 +74,18 @@ public sealed class IntegrationReportTools(IFuseStore store, McpToolAuthorizatio
         var input = review.Input;
         var source = ReviewSources.Find(snapshot, input);
         var attempt = review.LastAttempt;
+        FindingVerification? previous = null;
+        if (attempt?.Evidence.Status == ReviewStatus.Unknown && review.LastVerified is { } verified
+            && verified.CheckedAt < attempt.CheckedAt && verified.Evidence.Status is ReviewStatus.Matched or ReviewStatus.Drift)
+        {
+            var evidence = verified.Evidence;
+            previous = new(verified.CheckedAt, evidence.Status.ToString(), evidence.Summary, evidence.Details, evidence.ObservedAccess ?? []);
+        }
         bool? scopeMatches = source is not null && attempt is not null && review.ScopeFingerprint is not null
             ? review.ScopeFingerprint == ReviewSources.Scope(snapshot, input) : null;
         return new(review.Id, review.Name, input.Provider, input.IntegrationId, source?.Name, input.Kind,
             Status(review), attempt?.CheckedAt, review.LastVerified?.CheckedAt, attempt?.Evidence.Summary,
             attempt?.Evidence.Details ?? [], attempt?.Evidence.ObservedAccess ?? [], source is not null, scopeMatches,
-            ReviewView.VisibleApplications(snapshot, review, can));
+            ReviewView.VisibleApplications(snapshot, review, can), previous);
     }
 }
