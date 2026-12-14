@@ -453,7 +453,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch, useTemplateRef } from 'vue'
+import { ref, nextTick, onMounted, onBeforeUnmount, computed, watch, useTemplateRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useRouter, useRoute } from 'vue-router'
 import { integrationProviders, integrationRoutes } from './components/integrations/integrationProviders'
@@ -535,9 +535,7 @@ const onboardingStore = useOnboardingStore()
 const { startTour } = useOnboardingTour()
 const client = useFuseClient()
 
-// Onboarding evaluates these only after authentication and its permissions are known.
-// Onboarding can start the shared request before the page mounts. Use the
-// same retry policy as the page regardless of which observer fetches first.
+// Onboarding uses the page's query keys and retry policy. Fetch only after checking access.
 const environmentsQuery = useEnvironments(false)
 const dataStoresQuery = useDataStores(false)
 const applicationsQuery = useApplications(false)
@@ -716,6 +714,10 @@ onBeforeUnmount(() => {
 async function evaluateOnboardingPrompt() {
   showSetupWizard.value = false
   showOnboardingPrompt.value = false
+  // Let the lazy route subscribe first. A shared request can fail before
+  // the dashboard mounts, leaving it unaware that a retry is in progress.
+  await router.isReady()
+  await nextTick()
   if (fuseStore.requireSetup || (!canCheckInitialSetup.value && !canSuggestFirstApplication.value)) return
 
   const requests: Promise<unknown>[] = [applicationsQuery.refetch()]

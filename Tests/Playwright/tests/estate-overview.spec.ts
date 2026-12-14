@@ -104,8 +104,8 @@ test('risk counts distinguish a failed refresh from a confirmed empty response',
 });
 
 test('dashboard warns while the application list retries and clears the warning on success', async ({ authenticatedPage: page }) => {
-  let unavailable = true;
-  await page.route(applicationList, route => route.fulfill(unavailable
+  let reads = 0;
+  await page.route(applicationList, route => route.fulfill(++reads === 1
     ? { status: 503, json: { error: 'Temporarily unavailable' } }
     : { json: [] }));
   const notice = page.getByText('Some dashboard information may be unavailable.', { exact: false });
@@ -113,7 +113,7 @@ test('dashboard warns while the application list retries and clears the warning 
   await expect(notice).toBeVisible({ timeout: 2500 });
   await expect(page.getByRole('heading', { name: 'No applications yet' })).toHaveCount(0);
 
-  unavailable = false;
   await expect(page.getByRole('heading', { name: 'No applications yet' })).toBeVisible();
   await expect(notice).toHaveCount(0);
+  expect(reads).toBe(2);
 });

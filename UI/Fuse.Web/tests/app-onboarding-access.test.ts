@@ -9,9 +9,9 @@ import CheatSheetDialog from '../src/components/onboarding/CheatSheetDialog.vue'
 import InitialSetupWizard from '../src/components/onboarding/InitialSetupWizard.vue'
 
 const api = vi.hoisted(() => ({ applicationAll: vi.fn(), accountAll: vi.fn(), dataStoreAll: vi.fn(), environmentAll: vi.fn(), aboutGet: vi.fn() }))
-const actions = vi.hoisted(() => ({ initializeAuth: vi.fn(), connectProgressUser: vi.fn(), push: vi.fn(), replace: vi.fn() }))
+const actions = vi.hoisted(() => ({ initializeAuth: vi.fn(), isReady: vi.fn(), connectProgressUser: vi.fn(), push: vi.fn(), replace: vi.fn() }))
 vi.mock('../src/composables/useFuseClient', () => ({ useFuseClient: () => api }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: actions.push, replace: actions.replace }), useRoute: () => ({ name: 'viewHome', path: '/view', params: {} }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: actions.push, replace: actions.replace, isReady: actions.isReady }), useRoute: () => ({ name: 'viewHome', path: '/view', params: {} }) }))
 const access = reactive({ permissions: new Set<string>(), currentUser: null as { id: string } | null })
 vi.mock('../src/stores/FuseStore', () => ({ useFuseStore: () => ({
   hasPermission: (permission: string) => access.permissions.has(permission), initializeAuth: actions.initializeAuth,
@@ -60,6 +60,7 @@ beforeEach(() => {
   onboarding.applicationId = null
   for (const method of Object.values(api)) method.mockResolvedValue([])
   actions.initializeAuth.mockResolvedValue(undefined)
+  actions.isReady.mockResolvedValue(undefined)
   actions.connectProgressUser.mockResolvedValue(undefined)
 })
 afterEach(() => { wrapper?.unmount(); queryClient?.clear(); vi.resetAllMocks() })
@@ -114,6 +115,20 @@ describe('Global onboarding requests', () => {
     expect(api.applicationAll).toHaveBeenCalledTimes(1)
     expect(api.dataStoreAll).toHaveBeenCalledTimes(1)
     expect(api.environmentAll).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(InitialSetupWizard).props('modelValue')).toBe(true)
+  })
+
+  it('lets the initial page subscribe before onboarding starts the shared inventory requests', async () => {
+    let ready!: () => void
+    actions.isReady.mockReturnValue(new Promise<void>(resolve => { ready = resolve }))
+    access.permissions = new Set(['environments:create', 'environments:read', 'datastores:read', 'application:read'])
+    await renderApp()
+    const reads = [api.applicationAll, api.dataStoreAll, api.environmentAll]
+    for (const read of reads) expect(read).not.toHaveBeenCalled()
+
+    ready()
+    await flushPromises()
+    for (const read of reads) expect(read).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent(InitialSetupWizard).props('modelValue')).toBe(true)
   })
 
