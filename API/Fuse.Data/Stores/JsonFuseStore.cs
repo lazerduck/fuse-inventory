@@ -203,7 +203,10 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
             // the snapshot published by the previous successful save.
             var current = _cache ?? await LoadCoreAsync(ct);
             var next = mutate(current);
-            await SaveCoreAsync(next, ct);
+            // A rejected edit returns the input snapshot. No change should be
+            // published to history or interrupt an in-flight health check.
+            if (!ReferenceEquals(next, current))
+                await SaveCoreAsync(next, ct);
         }
         finally { _mutex.Release(); }
     }

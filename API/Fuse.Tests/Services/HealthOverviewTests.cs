@@ -41,6 +41,67 @@ public sealed class HealthOverviewTests
         return await service.GetOverviewAsync();
     }
 
+    [Fact]
+    public async Task AlreadyDispatchedChange_CanCompleteWhileWorkerIsDisposed()
+    {
+        var store = new InMemoryFuseStore();
+        HealthMonitoringService? worker = null;
+        // Event invocation takes a snapshot of subscribers before calling the first one.
+        store.Changed += _ => worker!.Dispose();
+        worker = new HealthMonitoringService(store, Mock.Of<IHealthMonitoringStore>(), Mock.Of<IKumaHealthService>(),
+            Mock.Of<ILogService>(), NullLogger<HealthMonitoringService>.Instance);
+
+        await store.UpdateAsync(s => s with { Tags = [new Tag(Guid.NewGuid(), "Last edit", null, null)] });
+        Assert.Single((await store.GetAsync()).Tags);
+    }
+
+    [Fact]
+    public async Task StoreChangeDuringErrorReporting_WakesTheNextCycleWithoutCancellingADisposedSource()
+    {
+        var store = new InMemoryFuseStore();
+        await store.UpdateAsync(s => s with { AppSettings = new AppSettings(HealthCheckProvider: HealthCheckProvider.Internal) });
+        var history = new Mock<IHealthMonitoringStore>();
+        var nextCycle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        history.Setup(h => h.RemoveOrphansAsync(It.IsAny<IReadOnlySet<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                    return Task.FromException(new IOException("Health storage unavailable"));
+                nextCycle.TrySetResult();
+                return Task.CompletedTask;
+            });
+
+        // Raise a real change between completion of the failed cycle and the
+        // worker's next wait. A writer must never inherit an exception here.
+        var saved = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var log = new Mock<ILogService>();
+        log.Setup(l => l.LogAsync(It.IsAny<SystemLogEntry>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                var error = await Record.ExceptionAsync(() => store.UpdateAsync(s => s with
+                {
+                    Tags = [new Tag(Guid.NewGuid(), "Inventory edit", null, null)]
+                }));
+                saved.TrySetResult(error);
+            });
+
+        using var worker = new HealthMonitoringService(store, history.Object, Mock.Of<IKumaHealthService>(),
+            log.Object, NullLogger<HealthMonitoringService>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await worker.StartAsync(deadline.Token);
+        try
+        {
+            Assert.Null(await saved.Task.WaitAsync(deadline.Token));
+            Assert.Single((await store.GetAsync()).Tags);
+            await nextCycle.Task.WaitAsync(deadline.Token);
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Theory]
     [InlineData("provider")]
     [InlineData("application")]

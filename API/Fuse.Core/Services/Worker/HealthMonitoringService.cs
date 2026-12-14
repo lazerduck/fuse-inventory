@@ -30,6 +30,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly object _cycleLock = new();
     private CancellationTokenSource? _cycleCts;
+    private bool _disposed;
 
     public HealthMonitoringService(IFuseStore store, IHealthMonitoringStore healthStore, IKumaHealthService kuma, ILogService logService, ILogger<HealthMonitoringService> logger)
     {
@@ -43,8 +44,13 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
     private void OnStoreChanged(Snapshot _)
     {
-        lock (_cycleLock) _cycleCts?.Cancel();
-        if (_wake.CurrentCount == 0) _wake.Release();
+        lock (_cycleLock)
+        {
+            // A notification already in progress may still include us after unsubscribe.
+            if (_disposed) return;
+            _cycleCts?.Cancel();
+            if (_wake.CurrentCount == 0) _wake.Release();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -55,7 +61,10 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
             {
                 using var cycle = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 lock (_cycleLock) _cycleCts = cycle;
-                await RunCycleAsync(cycle.Token);
+                // Stop publishing the token source before disposal, including
+                // while a failed check is being logged. Store callbacks run on writers.
+                try { await RunCycleAsync(cycle.Token); }
+                finally { lock (_cycleLock) _cycleCts = null; }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (OperationCanceledException) { }
@@ -71,7 +80,6 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
                     Exception = ex.ToString()
                 }, stoppingToken);
             }
-            finally { lock (_cycleLock) _cycleCts = null; }
 
             using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var delay = Task.Delay(Interval, waitCts.Token);
@@ -306,7 +314,17 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
     public Task<IReadOnlyList<InstanceHealthTransition>> GetHistoryAsync(Guid instanceId, CancellationToken ct = default) =>
         _healthStore.GetHistoryAsync(instanceId, DateTime.UtcNow.AddDays(-7), ct);
 
-    public override void Dispose() { _store.Changed -= OnStoreChanged; _wake.Dispose(); base.Dispose(); }
+    public override void Dispose()
+    {
+        _store.Changed -= OnStoreChanged;
+        lock (_cycleLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        base.Dispose();
+        _wake.Dispose();
+    }
 }
 
 internal sealed class HealthUrlPolicyException(string category) : Exception(category) { public string Category { get; } = category; }

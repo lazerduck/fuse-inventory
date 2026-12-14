@@ -26,6 +26,22 @@ public class JsonFuseStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateAsync_ReturningTheCurrentSnapshotDoesNotNotifyChangeListeners()
+    {
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+        var notifications = new List<Snapshot>();
+        store.Changed += notifications.Add;
+        await store.UpdateAsync(s => s with { Tags = [new Tag(Guid.NewGuid(), "Saved", null, null)] });
+        var saved = await store.GetAsync();
+
+        // The result of an edit rejected under the write lock is the same snapshot.
+        await store.UpdateAsync(s => s);
+        Assert.Same(saved, Assert.Single(notifications));
+        Assert.Same(saved, await store.GetAsync());
+        Assert.Equal("Saved", Assert.Single((await store.LoadAsync()).Tags).Name);
+    }
+
+    [Fact]
     public async Task InstanceIds_RejectDuplicateOwnershipBeforeWritingAndAllowDistinctInstances()
     {
         using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
