@@ -122,6 +122,7 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
     {
         var errors = SnapshotValidator.Validate(snapshot);
         errors.AddRange(SnapshotValidator.ValidateEnvironmentScopeChanges(_cache, snapshot));
+        errors.AddRange(SnapshotValidator.ValidateInstanceIdChanges(_cache, snapshot));
         if (errors.Count > 0)
             throw new InvalidOperationException("Data validation failed:\n" + string.Join("\n", errors));
 

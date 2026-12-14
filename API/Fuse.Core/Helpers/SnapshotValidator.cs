@@ -6,6 +6,39 @@ namespace Fuse.Core.Helpers;
 
 public static class SnapshotValidator
 {
+    // Health history, ownership and dependency targets use the instance ID alone.
+    // Check the merged snapshot under the write lock. An existing collision must
+    // remain repairable, but no writer can add another copy or a different owner.
+    public static IEnumerable<string> ValidateInstanceIdChanges(Snapshot? previous, Snapshot next)
+    {
+        if (ReferenceEquals(previous?.Applications, next.Applications))
+            yield break;
+
+        var seen = new HashSet<Guid>();
+        var duplicates = new HashSet<Guid>();
+        foreach (var app in next.Applications)
+            foreach (var instance in app.Instances)
+                if (!seen.Add(instance.Id))
+                    duplicates.Add(instance.Id);
+
+        if (duplicates.Count == 0)
+            yield break;
+
+        IEnumerable<(Guid InstanceId, Guid ApplicationId)> Owners(Snapshot? snapshot)
+        {
+            if (snapshot is null) yield break;
+            foreach (var app in snapshot.Applications)
+                foreach (var instance in app.Instances)
+                    if (duplicates.Contains(instance.Id))
+                        yield return (instance.Id, app.Id);
+        }
+
+        var existing = Owners(previous).CountBy(owner => owner).ToDictionary();
+        foreach (var (owner, count) in Owners(next).CountBy(owner => owner))
+            if (count > existing.GetValueOrDefault(owner))
+                yield return $"Duplicate instance ID {owner.InstanceId} in application {owner.ApplicationId}. Each instance needs a unique ID.";
+    }
+
     // Older inventories can contain dangling environment scopes. Let operators repair them
     // while preventing a concurrent update, import or undo from adding another one.
     public static IEnumerable<string> ValidateEnvironmentScopeChanges(Snapshot? previous, Snapshot next)
