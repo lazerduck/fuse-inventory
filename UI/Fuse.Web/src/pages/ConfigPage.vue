@@ -394,7 +394,7 @@ async function handleImport() {
 
 .subtitle {
   margin: 0;
-  color: #666;
+  color: var(--fuse-text-muted);
   font-size: 14px;
 }
 

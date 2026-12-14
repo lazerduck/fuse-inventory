@@ -102,6 +102,20 @@ body.body--dark {
 /* Shared working surfaces: compact, quiet, and consistent across entity pages. */
 body { color: var(--fuse-text); }
 .fuse-text-muted { color: var(--fuse-text-muted); }
+/* Quasar's fixed grey utilities and translucent captions lose contrast on
+   raised surfaces. Keep icons, solid badges and disabled opacity independent. */
+:is(.q-page-container, .q-dialog, .q-menu)
+  :is(.text-grey, .text-grey-5, .text-grey-6, .text-grey-7):not(.q-icon, .q-badge, .q-chip),
+.body--dark .q-btn--flat.text-secondary,
+.body--dark .q-btn--outline.text-secondary {
+  color: var(--fuse-text-muted) !important;
+}
+.q-item .q-item__label--caption { color: var(--fuse-text-muted); }
+.q-banner.bg-red-1.text-negative {
+  background-color: var(--fuse-status-error-bg) !important;
+  color: var(--fuse-text) !important;
+}
+body:not(.body--dark) .bg-warning.text-black { color: white !important; }
 .q-card, .q-table__container { border-radius: 5px; box-shadow: none; border: 1px solid var(--fuse-panel-border); }
 .q-table__container { background: var(--fuse-card-bg); }
 .q-card > .q-table__container { border: 0; }

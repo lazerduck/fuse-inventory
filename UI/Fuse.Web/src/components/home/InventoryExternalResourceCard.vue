@@ -20,7 +20,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 85px">
             Description:
           </q-item-section>
-          <q-item-section class="text-grey-9" style="word-break: break-word">
+          <q-item-section style="word-break: break-word">
             {{ externalResource.description }}
           </q-item-section>
         </q-item>
@@ -28,7 +28,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 85px">
             Resource URI:
           </q-item-section>
-          <q-item-section class="text-grey-9" style="word-break: break-word">
+          <q-item-section style="word-break: break-word">
             {{ externalResource.resourceUri }}
           </q-item-section>
         </q-item>

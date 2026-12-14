@@ -535,7 +535,7 @@ function handleCancel() {
 
 .subtitle {
   margin: 4px 0 0 0;
-  color: rgba(0, 0, 0, 0.6);
+  color: var(--fuse-text-muted);
 }
 
 .content-card {
