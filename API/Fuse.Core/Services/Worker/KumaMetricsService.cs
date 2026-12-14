@@ -138,55 +138,40 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
         _cache.Set(_cacheKey, feeds, _ttl);
     }
 
+    // Only the final brace ends the label set. A monitor name can contain
+    // braces and commas, and Prometheus escapes quotes, backslashes and LF.
+    private static readonly Regex StatusSample = new(
+        @"^monitor_status\{(?<labels>[^\r\n]*)\}[ \t]+(?<status>[0-3])(?:\.0+)?(?:[ \t]+\d+)?[ \t]*\r?$",
+        RegexOptions.Multiline | RegexOptions.NonBacktracking);
+
+    private static readonly Regex MonitorLabel = new(
+        """(?:^|,)[ \t]*(?<key>monitor_name|monitor_url)="(?<value>(?:[^"\\]|\\["\\n])*)"[ \t]*""",
+        RegexOptions.NonBacktracking);
+
     private static Dictionary<string, HealthStatusResponse?> ParseMetrics(string metricsContent)
     {
         var monitors = new Dictionary<string, HealthStatusResponse?>(StringComparer.Ordinal);
-        // Parse Prometheus-format metrics
-        // Example line: monitor_status{monitor_id="1",monitor_name="fuse",monitor_type="http",monitor_url="http://fuse.ubuntu.lan",monitor_hostname="null",monitor_port="null"} 1
-        
-        // Use a more flexible regex that captures all key-value pairs, then extract what we need
-        var lineRegex = new Regex(@"monitor_status\{([^}]+)\}\s+(\d+)", RegexOptions.Multiline);
         var now = DateTime.UtcNow;
 
-        foreach (Match lineMatch in lineRegex.Matches(metricsContent))
+        foreach (Match sample in StatusSample.Matches(metricsContent))
         {
-            if (lineMatch.Groups.Count >= 3)
+            string? url = null;
+            string? name = null;
+            foreach (Match label in MonitorLabel.Matches(sample.Groups["labels"].Value))
             {
-                var labels = lineMatch.Groups[1].Value;
-                var statusValue = int.Parse(lineMatch.Groups[2].Value);
-
-                // Extract monitor_url and monitor_name from labels
-                var urlMatch = Regex.Match(labels, @"monitor_url=""([^""]+)""");
-                var nameMatch = Regex.Match(labels, @"monitor_name=""([^""]+)""");
-
-                if (!urlMatch.Success || !nameMatch.Success)
-                    continue;
-
-                var monitorUrl = urlMatch.Groups[1].Value;
-                var monitorName = nameMatch.Groups[1].Value;
-                var normalizedUrl = NormalizeUrl(monitorUrl);
-                if (normalizedUrl is null)
-                    continue;
-                
-                var status = statusValue switch
-                {
-                    1 => MonitorStatus.Up,
-                    0 => MonitorStatus.Down,
-                    2 => MonitorStatus.Pending,
-                    3 => MonitorStatus.Maintenance,
-                    _ => MonitorStatus.Down
-                };
-
-                var healthStatus = new HealthStatusResponse(
-                    MonitorUrl: normalizedUrl,
-                    Status: status,
-                    MonitorName: monitorName,
-                    LastChecked: now
-                );
-
-                if (!monitors.TryAdd(normalizedUrl, healthStatus))
-                    monitors[normalizedUrl] = null;
+                var value = Regex.Unescape(label.Groups["value"].Value);
+                if (label.Groups["key"].Value == "monitor_url")
+                    url = NormalizeUrl(value);
+                else
+                    name = value;
             }
+
+            if (url is null || string.IsNullOrEmpty(name))
+                continue;
+
+            var status = (MonitorStatus)(sample.Groups["status"].ValueSpan[0] - '0');
+            if (!monitors.TryAdd(url, new HealthStatusResponse(url, status, name, now)))
+                monitors[url] = null;
         }
         return monitors;
     }

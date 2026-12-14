@@ -54,6 +54,48 @@ public class KumaMetricsServiceTests
         Assert.Null(result);
     }
 
+    [Theory]
+    [InlineData("orders", "Orders {EU}", MonitorStatus.Down)]
+    [InlineData("catalog", "Catalog \"West\" \\ QA", MonitorStatus.Up)]
+    [InlineData("returns", "Returns, desk\n2", MonitorStatus.Maintenance)]
+    public async Task MonitorLabels_KeepTheirFullNameAndStatus(string path, string name, MonitorStatus status)
+    {
+        const string metrics = """
+            # TYPE monitor_status gauge
+            monitor_status{monitor_name="Orders {EU}",monitor_url="https://warehouse.test/orders"} 0
+            monitor_status{monitor_name="Catalog \"West\" \\ QA",monitor_url="https://warehouse.test/catalog"} 1
+            monitor_status{monitor_url="https://warehouse.test/returns",monitor_name="Returns, desk\n2"} 3
+            monitor_status{monitor_url="https://warehouse.test/control",monitor_name="Control"} 2
+            """;
+        var env = Guid.NewGuid();
+        var source = new KumaIntegration(Guid.NewGuid(), "QA", [env], null, null,
+            new Uri("https://kuma.test"), "test-key", DateTime.UtcNow, DateTime.UtcNow);
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metrics) });
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient("kuma-metrics")).Returns(() => new HttpClient(handler.Object));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var service = new KumaMetricsService(Mock.Of<ILogger<KumaMetricsService>>(),
+            factory.Object, NewStore([source]), cache);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        await service.StartAsync(deadline.Token);
+        try
+        {
+            while (service.GetHealthStatus("https://warehouse.test/control", env) is null)
+                await Task.Delay(50, deadline.Token);
+            Assert.Equal(MonitorStatus.Pending, service.GetHealthStatus("https://warehouse.test/control", env)!.Status);
+
+            var reading = service.GetHealthStatus("https://warehouse.test/" + path, env);
+            Assert.NotNull(reading);
+            Assert.Equal(status, reading.Status);
+            Assert.Equal(name, reading.MonitorName);
+        }
+        finally { await service.StopAsync(CancellationToken.None); }
+    }
+
     [Fact]
     public async Task ParseMetricsResponse_ValidPrometheusFormat_ParsesCorrectly()
     {
