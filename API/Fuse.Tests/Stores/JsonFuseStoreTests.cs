@@ -264,6 +264,85 @@ public class JsonFuseStoreTests : IDisposable
         Assert.Equal(tag, Assert.Single((await reloaded.GetAsync()).Tags));
     }
 
+    [Theory]
+    [InlineData("environments.json.tmp", true)] // Opening the staging file fails.
+    [InlineData("environments.json", true)] // Publishing a middle file fails.
+    [InlineData("environments.json", false)] // Publishing the final file fails.
+    public async Task FailedBatch_RestoresExistingFilesAndRemovesNewFilesBeforeRetry(
+        string blockedFile, bool updateSettings)
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Orders", null, null, "Finance", null, null, null, null,
+            [], [], [], now, now, Guid.NewGuid());
+        await store.UpdateAsync(s => s with { Applications = [app], AppSettings = new AppSettings() });
+        var saved = await store.GetAsync();
+        var original = File.ReadAllBytes(Path.Combine(_testDataDirectory, "applications.json"));
+        var updated = app with { Owner = "Operations", Revision = Guid.NewGuid() };
+        var tag = new Tag(Guid.NewGuid(), "Dispatch", null, null);
+        var env = new EnvironmentInfo(Guid.NewGuid(), "QA", null, []);
+        var next = saved with
+        {
+            Applications = [updated],
+            Tags = [tag],
+            Environments = [env],
+            AppSettings = updateSettings ? saved.AppSettings with { IncompleteDataWarningEnabled = false } : saved.AppSettings
+        };
+
+        var blocker = Directory.CreateDirectory(Path.Combine(_testDataDirectory, blockedFile));
+        var notifications = new List<Snapshot>();
+        store.Changed += notifications.Add;
+        var error = await Record.ExceptionAsync(() => store.SaveAsync(next));
+        Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected error: {error}");
+        Assert.Same(saved, store.Current);
+        Assert.Empty(notifications);
+        blocker.Delete();
+
+        using var reopened = new JsonFuseStore(options);
+        var persisted = await reopened.GetAsync();
+        Assert.Equal("Finance", Assert.Single(persisted.Applications).Owner);
+        Assert.Equal(app.Revision, persisted.Applications[0].Revision);
+        Assert.Equal(original, File.ReadAllBytes(Path.Combine(_testDataDirectory, "applications.json")));
+        Assert.Empty(persisted.Tags);
+        Assert.Empty(persisted.Environments);
+        Assert.True(persisted.AppSettings.IncompleteDataWarningEnabled);
+        Assert.Equal(2, Directory.GetFileSystemEntries(_testDataDirectory).Length);
+
+        await store.SaveAsync(next).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Same(next, Assert.Single(notifications));
+        var retried = await reopened.LoadAsync();
+        Assert.Equal("Operations", Assert.Single(retried.Applications).Owner);
+        Assert.Equal(updated.Revision, retried.Applications[0].Revision);
+        Assert.Equal(tag, Assert.Single(retried.Tags));
+        Assert.Equal(env.Id, Assert.Single(retried.Environments).Id);
+        Assert.Equal(!updateSettings, retried.AppSettings.IncompleteDataWarningEnabled);
+        Assert.Equal(4, Directory.GetFileSystemEntries(_testDataDirectory).Length);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_CancelledBeforePublication_DiscardsStagedFilesWithoutNotifying()
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var saved = await store.GetAsync();
+        using var cancellation = new CancellationTokenSource();
+        var notifications = 0;
+        store.Changed += _ => notifications++;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.UpdateAsync(s =>
+        {
+            cancellation.Cancel();
+            return s with { Tags = [new Tag(Guid.NewGuid(), "Cancelled", null, null)], AppSettings = new AppSettings() };
+        }, cancellation.Token));
+
+        Assert.Same(saved, store.Current);
+        Assert.Equal(0, notifications);
+        Assert.Empty(Directory.GetFileSystemEntries(_testDataDirectory));
+        using var reopened = new JsonFuseStore(options);
+        Assert.Empty((await reopened.GetAsync()).Tags);
+    }
+
     [Fact]
     public async Task LoadAsync_ValidationFails_DoesNotPublishInvalidSnapshot()
     {

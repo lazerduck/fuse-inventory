@@ -126,69 +126,68 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
         if (errors.Count > 0)
             throw new InvalidOperationException("Data validation failed:\n" + string.Join("\n", errors));
 
-        var writeTasks = new List<Task>();
+        var batch = new JsonFileBatch(_options.DataDirectory, Json);
         if (_cache is null || !ReferenceEquals(_cache.RabbitMqIntegrations, snapshot.RabbitMqIntegrations))
-            writeTasks.Add(WriteAsync("rabbitmqintegrations.json", snapshot.RabbitMqIntegrations, ct));
+            batch.Add("rabbitmqintegrations.json", snapshot.RabbitMqIntegrations);
 
         if (_cache is null || !ReferenceEquals(_cache.Applications, snapshot.Applications))
-            writeTasks.Add(WriteAsync("applications.json", snapshot.Applications, ct));
+            batch.Add("applications.json", snapshot.Applications);
         if (_cache is null || !ReferenceEquals(_cache.DataStores, snapshot.DataStores))
-            writeTasks.Add(WriteAsync("datastores.json", snapshot.DataStores, ct));
+            batch.Add("datastores.json", snapshot.DataStores);
         if (_cache is null || !ReferenceEquals(_cache.Platforms, snapshot.Platforms))
-            writeTasks.Add(WriteAsync("platforms.json", snapshot.Platforms, ct));
+            batch.Add("platforms.json", snapshot.Platforms);
         if (_cache is null || !ReferenceEquals(_cache.ExternalResources, snapshot.ExternalResources))
-            writeTasks.Add(WriteAsync("externalresources.json", snapshot.ExternalResources, ct));
+            batch.Add("externalresources.json", snapshot.ExternalResources);
         if (_cache is null || !ReferenceEquals(_cache.Accounts, snapshot.Accounts))
-            writeTasks.Add(WriteAsync("accounts.json", snapshot.Accounts, ct));
+            batch.Add("accounts.json", snapshot.Accounts);
         if (_cache is null || !ReferenceEquals(_cache.Identities, snapshot.Identities))
-            writeTasks.Add(WriteAsync("identities.json", snapshot.Identities, ct));
+            batch.Add("identities.json", snapshot.Identities);
         if (_cache is null || !ReferenceEquals(_cache.Tags, snapshot.Tags))
-            writeTasks.Add(WriteAsync("tags.json", snapshot.Tags, ct));
+            batch.Add("tags.json", snapshot.Tags);
         if (_cache is null || !ReferenceEquals(_cache.Environments, snapshot.Environments))
-            writeTasks.Add(WriteAsync("environments.json", snapshot.Environments, ct));
+            batch.Add("environments.json", snapshot.Environments);
         if (_cache is null || !ReferenceEquals(_cache.KumaIntegrations, snapshot.KumaIntegrations))
-            writeTasks.Add(WriteAsync("kumaintegrations.json", snapshot.KumaIntegrations, ct));
+            batch.Add("kumaintegrations.json", snapshot.KumaIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.SecretProviders, snapshot.SecretProviders))
-            writeTasks.Add(WriteAsync("secretproviders.json", snapshot.SecretProviders, ct));
+            batch.Add("secretproviders.json", snapshot.SecretProviders);
         if (_cache is null || !ReferenceEquals(_cache.SqlIntegrations, snapshot.SqlIntegrations))
-            writeTasks.Add(WriteAsync("sqlintegrations.json", snapshot.SqlIntegrations, ct));
+            batch.Add("sqlintegrations.json", snapshot.SqlIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.IntegrationReviews, snapshot.IntegrationReviews))
-            writeTasks.Add(WriteAsync("integrationreviews.json", snapshot.IntegrationReviews, ct));
+            batch.Add("integrationreviews.json", snapshot.IntegrationReviews);
         if (_cache is null || !ReferenceEquals(_cache.RedisIntegrations, snapshot.RedisIntegrations))
-            writeTasks.Add(WriteAsync("redisintegrations.json", snapshot.RedisIntegrations, ct));
+            batch.Add("redisintegrations.json", snapshot.RedisIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.PostgreSqlIntegrations, snapshot.PostgreSqlIntegrations))
-            writeTasks.Add(WriteAsync("postgresqlintegrations.json", snapshot.PostgreSqlIntegrations, ct));
+            batch.Add("postgresqlintegrations.json", snapshot.PostgreSqlIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.MongoDbIntegrations, snapshot.MongoDbIntegrations))
-            writeTasks.Add(WriteAsync("mongodbintegrations.json", snapshot.MongoDbIntegrations, ct));
+            batch.Add("mongodbintegrations.json", snapshot.MongoDbIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.KeycloakIntegrations, snapshot.KeycloakIntegrations))
-            writeTasks.Add(WriteAsync("keycloakintegrations.json", snapshot.KeycloakIntegrations, ct));
+            batch.Add("keycloakintegrations.json", snapshot.KeycloakIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.ServiceBusIntegrations, snapshot.ServiceBusIntegrations))
-            writeTasks.Add(WriteAsync("servicebusintegrations.json", snapshot.ServiceBusIntegrations, ct));
+            batch.Add("servicebusintegrations.json", snapshot.ServiceBusIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.CosmosDbIntegrations, snapshot.CosmosDbIntegrations))
-            writeTasks.Add(WriteAsync("cosmosdbintegrations.json", snapshot.CosmosDbIntegrations, ct));
+            batch.Add("cosmosdbintegrations.json", snapshot.CosmosDbIntegrations);
         if (_cache is null || !ReferenceEquals(_cache.Positions, snapshot.Positions))
-            writeTasks.Add(WriteAsync("positions.json", snapshot.Positions, ct));
+            batch.Add("positions.json", snapshot.Positions);
         if (_cache is null || !ReferenceEquals(_cache.ResponsibilityTypes, snapshot.ResponsibilityTypes))
-            writeTasks.Add(WriteAsync("responsibilitytypes.json", snapshot.ResponsibilityTypes, ct));
+            batch.Add("responsibilitytypes.json", snapshot.ResponsibilityTypes);
         if (_cache is null || !ReferenceEquals(_cache.ResponsibilityAssignments, snapshot.ResponsibilityAssignments))
-            writeTasks.Add(WriteAsync("responsibilityassignments.json", snapshot.ResponsibilityAssignments, ct));
+            batch.Add("responsibilityassignments.json", snapshot.ResponsibilityAssignments);
         if (_cache is null || !ReferenceEquals(_cache.Risks, snapshot.Risks))
-            writeTasks.Add(WriteAsync("risks.json", snapshot.Risks, ct));
+            batch.Add("risks.json", snapshot.Risks);
         if (_cache is null || !ReferenceEquals(_cache.MessageBrokers, snapshot.MessageBrokers))
-            writeTasks.Add(WriteAsync("messagebrokers.json", snapshot.MessageBrokers, ct));
+            batch.Add("messagebrokers.json", snapshot.MessageBrokers);
         if (snapshot.PasswordGeneratorConfig is not null && (_cache is null || !ReferenceEquals(_cache.PasswordGeneratorConfig, snapshot.PasswordGeneratorConfig)))
-            writeTasks.Add(WriteAsync("passwordgeneratorconfig.json", snapshot.PasswordGeneratorConfig, ct));
+            batch.Add("passwordgeneratorconfig.json", snapshot.PasswordGeneratorConfig);
         if (_cache is null || !ReferenceEquals(_cache.SecurityContext, snapshot.SecurityContext))
-            writeTasks.Add(WriteAsync("securitycontext.json", snapshot.SecurityContext, ct));
+            batch.Add("securitycontext.json", snapshot.SecurityContext);
         if (_cache is null || !ReferenceEquals(_cache.AppSettings, snapshot.AppSettings))
-            writeTasks.Add(WriteAsync("appsettings.json", snapshot.AppSettings, ct));
+            batch.Add("appsettings.json", snapshot.AppSettings);
         if (_cache is null || !ReferenceEquals(_cache.AzureIntegrationManager, snapshot.AzureIntegrationManager))
-            writeTasks.Add(WriteAsync("azureintegrationmanager.json", snapshot.AzureIntegrationManager, ct));
+            batch.Add("azureintegrationmanager.json", snapshot.AzureIntegrationManager);
         if (_cache is null || !ReferenceEquals(_cache.License, snapshot.License))
-            writeTasks.Add(WriteAsync("license.json", snapshot.License, ct));
+            batch.Add("license.json", snapshot.License);
 
-        if (writeTasks.Count > 0)
-            await Task.WhenAll(writeTasks);
+        await batch.SaveAsync(ct);
 
         _cache = snapshot; // swap the in-memory snapshot
         Changed?.Invoke(snapshot);
@@ -307,17 +306,6 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
         return root.Deserialize<IReadOnlyList<Platform>>(Json) ?? Array.Empty<Platform>();
     }
 
-    private async Task WriteAsync<T>(string file, IReadOnlyList<T> value, CancellationToken ct)
-    {
-        var path = Path.Combine(_options.DataDirectory, file);
-        var tmp = path + ".tmp";
-        await using (var fs = File.Create(tmp))
-        {
-            await JsonSerializer.SerializeAsync(fs, value, Json, ct);
-        }
-        File.Move(tmp, path, overwrite: true);
-    }
-
     private async Task<SecurityContext> ReadSecurityContextAsync(string file, CancellationToken ct)
     {
         var path = Path.Combine(_options.DataDirectory, file);
@@ -347,17 +335,6 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
         if (!File.Exists(path)) return null;
         await using var fs = File.OpenRead(path);
         return await JsonSerializer.DeserializeAsync<T>(fs, Json, ct);
-    }
-
-    private async Task WriteAsync<T>(string file, T value, CancellationToken ct)
-    {
-        var path = Path.Combine(_options.DataDirectory, file);
-        var tmp = path + ".tmp";
-        await using (var fs = File.Create(tmp))
-        {
-            await JsonSerializer.SerializeAsync(fs, value, Json, ct);
-        }
-        File.Move(tmp, path, overwrite: true);
     }
 
     public void Dispose()
