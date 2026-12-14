@@ -380,7 +380,7 @@
         <q-btn flat dense no-caps icon="arrow_back" color="primary" :label="'All ' + focusedProvider.name + ' connections'"
           :to="{ name: focusedProvider.route, query: { kind: focusedProvider.key } }" />
       </div>
-      <router-view :key="['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate', 'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'].includes(String(route.name)) ? route.path : undefined" />
+      <router-view :key="pageKey" />
     </q-page-container>
 
     <LoginDialog v-model="showLoginDialog" :loading="loginLoading" :error="loginError" @submit="handleLogin" />
@@ -474,6 +474,18 @@ const quasar = useQuasar()
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()
+const editorRoutes = new Set(['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate',
+  'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'])
+const pageKey = computed(() => {
+  const name = String(route.name)
+  // Provider pages own both their inspection state and request cancellation.
+  // Dispose of both when switching connections, including browser Back and Forward.
+  if (integrationProviders.some(provider => provider.route === name)) {
+    return JSON.stringify([route.path, route.query?.connection, route.query?.kind])
+  }
+  if (editorRoutes.has(name) || integrationRoutes.has(name)) return route.path
+  return undefined
+})
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?

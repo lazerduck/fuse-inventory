@@ -117,3 +117,53 @@ test('an incomplete SQL refresh keeps dated results read-only and a successful r
   await expect(page.getByText('Principal inventory unavailable')).toBeHidden();
   await expect(importButton).toBeEnabled();
 });
+
+test('a late MongoDB inspection cannot populate another connection after Back', async ({ authenticatedPage: page }) => {
+  const alpha = '11111111-1111-4111-8111-111111111111';
+  const beta = '22222222-2222-4222-8222-222222222222';
+  const endpoint = '**/api/MongoDbIntegration';
+  const inventory = (database: string) => ({
+    database, connectionStatus: 'authenticated', observedAt: '2026-01-02T03:04:05Z',
+    collections: [database + '_orders'], users: [], accounts: [], roles: [], userScopes: [], warnings: []
+  });
+  await page.route(endpoint, route => route.fulfill({ json: [
+    { id: alpha, name: 'Alpha' }, { id: beta, name: 'Beta' }
+  ] }));
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(endpoint + '/' + beta + '/discovery', async route => {
+    await pending;
+    await route.fulfill({ json: inventory('beta') });
+  });
+  await page.route(endpoint + '/' + alpha + '/discovery', route => route.fulfill({ json: inventory('alpha') }));
+  await page.route(endpoint + '/' + alpha + '/validate', route => route.fulfill({
+    json: { isSuccessful: false, status: 'unavailable', errorMessage: 'Database unavailable' }
+  }));
+
+  const list = '/mongodb-integrations?connection=' + alpha + '&kind=mongodb';
+  const inspect = page.getByRole('button', { name: 'Inspect', exact: true });
+  await page.goto(list);
+  await expect(inspect).toHaveCount(1);
+  await page.getByText('All MongoDB connections').click();
+  await expect(inspect).toHaveCount(2);
+  const request = page.waitForRequest(r => r.url().endsWith('/' + beta + '/discovery'));
+  try {
+    await inspect.last().click();
+    await request;
+    await page.goBack();
+    await expect(page).toHaveURL(list);
+    await expect(inspect).toHaveCount(1);
+  } finally {
+    release();
+  }
+  await expect(inspect).toBeEnabled();
+  await inspect.click();
+  const heading = page.getByRole('heading', { name: 'Database: alpha', exact: true });
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Inspect indexes on alpha_orders' })).toBeEnabled();
+  await expect(page.getByText('beta_orders')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await expect(page.getByText(/Database unavailable/)).toBeVisible();
+  await expect(heading).toBeHidden();
+  await expect(page.getByRole('button', { name: /Inspect indexes/ })).toHaveCount(0);
+});

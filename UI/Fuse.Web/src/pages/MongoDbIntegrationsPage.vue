@@ -58,6 +58,9 @@
             /></div
         ></q-item-section>
       </q-item>
+      <q-item v-if="pageLink.connectionId && items.length && !linkedConnections.length">
+        <q-item-section>This connection is no longer available.</q-item-section>
+      </q-item>
       <q-item v-if="!items.length"
         ><q-item-section
           >No MongoDB integrations configured.</q-item-section
@@ -68,7 +71,7 @@
       >Authentication: {{ connection }}</q-banner
     >
     <section v-if="discovery" class="q-mt-lg">
-      <h2>Database: {{ discovery.database }}</h2>
+      <h2 ref="inspectionHeading" tabindex="-1">Database: {{ discovery.database }}</h2>
       <p>
         Observed {{ new Date(discovery.observedAt).toLocaleString() }} ·
         Connection: {{ discovery.connectionStatus }}
@@ -266,7 +269,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
+import { useIntegrationPageLink, useInspectionHeading, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import IntegrationPasswordButton from '../components/integrations/IntegrationPasswordButton.vue'
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { useQuasar } from "quasar";
@@ -484,6 +487,7 @@ interface IndexInventory {
 }
 const indexInventory = ref<IndexInventory | null>(null);
 async function loadIndexes(name: string) {
+  if (!discovery.value || !linkedConnections.value.some(row => row.id === inspectedId.value)) return;
   busy.value = true;
   error.value = "";
   indexInventory.value = null;
@@ -513,6 +517,9 @@ async function inspect(item: Integration) {
   }
 }
 async function probe(item: Integration) {
+  discovery.value = null;
+  inspectedId.value = "";
+  indexInventory.value = null;
   busy.value = true;
   error.value = "";
   connection.value = "";
@@ -521,7 +528,7 @@ async function probe(item: Integration) {
       "/" + item.id + "/validate",
       "POST",
     );
-    connection.value = result.errorMessage ?? result.status;
+    connection.value = item.name + " · " + (result.errorMessage ?? result.status);
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -550,6 +557,7 @@ watch(
 );
 onBeforeUnmount(() => controller.abort());
 
+useInspectionHeading()
 const pageLink = defineProps<IntegrationPageLink>()
 const linkedConnections = useIntegrationPageLink(pageLink, items,
   () => allowed('read') && allowed('create'), () => edit())
