@@ -470,6 +470,9 @@ import InitialSetupWizard from './components/onboarding/InitialSetupWizard.vue'
 import InventoryNavigator from './components/InventoryNavigator.vue'
 import LicenseChip from './components/license/LicenseChip.vue'
 import { saveThemePreference } from './utils/themePreference'
+import { useApplications } from './composables/useApplications'
+import { useEnvironments } from './composables/useEnvironments'
+import { useDataStores } from './composables/useDataStores'
 import { useFuseClient } from './composables/useFuseClient'
 
 const leftDrawerOpen = ref(false)
@@ -533,9 +536,11 @@ const { startTour } = useOnboardingTour()
 const client = useFuseClient()
 
 // Onboarding evaluates these only after authentication and its permissions are known.
-const environmentsQuery = useQuery({ queryKey: ['environments'], queryFn: () => client.environmentAll(), enabled: false, retry: false })
-const dataStoresQuery = useQuery({ queryKey: ['dataStores'], queryFn: () => client.dataStoreAll(), enabled: false, retry: false })
-const applicationsQuery = useQuery({ queryKey: ['applications'], queryFn: () => client.applicationAll(), enabled: false, retry: false })
+// Onboarding can start the shared request before the page mounts. Use the
+// same retry policy as the page regardless of which observer fetches first.
+const environmentsQuery = useEnvironments(false)
+const dataStoresQuery = useDataStores(false)
+const applicationsQuery = useApplications(false)
 const canCheckInitialSetup = computed(() =>
   fuseStore.hasPermission(Permission.EnvironmentsCreate) &&
   fuseStore.hasPermission(Permission.EnvironmentsRead) &&
@@ -713,7 +718,7 @@ async function evaluateOnboardingPrompt() {
   showOnboardingPrompt.value = false
   if (fuseStore.requireSetup || (!canCheckInitialSetup.value && !canSuggestFirstApplication.value)) return
 
-  const requests = [applicationsQuery.refetch()]
+  const requests: Promise<unknown>[] = [applicationsQuery.refetch()]
   if (canCheckInitialSetup.value) {
     requests.push(environmentsQuery.refetch(), dataStoresQuery.refetch())
   }

@@ -11,7 +11,7 @@
       </q-btn>
     </section>
 
-    <q-banner v-if="errorMessage" rounded class="bg-red-1 text-negative">
+    <q-banner v-if="errorMessage" role="alert" rounded class="bg-red-1 text-negative">
       <template #avatar><q-icon name="error" /></template>
       {{ errorMessage }} Some dashboard information may be unavailable.
     </q-banner>
@@ -198,8 +198,8 @@ const canReadActivity = computed(() => {
 const canCreateApplication = computed(() => fuseStore.hasPermission(Permission.ApplicationsCreate))
 const canImportInventory = computed(() => fuseStore.hasPermission(Permission.ConfigImport))
 // A disabled query can still carry cached data. Only count a successful, permitted response.
-function available<T>(query: { data: Ref<T | undefined>; isEnabled: Ref<boolean>; isSuccess: Ref<boolean> }) {
-  return computed(() => query.isEnabled.value && query.isSuccess.value ? query.data.value : undefined)
+function available<T>(query: { data: Ref<T | undefined>; isEnabled: Ref<boolean>; isSuccess: Ref<boolean>; failureReason: Ref<unknown> }) {
+  return computed(() => query.isEnabled.value && query.isSuccess.value && !query.failureReason.value ? query.data.value : undefined)
 }
 
 const applications = available(applicationsQuery)
@@ -251,7 +251,7 @@ const summaries = computed(() => {
 
 const documentationGaps = computed(() => {
   if (!fuseStore.hasPermission(Permission.ApplicationsRead) || !applications.value || !completenessQuery.data.value ||
-      applicationsQuery.error.value || completenessQuery.error.value) return undefined
+      completenessQuery.error.value || completenessQuery.failureReason.value) return undefined
   const byApp = new Map(completenessQuery.data.value.map(item => [item.applicationId, item]))
   const gaps: Array<{ key: string; title: string; detail: string; to: string; count: number }> = []
   for (const app of applications.value) {
@@ -335,7 +335,7 @@ watch([searchText, selectedEnvironments, selectedItemTypes], () => { inventoryPa
 
 const inventoryQueries = [applicationsQuery, platformsQuery, environmentsQuery, externalResourcesQuery, dataStoresQuery, tagsQuery]
 const isInventoryLoading = computed(() => fuseStore.securityPosture === null || inventoryQueries.some(query => query.isLoading.value))
-const inventoryIncomplete = computed(() => inventoryQueries.some(query => !query.isEnabled.value || !query.isSuccess.value))
+const inventoryIncomplete = computed(() => inventoryQueries.some(query => !query.isEnabled.value || !query.isSuccess.value || !!query.failureReason.value))
 const inventorySummary = computed(() => {
   if (isInventoryLoading.value) return 'Loading inventory…'
   if (inventoryIncomplete.value && !filteredInventoryItems.value.length) return 'Inventory incomplete'
@@ -353,7 +353,8 @@ const activityPanelMessage = computed(() => {
 const errorMessage = computed(() => {
   const error = [...inventoryQueries, healthQuery, completenessQuery, risksQuery]
     .filter(query => query.isEnabled.value)
-    .map(query => query.error.value)
+    // Vue Query sets error only after all retries. Show the first failed read while recovery is in progress.
+    .map(query => query.error.value ?? query.failureReason.value)
     .find(candidate => !!candidate && !isAuthOrPermissionError(candidate))
   return error ? getErrorMessage(error, 'Unable to load dashboard data.') : null
 })
