@@ -1,7 +1,9 @@
 export const IntegrationPermissions = {
   KumaIntegrationsCreate: 'kumaintegrations:create',
+  KumaIntegrationsUpdate: 'kumaintegrations:update',
   KumaIntegrationsDelete: 'kumaintegrations:delete',
   SqlConnectionsCreate: 'sqlintegrations:create',
+  SqlConnectionsUpdate: 'sqlintegrations:update',
   SqlConnectionsDelete: 'sqlintegrations:delete',
   SqlGrantsApply: 'sqlintegrations:grants:apply',
   RedisIntegrationsRead: 'redisintegrations:read',

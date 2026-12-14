@@ -146,4 +146,32 @@ public class SqlPermissionsInspectorTests
         Assert.Equal("orphan", overview.OrphanPrincipals[0].PrincipalName);
         Assert.Equal(1, overview.Summary.OrphanPrincipalCount);
     }
+
+    [Theory]
+    [InlineData("names")]
+    [InlineData("batch")]
+    [InlineData("missing-row")]
+    [InlineData("empty")]
+    public async Task DiscoveryDistinguishesMissingEvidenceFromAnEmptyServer(string mode)
+    {
+        var integration = new SqlIntegration(Guid.NewGuid(), "Reporting", Guid.NewGuid(),
+            "Server=test;", null, SqlPermissions.Read, DateTime.UtcNow, DateTime.UtcNow);
+        var store = NewStore(integrations: [integration]);
+        var inspector = new Mock<IAccountSqlInspector>(MockBehavior.Strict);
+        IReadOnlyList<string> names = mode is "batch" or "missing-row" ? ["reporting"] : [];
+        inspector.Setup(i => i.GetAllPrincipalNamesAsync(integration, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((mode != "names", names, mode == "names" ? "offline" : null));
+        if (names.Count > 0)
+        {
+            inspector.Setup(i => i.GetPrincipalPermissionsBatchAsync(integration,
+                    It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((mode != "batch", new Dictionary<string, SqlPrincipalPermissions>(), null));
+        }
+
+        var overview = await new SqlPermissionsInspector(inspector.Object).GetOverviewAsync(integration, store.Current!);
+        inspector.VerifyAll();
+        Assert.Empty(overview.OrphanPrincipals);
+        if (mode == "empty") Assert.Null(overview.ErrorMessage);
+        else Assert.Contains("inventory", overview.ErrorMessage);
+    }
 }

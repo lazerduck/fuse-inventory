@@ -174,10 +174,15 @@ public class SqlPermissionsInspector : ISqlPermissionsInspector
         // Orphan principals: query all SQL principals, then find those not in managedPrincipalNames
         // Also use batch query for orphans to keep it efficient
         var orphanPrincipals = new List<SqlOrphanPrincipal>();
+        string? discoveryError = null;
         if (includeOrphans)
         {
             var (principalNamesSuccess, principalNames, _) = await _sqlInspector.GetAllPrincipalNamesAsync(integration, ct);
-            if (principalNamesSuccess && principalNames is not null)
+            if (!principalNamesSuccess || principalNames is null)
+            {
+                discoveryError = "SQL principal inventory unavailable. Could not list principals.";
+            }
+            else
             {
                 var orphanNames = principalNames
                     .Where(name => !string.IsNullOrWhiteSpace(name) && !managedPrincipalNames.Contains(name))
@@ -190,16 +195,26 @@ public class SqlPermissionsInspector : ISqlPermissionsInspector
                     var (orphanOk, orphanMap, _) = await _sqlInspector.GetPrincipalPermissionsBatchAsync(
                         integration, orphanNames, ct);
 
-                    if (orphanOk && orphanMap != null)
+                    if (!orphanOk || orphanMap is null)
+                    {
+                        discoveryError = "SQL principal inventory unavailable. Could not inspect unmanaged permissions.";
+                    }
+                    else
                     {
                         foreach (var name in orphanNames)
                         {
                             if (orphanMap.TryGetValue(name, out var orph) && orph.Exists && orph.PrincipalName is not null)
                             {
+                                if (!string.IsNullOrWhiteSpace(orph.InspectionError))
+                                    discoveryError = "SQL principal inventory incomplete. Some permissions could not be inspected.";
                                 orphanPrincipals.Add(new SqlOrphanPrincipal(
                                     orph.PrincipalName!,
                                     SqlPermissionDiff.ImportableGrants(orph), orph.InspectionError)
                                     { Coverage = orph.Coverage, CoverageWarning = orph.CoverageWarning });
+                            }
+                            else
+                            {
+                                discoveryError = "SQL principal inventory incomplete. Some principals could not be inspected.";
                             }
                         }
                     }
@@ -221,7 +236,9 @@ public class SqlPermissionsInspector : ISqlPermissionsInspector
             Accounts: accountStatuses,
             OrphanPrincipals: orphanPrincipals,
             Summary: summary,
-            ErrorMessage: null);
+            ErrorMessage: discoveryError ?? (summary.ErrorCount > 0
+                ? "SQL principal inventory incomplete. Some managed accounts could not be inspected."
+                : null));
     }
 
     internal static string GetAccountDisplayName(Models.Account account, Snapshot snapshot)

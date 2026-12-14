@@ -18,6 +18,7 @@
     <div class="row items-center q-gutter-x-md">
       <slot />
       <q-btn
+        v-if="canRefresh"
         flat
         no-caps
         dense
@@ -34,6 +35,7 @@
 interface Props {
   integrationName?: string | null
   isFetching?: boolean
+  canRefresh: boolean
 }
 
 defineProps<Props>()

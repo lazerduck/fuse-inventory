@@ -3,6 +3,7 @@
     <SqlPermissionsHeader
       :integration-name="data?.overview?.integrationName"
       :is-fetching="isFetching"
+      :can-refresh="fuseStore.hasPermission(Permission.SqlConnectionsUpdate)"
       @back="router.push({ name: 'sqlIntegrations' })"
       @refresh="() => refresh()"
     >
@@ -21,24 +22,29 @@
       </template>
       Unable to load permissions overview. Please try again.
       <template #action>
-        <q-btn flat label="Retry" @click="() => refresh()" />
+        <q-btn flat label="Retry" @click="() => refetch()" />
       </template>
     </q-banner>
 
     <template v-else-if="data">
-      <q-banner v-if="data.overview?.errorMessage" dense class="notice q-mb-md">
+      <q-banner v-if="warning" role="alert" dense class="notice q-mb-md">
         <template #avatar>
           <q-icon name="warning" color="orange" />
         </template>
-        {{ data.overview.errorMessage }}
+        <div>{{ warning }}</div>
+        <div v-if="hasRows">These results are read-only until a successful inspection.</div>
       </q-banner>
 
-      <SqlPermissionsSummaryCard :summary="data.overview?.summary" :unknown-count="unknownCount">
+      <div v-if="data.cachedAt && (!warning || hasRows)" class="text-caption q-mb-sm">
+        Inspection time {{ data.cachedAt.toLocaleString() }}
+      </div>
+      <SqlPermissionsSummaryCard v-if="!warning" :summary="data.overview?.summary" :unknown-count="unknownCount">
         <q-btn v-if="hasResolvableAccounts && canBulkResolve" color="primary" no-caps unelevated
           label="Bulk Resolve" :loading="permissionStates.isBulkResolving?.value ?? false" @click="openBulkPreview" />
       </SqlPermissionsSummaryCard>
 
       <SqlPermissionsAccountsTable
+        v-if="!warning || data.overview?.accounts?.length"
         :accounts="data.overview?.accounts ?? []"
         :status-filter="statusFilter"
         :integration-account-id="integrationAccountId"
@@ -169,7 +175,8 @@ const router = useRouter()
 const fuseStore = useFuseStore()
 
 const integrationId = computed(() => route.params.id as string)
-const { data, isLoading, isFetching, error, refresh } = useSqlPermissionsOverview(integrationId)
+const { data, isLoading, isFetching, error, refresh, refetch, warning } = useSqlPermissionsOverview(integrationId)
+const hasRows = computed(() => !!(data.value?.overview?.accounts?.length || data.value?.overview?.orphanPrincipals?.length))
 const { data: sqlIntegrations } = useSqlIntegrations()
 
 const {
@@ -232,7 +239,7 @@ const hasCreatePermission = computed(() => {
 })
 
 const canResolve = computed(() => {
-  return fuseStore.hasPermission(Permission.SqlGrantsApply)
+  return !warning.value && !isFetching.value && fuseStore.hasPermission(Permission.SqlGrantsApply)
 })
 
 const canBulkResolve = computed(() => {

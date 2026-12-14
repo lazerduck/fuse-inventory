@@ -84,3 +84,36 @@ test('SQL permissions boundary displays connection warnings and recovers on relo
   await expect(page.getByText('Database access unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('Unable to load permissions overview.', { exact: false })).toBeHidden();
 });
+
+test('an incomplete SQL refresh keeps dated results read-only and a successful retry clears the warning', async ({ authenticatedPage: page }) => {
+  const id = '33333333-3333-4333-8333-333333333333';
+  const endpoint = '**/api/SqlIntegration/' + id + '/permissions-overview';
+  const overview = {
+    integrationId: id, integrationName: 'Reporting', accounts: [],
+    orphanPrincipals: [{ principalName: 'reporting_reader', actualPermissions: [] }],
+    summary: { totalAccounts: 0, errorCount: 0, orphanPrincipalCount: 1 }
+  };
+  const response = { overview, cachedAt: '2026-01-02T03:04:05Z', isCached: true };
+  let offline = true;
+  await page.route(endpoint, route => route.fulfill({ json: response }));
+  await page.route(endpoint + '/refresh', route => route.fulfill({
+    json: offline ? { ...response, overview: { ...overview, errorMessage: 'Principal inventory unavailable' } } : response
+  }));
+  await page.goto('/sql-integrations/' + id + '/permissions');
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+  const importButton = page.getByRole('button', { name: 'Import', exact: true });
+  await expect(importButton).toBeEnabled();
+  await refresh.click();
+  await expect(page.getByText('Principal inventory unavailable')).toBeVisible();
+  await expect(page.getByText('SQL permissions overview refreshed')).toBeHidden();
+  await expect(page.getByText('reporting_reader')).toBeVisible();
+  await expect(page.getByText(/Inspection time/)).toBeVisible();
+  await expect(page.getByText('Errors', { exact: true })).toBeHidden();
+  await expect(importButton).toBeHidden();
+
+  offline = false;
+  await refresh.click();
+  await expect(page.getByText('SQL permissions overview refreshed')).toBeVisible();
+  await expect(page.getByText('Principal inventory unavailable')).toBeHidden();
+  await expect(importButton).toBeEnabled();
+});

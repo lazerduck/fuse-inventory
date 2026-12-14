@@ -42,7 +42,7 @@
         </template>
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn aria-label="Edit Kuma integration" flat dense round icon="edit" color="primary" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsCreate)"
+            <q-btn aria-label="Edit Kuma integration" flat dense round icon="edit" color="primary" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsUpdate)"
               @click="openEditDialog(props.row)" />
             <q-btn aria-label="Delete Kuma integration" flat dense round icon="delete" color="negative" class="q-ml-xs" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsDelete)"
               @click="confirmDelete(props.row)" />
@@ -57,7 +57,7 @@
     <q-dialog v-model="isFormDialogOpen" persistent>
       <KumaIntegrationForm :mode="selectedIntegration ? 'edit' : 'create'" :initial-value="selectedIntegration"
         :loading="formLoading"
-        :disabled="selectedIntegration ? !fuseStore.hasPermission(Permission.KumaIntegrationsCreate) : !fuseStore.hasPermission(Permission.KumaIntegrationsCreate)"
+        :disabled="!fuseStore.hasPermission(selectedIntegration ? Permission.KumaIntegrationsUpdate : Permission.KumaIntegrationsCreate)"
         @submit="handleFormSubmit" @cancel="closeFormDialog" />
     </q-dialog>
   </div>
