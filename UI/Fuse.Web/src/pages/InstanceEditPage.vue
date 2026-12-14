@@ -50,6 +50,7 @@
             <q-card-section>
               <div class="form-grid">
                 <q-select
+                  :readonly="!canUpdateInstance"
                   v-model="form.environmentId"
                   label="Environment*"
                   dense
@@ -61,6 +62,7 @@
                   :disable="environmentOptions.length === 0"
                 />
                 <q-select
+                  :readonly="!canUpdateInstance"
                   v-model="form.platformId"
                   label="Platform"
                   dense
@@ -71,11 +73,11 @@
                   :options="platformOptions"
                   :disable="platformOptions.length === 0"
                 />
-                <q-input v-model="form.version" label="Version" dense outlined />
-                <q-input v-model="form.baseUri" label="Base URI" dense outlined />
-                <q-input v-model="form.healthUri" label="Health URI" dense outlined />
-                <q-input v-model="form.openApiUri" label="OpenAPI URI" dense outlined />
-                <TagSelect v-model="form.tagIds" label="Tags" />
+                <q-input :readonly="!canUpdateInstance" v-model="form.version" label="Version" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.baseUri" label="Base URI" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.healthUri" label="Health URI" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.openApiUri" label="OpenAPI URI" dense outlined />
+                <TagSelect :readonly="!canUpdateInstance" v-model="form.tagIds" label="Tags" />
               </div>
 
               <q-separator class="q-my-md" />
@@ -85,6 +87,7 @@
               </div>
               <div class="form-grid">
                 <q-select
+                  :readonly="!canUpdateInstance"
                   v-model="form.apiKeyKind"
                   label="API Key Type"
                   dense
@@ -96,6 +99,7 @@
                 />
                 <q-input
                   v-if="form.apiKeyKind === 'PlainReference'"
+                  :readonly="!canUpdateInstance"
                   v-model="form.apiKeyValue"
                   label="API Key Value"
                   dense
@@ -114,6 +118,7 @@
                 </q-input>
                 <template v-if="form.apiKeyKind === 'AzureKeyVault'">
                   <q-select
+                    :readonly="!canUpdateInstance"
                     v-model="form.apiKeyVaultProviderId"
                     label="Key Vault"
                     dense
@@ -125,8 +130,8 @@
                     :disable="keyVaultOptions.length === 0"
                     :hint="keyVaultOptions.length === 0 ? 'No Key Vaults configured' : undefined"
                   />
-                  <q-input v-model="form.apiKeyVaultSecretName" label="Secret Name" dense outlined />
-                  <q-input v-model="form.apiKeyVaultVersion" label="Version (optional)" dense outlined />
+                  <q-input :readonly="!canUpdateInstance" v-model="form.apiKeyVaultSecretName" label="Secret Name" dense outlined />
+                  <q-input :readonly="!canUpdateInstance" v-model="form.apiKeyVaultVersion" label="Version (optional)" dense outlined />
                   <div v-if="form.apiKeyVaultProviderId && form.apiKeyVaultSecretName && fuseStore.hasPermission('secretproviders:read')">
                     <SecretReferenceButton :provider="form.apiKeyVaultProviderId" :name="form.apiKeyVaultSecretName" :version="form.apiKeyVaultVersion || undefined" />
                     <span class="text-caption">Version expiry and applications</span>
@@ -141,6 +146,7 @@
               </div>
               <div class="form-grid">
                 <q-select
+                  :readonly="!canUpdateInstance"
                   v-model="form.appConfigurationProviderId"
                   label="App Configuration Integration"
                   dense
@@ -153,6 +159,7 @@
                   :hint="appConfigurationProviderOptions.length === 0 ? 'No Azure App Configuration integrations configured' : undefined"
                 />
                 <q-input
+                  :readonly="!canUpdateInstance"
                   v-model="form.appConfigurationKeySuffix"
                   label="Key Filter"
                   dense
@@ -205,18 +212,18 @@
                 flat
                 label="Delete"
                 color="negative"
-                :disable="!fuseStore.hasPermission(Permission.ApplicationsDelete)"
+                :disable="!canDeleteInstance"
                 @click="confirmInstanceDelete"
               />
               <SaveStatus :dirty="draft.isDirty.value" :saving="updateInstanceMutation.isPending.value" :saved="draft.hasSaved.value" />
-              <q-btn outline color="primary" label="Save and close" :disable="!fuseStore.hasPermission(Permission.ApplicationsUpdate)" :loading="updateInstanceMutation.isPending.value" @click="saveAndClose" />
+              <q-btn outline color="primary" label="Save and close" :disable="!canUpdateInstance" :loading="updateInstanceMutation.isPending.value" @click="saveAndClose" />
               <q-btn
                 color="primary"
                 type="submit"
                 label="Save"
                 aria-keyshortcuts="Control+s Meta+s"
                 title="Save (Ctrl/Cmd+S)"
-                :disable="!fuseStore.hasPermission(Permission.ApplicationsUpdate)"
+                :disable="!canUpdateInstance"
                 :loading="updateInstanceMutation.isPending.value"
               />
             </q-card-actions>
@@ -231,9 +238,9 @@
           :access-rows="accessRows"
           :open-access-for="typeof route.query.checkAccess === 'string' ? route.query.checkAccess : undefined"
           @access-changed="access.load()"
-          :can-create="fuseStore.hasPermission(Permission.ApplicationsCreate)"
-          :can-update="fuseStore.hasPermission(Permission.ApplicationsUpdate)"
-          :can-delete="fuseStore.hasPermission(Permission.ApplicationsDelete)"
+          :can-create="canUpdateInstance"
+          :can-update="canUpdateInstance"
+          :can-delete="canUpdateInstance"
         />
       </q-tab-panel>
     </q-tab-panels>
@@ -277,6 +284,8 @@ const router = useRouter()
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
+const canUpdateInstance = computed(() => fuseStore.hasPermission(Permission.ApplicationInstancesUpdate))
+const canDeleteInstance = computed(() => fuseStore.hasPermission(Permission.ApplicationInstancesDelete))
 
 const applicationId = computed(() => route.params.applicationId as string)
 const instanceId = computed(() => route.params.instanceId as string)
@@ -523,10 +532,10 @@ async function saveAndClose() {
 
 useSaveShortcut(instanceDetailsForm, async () => {
   if (await instanceDetailsForm.value?.validate()) handleSubmitInstance(false)
-}, () => !!instance.value && !updateInstanceMutation.isPending.value && fuseStore.hasPermission(Permission.ApplicationsUpdate))
+}, () => !!instance.value && !updateInstanceMutation.isPending.value && canUpdateInstance.value)
 
 function handleSubmitInstance(close = false) {
-  if (updateInstanceMutation.isPending.value || !fuseStore.hasPermission(Permission.ApplicationsUpdate)) return
+  if (updateInstanceMutation.isPending.value || !canUpdateInstance.value) return
   closeAfterSave.value = close
   draft.captureSave()
   if (!applicationId.value || !instanceId.value) return
@@ -557,6 +566,7 @@ function formatDate(value?: string | null): string {
 }
 
 function confirmInstanceDelete() {
+  if (!canDeleteInstance.value) return
   if (!applicationId.value || !instanceId.value) return
   Dialog.create({
     title: 'Remove instance',

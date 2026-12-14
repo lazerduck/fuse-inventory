@@ -53,6 +53,7 @@
           ref="detailsForm"
           :initial-value="application"
           :tag-names="tagLookup"
+          :show-delete="fuseStore.hasPermission(Permission.ApplicationsDelete)"
           :loading="updateApplicationMutation.isPending.value"
           :disabled="!!applicationError || !fuseStore.hasPermission(Permission.ApplicationsUpdate)"
           @cancel="navigateBack"
@@ -75,7 +76,7 @@
               label="Add Instance"
               dense
               icon="add"
-              :disable="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+              :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
               @click="openInstanceDialog()"
               data-tour-id="add-instance"
             />
@@ -132,7 +133,7 @@
                   icon="delete"
                   color="negative"
                   class="q-ml-xs"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsDelete)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)"
                   @click="confirmInstanceDelete(props.row)"
                 />
               </q-td>
@@ -162,7 +163,7 @@
               label="Add Pipeline" 
               dense 
               icon="add" 
-              :disable="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+              :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
               @click="openPipelineDialog()" 
             />
           </q-card-section>
@@ -183,7 +184,7 @@
                   round
                   icon="edit"
                   color="primary"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsRead)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesUpdate)"
                   @click="openPipelineDialog(props.row)"
                 />
                 <q-btn aria-label="Delete pipeline"
@@ -193,7 +194,7 @@
                   icon="delete"
                   color="negative"
                   class="q-ml-xs"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsDelete)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)"
                   @click="confirmPipelineDelete(props.row)"
                 />
               </q-td>
@@ -228,7 +229,7 @@
       <ApplicationInstanceForm ref="instanceForm"
         mode="create"
         :loading="createInstanceMutation.isPending.value"
-        :disabled="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+        :disabled="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
         @submit="handleSubmitInstance"
         @cancel="closeInstanceDialog"
       />
@@ -239,7 +240,7 @@
         :mode="editingPipeline ? 'edit' : 'create'"
         :initial-value="editingPipeline"
         :loading="pipelineMutationPending"
-        :disabled="editingPipeline ? !fuseStore.hasPermission(Permission.ApplicationsUpdate) : !fuseStore.hasPermission(Permission.ApplicationsCreate)"
+        :disabled="editingPipeline ? !fuseStore.hasPermission(Permission.ApplicationInstancesUpdate) : !fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
         @submit="handleSubmitPipeline"
         @cancel="closePipelineDialog"
       />
@@ -458,7 +459,7 @@ function handleSubmitApplication(model: {
   icon: string
   tagIds: string[]
 }, close = false) {
-  if (updateApplicationMutation.isPending.value) return
+  if (updateApplicationMutation.isPending.value || !fuseStore.hasPermission(Permission.ApplicationsUpdate)) return
   closeAfterSave.value = close
   if (!application.value?.id) return
   const payload = Object.assign(new UpdateApplication(), {
@@ -477,6 +478,7 @@ function handleSubmitApplication(model: {
 }
 
 function confirmApplicationDelete() {
+  if (!fuseStore.hasPermission(Permission.ApplicationsDelete)) return
   if (!application.value?.id) return
   Dialog.create({
     title: 'Delete application',
@@ -549,6 +551,7 @@ const deleteInstanceMutation = useMutation({
 })
 
 function handleSubmitInstance(model: ApplicationInstanceFormModel) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)) return
   if (!application.value?.id) return
   const payload = Object.assign(new CreateApplicationInstance(), {
     environmentId: model.environmentId ?? undefined,
@@ -565,6 +568,7 @@ function handleSubmitInstance(model: ApplicationInstanceFormModel) {
 }
 
 function confirmInstanceDelete(instance: ApplicationInstance) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)) return
   if (!application.value?.id || !instance.id) return
   Dialog.create({
     title: 'Remove instance',
@@ -580,6 +584,7 @@ function confirmInstanceDelete(instance: ApplicationInstance) {
 
 function handleSubmitPipeline(model: { name: string; pipelineUri: string }) {
   if (!application.value?.id) return
+  if (!fuseStore.hasPermission(editingPipeline.value ? Permission.ApplicationInstancesUpdate : Permission.ApplicationInstancesCreate)) return
   const payload = Object.assign(new UpdateApplicationPipeline(), {
     name: model.name || undefined,
     pipelineUri: model.pipelineUri || undefined
@@ -654,6 +659,7 @@ const deletePipelineMutation = useMutation({
 const pipelineMutationPending = computed(() => createPipelineMutation.isPending.value || updatePipelineMutation.isPending.value)
 
 function confirmPipelineDelete(pipeline: ApplicationPipeline) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)) return
   if (!application.value?.id || !pipeline.id) return
   Dialog.create({
     title: 'Remove pipeline',

@@ -22,12 +22,13 @@
     <q-form ref="formRef" @submit.prevent="handleSubmit(false)">
       <q-card-section>
         <div class="form-grid">
-          <q-input v-model="form.name" label="Name" dense outlined />
-          <q-input v-model="form.version" label="Version" dense outlined />
-          <q-input v-model="form.owner" label="Owner" dense outlined />
-          <q-input v-model="form.framework" label="Framework" dense outlined />
-          <q-input v-model="form.repositoryUri" label="Repository URI" dense outlined />
+          <q-input :readonly="disabled" v-model="form.name" label="Name" dense outlined />
+          <q-input :readonly="disabled" v-model="form.version" label="Version" dense outlined />
+          <q-input :readonly="disabled" v-model="form.owner" label="Owner" dense outlined />
+          <q-input :readonly="disabled" v-model="form.framework" label="Framework" dense outlined />
+          <q-input :readonly="disabled" v-model="form.repositoryUri" label="Repository URI" dense outlined />
           <q-select
+            :readonly="disabled"
             v-model="form.icon"
             :options="iconOptions"
             label="Icon"
@@ -51,8 +52,9 @@
               </q-item>
             </template>
           </q-select>
-          <TagSelect v-model="form.tagIds" />
+          <TagSelect :readonly="disabled" v-model="form.tagIds" />
           <q-input
+            :readonly="disabled"
             v-model="form.description"
             type="textarea"
             label="Description"
@@ -62,6 +64,7 @@
             class="full-span"
           />
           <q-input
+            :readonly="disabled"
             v-model="form.notes"
             type="textarea"
             label="Notes"

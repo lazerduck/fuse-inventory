@@ -86,7 +86,7 @@
 
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn v-if="fuseStore.hasPermission(Permission.ApplicationsUpdate)" aria-label="Edit application"
+            <q-btn v-if="canOpenEditor" aria-label="Edit application"
               flat
               dense
               round
@@ -244,6 +244,12 @@ const onboardingStore = useOnboardingStore()
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
+const canOpenEditor = computed(() => [
+  Permission.ApplicationsUpdate,
+  Permission.ApplicationInstancesCreate,
+  Permission.ApplicationInstancesUpdate,
+  Permission.ApplicationInstancesDelete
+].some(permission => fuseStore.hasPermission(permission)))
 
 const STORAGE_KEY_FILTER = 'fuse_applications_filter'
 const STORAGE_KEY_PAGE = 'fuse_applications_page'
