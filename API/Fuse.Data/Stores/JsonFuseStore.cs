@@ -118,7 +118,7 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
     }
 
     // The caller must hold _mutex.
-    private async Task SaveCoreAsync(Snapshot snapshot, CancellationToken ct)
+    private async Task SaveCoreAsync(Snapshot snapshot, CancellationToken ct, bool withBackup = false)
     {
         var errors = SnapshotValidator.Validate(snapshot);
         errors.AddRange(SnapshotValidator.ValidateEnvironmentScopeChanges(_cache, snapshot));
@@ -187,13 +187,23 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
         if (_cache is null || !ReferenceEquals(_cache.License, snapshot.License))
             batch.Add("license.json", snapshot.License);
 
+        // Stage the backup from the original files while holding the same lock.
+        // Publish it last so a failed import keeps the previous recovery point.
+        if (withBackup)
+            batch.AddFile("fuse-data.bak", WriteBackupAsync);
         await batch.SaveAsync(ct);
 
         _cache = snapshot; // swap the in-memory snapshot
         Changed?.Invoke(snapshot);
     }
 
-    public async Task UpdateAsync(Func<Snapshot, Snapshot> mutate, CancellationToken ct = default)
+    public Task UpdateAsync(Func<Snapshot, Snapshot> mutate, CancellationToken ct = default)
+        => UpdateCoreAsync(mutate, withBackup: false, ct);
+
+    public Task UpdateWithBackupAsync(Func<Snapshot, Snapshot> mutate, CancellationToken ct = default)
+        => UpdateCoreAsync(mutate, withBackup: true, ct);
+
+    private async Task UpdateCoreAsync(Func<Snapshot, Snapshot> mutate, bool withBackup, CancellationToken ct)
     {
         await _mutex.WaitAsync(ct);
         try
@@ -205,7 +215,7 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
             // A rejected edit returns the input snapshot. No change should be
             // published to history or interrupt an in-flight health check.
             if (!ReferenceEquals(next, current))
-                await SaveCoreAsync(next, ct);
+                await SaveCoreAsync(next, ct, withBackup);
         }
         finally { _mutex.Release(); }
     }
@@ -215,47 +225,29 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
         await _mutex.WaitAsync(ct);
         try
         {
-            var backupPath = Path.Combine(_options.DataDirectory, "fuse-data.bak");
-            var temporaryPath = backupPath + ".tmp";
-
-            try
-            {
-                await using (var stream = new FileStream(
-                    temporaryPath,
-                    FileMode.Create,
-                    FileAccess.Write,
-                    FileShare.None,
-                    bufferSize: 81920,
-                    useAsync: true))
-                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
-                {
-                    foreach (var path in Directory.EnumerateFiles(_options.DataDirectory, "*.json"))
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        var entry = archive.CreateEntry(Path.GetFileName(path), CompressionLevel.Optimal);
-                        await using var source = new FileStream(
-                            path,
-                            FileMode.Open,
-                            FileAccess.Read,
-                            FileShare.Read,
-                            bufferSize: 81920,
-                            useAsync: true);
-                        await using var destination = entry.Open();
-                        await source.CopyToAsync(destination, ct);
-                    }
-                }
-
-                File.Move(temporaryPath, backupPath, overwrite: true);
-            }
-            catch
-            {
-                File.Delete(temporaryPath);
-                throw;
-            }
+            var batch = new JsonFileBatch(_options.DataDirectory, Json);
+            batch.AddFile("fuse-data.bak", WriteBackupAsync);
+            await batch.SaveAsync(ct);
         }
-        finally
+        finally { _mutex.Release(); }
+    }
+
+    private async Task WriteBackupAsync(Stream stream, CancellationToken ct)
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        foreach (var path in Directory.EnumerateFiles(_options.DataDirectory, "*.json"))
         {
-            _mutex.Release();
+            ct.ThrowIfCancellationRequested();
+            var entry = archive.CreateEntry(Path.GetFileName(path), CompressionLevel.Optimal);
+            await using var source = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 81920,
+                useAsync: true);
+            await using var destination = entry.Open();
+            await source.CopyToAsync(destination, ct);
         }
     }
 

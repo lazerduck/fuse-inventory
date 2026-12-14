@@ -26,4 +26,10 @@ public interface IFuseStore
 public interface IBackupCapableFuseStore
 {
     Task CreateBackupAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Save a bulk update together with its immediately preceding recovery point.
+    /// A failed update must leave the previous recovery point intact.
+    /// </summary>
+    Task UpdateWithBackupAsync(Func<Snapshot, Snapshot> mutate, CancellationToken ct = default);
 }

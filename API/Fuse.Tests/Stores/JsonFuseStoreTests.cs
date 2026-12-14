@@ -361,6 +361,37 @@ public class JsonFuseStoreTests : IDisposable
         Assert.Empty((await store.LoadAsync().WaitAsync(TimeSpan.FromSeconds(10))).Tags);
     }
 
+    [Theory]
+    [InlineData("fuse-data.bak.tmp")]
+    [InlineData("fuse-data.bak")]
+    public async Task UpdateWithBackupAsync_BlockedArchiveLeavesTheInventoryIntact(string blockedFile)
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var tag = new Tag(Guid.NewGuid(), "Saved", null, null);
+        await store.UpdateAsync(s => s with { Tags = [tag] });
+        var saved = await store.GetAsync();
+        var notifications = 0;
+        store.Changed += _ => notifications++;
+        var blocker = Directory.CreateDirectory(Path.Combine(_testDataDirectory, blockedFile));
+        Snapshot Change(Snapshot current) => current with { Tags = [tag with { Name = "Updated" }] };
+
+        var error = await Record.ExceptionAsync(() => store.UpdateWithBackupAsync(Change));
+        Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected error: {error}");
+        Assert.Same(saved, store.Current);
+        Assert.Equal(0, notifications);
+        blocker.Delete();
+        Assert.Single(Directory.GetFileSystemEntries(_testDataDirectory));
+        using var reopened = new JsonFuseStore(options);
+        Assert.Equal(tag, Assert.Single((await reopened.GetAsync()).Tags));
+
+        await store.UpdateWithBackupAsync(Change);
+        Assert.Equal(1, notifications);
+        Assert.Equal("Updated", Assert.Single((await reopened.LoadAsync()).Tags).Name);
+        using var archive = ZipFile.OpenRead(Path.Combine(_testDataDirectory, "fuse-data.bak"));
+        Assert.Equal("tags.json", Assert.Single(archive.Entries).FullName);
+    }
+
     [Fact]
     public async Task CreateBackupAsync_CreatesArchiveContainingCurrentDataFiles()
     {

@@ -261,12 +261,7 @@ public class ConfigService : IConfigService
 
         ValidateImport(imported);
 
-        if (_store is IBackupCapableFuseStore backupCapableStore)
-        {
-            await backupCapableStore.CreateBackupAsync(ct);
-        }
-
-        await _store.UpdateAsync(current =>
+        Snapshot Merge(Snapshot current)
         {
             // Create lookup dictionaries for existing data
             var existingApps = current.Applications.ToDictionary(a => a.Id);
@@ -364,7 +359,12 @@ public class ConfigService : IConfigService
                 CosmosDbIntegrations = current.CosmosDbIntegrations,
                 RabbitMqIntegrations = current.RabbitMqIntegrations
             };
-        }, ct);
+        }
+
+        if (_store is IBackupCapableFuseStore persistent)
+            await persistent.UpdateWithBackupAsync(Merge, ct);
+        else
+            await _store.UpdateAsync(Merge, ct);
 
         await _auditService.LogAsync(AuditHelper.CreateLog(
             AuditAction.ConfigImported,

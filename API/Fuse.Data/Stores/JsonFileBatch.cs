@@ -9,8 +9,12 @@ internal sealed class JsonFileBatch(string directory, JsonSerializerOptions opti
 
     public void Add<T>(string name, T value)
     {
-        _files.Add(new Entry(Path.Combine(directory, name),
-            (stream, ct) => JsonSerializer.SerializeAsync(stream, value, options, ct)));
+        AddFile(name, (stream, ct) => JsonSerializer.SerializeAsync(stream, value, options, ct));
+    }
+
+    public void AddFile(string name, Func<Stream, CancellationToken, Task> write)
+    {
+        _files.Add(new Entry(Path.Combine(directory, name), write));
     }
 
     public async Task SaveAsync(CancellationToken ct)

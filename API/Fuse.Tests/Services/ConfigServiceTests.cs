@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using Fuse.Core.Configs;
+using Fuse.Data.Stores;
 using System.Text.Json;
 using Fuse.Core.Areas.Config;
 using Fuse.Core.Areas.Audit;
@@ -46,6 +49,85 @@ public class ConfigServiceTests
             AppSettings: new AppSettings()
         );
         return new InMemoryFuseStore(snapshot);
+    }
+
+    private static string TagDocument(Guid id, string name) =>
+        JsonSerializer.Serialize(new { tags = new[] { new { id, name } } });
+
+    private static async Task<string?> ReadBackedUpTagAsync(string path)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        await using var entry = archive.GetEntry("tags.json")!.Open();
+        using var backup = await JsonDocument.ParseAsync(entry);
+        return backup.RootElement[0].GetProperty("name").GetString();
+    }
+
+    [Fact]
+    public async Task ImportAsync_QueuedImportsBackUpTheImmediatelyPrecedingSave()
+    {
+        var directory = Directory.CreateTempSubdirectory("fuse-import-");
+        try
+        {
+            var options = new JsonFuseStoreOptions { DataDirectory = directory.FullName };
+            using var store = new JsonFuseStore(options);
+            var service = CreateService(store);
+            var tag = new Tag(Guid.NewGuid(), "Before", null, null);
+            await store.UpdateAsync(s => s with { Tags = [tag] });
+
+            // Queue both imports behind an in-flight update so the second is
+            // already waiting for the store when the first starts its backup.
+            var acquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            var holding = Task.Run(() => store.UpdateAsync(s =>
+            {
+                acquired.SetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                return s;
+            }));
+            await acquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Task first, second;
+            try
+            {
+                first = service.ImportAsync(TagDocument(tag.Id, "First"), ConfigFormat.Json);
+                second = service.ImportAsync(TagDocument(tag.Id, "Second"), ConfigFormat.Json);
+            }
+            finally { release.Set(); }
+
+            await Task.WhenAll(holding, first, second).WaitAsync(TimeSpan.FromSeconds(15));
+            using var reopened = new JsonFuseStore(options);
+            Assert.Equal("Second", Assert.Single((await reopened.GetAsync()).Tags).Name);
+            var path = Path.Combine(directory.FullName, "fuse-data.bak");
+            Assert.Equal("First", await ReadBackedUpTagAsync(path));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ImportAsync_FailedSaveKeepsThePreviousRecoveryPoint()
+    {
+        var directory = Directory.CreateTempSubdirectory("fuse-import-");
+        try
+        {
+            var options = new JsonFuseStoreOptions { DataDirectory = directory.FullName };
+            using var store = new JsonFuseStore(options);
+            var service = CreateService(store);
+            var tag = new Tag(Guid.NewGuid(), "Before", null, null);
+            await store.UpdateAsync(s => s with { Tags = [tag] });
+            await service.ImportAsync(TagDocument(tag.Id, "Accepted"), ConfigFormat.Json);
+            var path = Path.Combine(directory.FullName, "fuse-data.bak");
+            var backup = await File.ReadAllBytesAsync(path);
+
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "tags.json.tmp"));
+            var error = await Record.ExceptionAsync(() => service.ImportAsync(TagDocument(tag.Id, "Rejected"), ConfigFormat.Json));
+            Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected error: {error}");
+
+            using var reopened = new JsonFuseStore(options);
+            Assert.Equal("Accepted", Assert.Single((await reopened.GetAsync()).Tags).Name);
+            Assert.Equal("Before", await ReadBackedUpTagAsync(path));
+            Assert.Equal(backup, await File.ReadAllBytesAsync(path));
+            Assert.False(File.Exists(path + ".tmp"));
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]
