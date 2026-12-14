@@ -271,6 +271,7 @@ namespace Fuse.API.Controllers
                     _ => BadRequest(new { error = result.Error })
                 };
             }
+            _cache.InvalidateIntegration(id);
             return Ok(result.Value);
         }
 
@@ -290,6 +291,7 @@ namespace Fuse.API.Controllers
                     _ => BadRequest(new { error = result.Error })
                 };
             }
+            _cache.InvalidateIntegration(id);
             return NoContent();
         }
 

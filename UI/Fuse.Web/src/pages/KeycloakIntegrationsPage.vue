@@ -66,6 +66,9 @@
             /></div
         ></q-item-section>
       </q-item>
+      <q-item v-if="pageLink.connectionId && items.length && !linkedConnections.length">
+        <q-item-section>This connection is no longer available.</q-item-section>
+      </q-item>
       <q-item v-if="!items.length && !busy"
         ><q-item-section
           >No Keycloak integrations configured.</q-item-section
@@ -74,7 +77,7 @@
     </q-list>
     <p v-if="connection" aria-live="polite" class="q-my-md">{{ connection }}</p>
     <section v-if="discovery" class="q-mt-lg">
-      <h2>{{ selectedName }}</h2>
+      <h2 ref="inspectionHeading" tabindex="-1">{{ selectedName }}</h2>
       <p>
         {{ discovery.issuer }} · {{ discovery.observedAt?.toLocaleString() }}
       </p>
@@ -193,7 +196,7 @@
 </template>
 
 <script setup lang="ts">
-import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
+import { useIntegrationPageLink, useInspectionHeading, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useQuasar } from "quasar";
 import {
@@ -364,6 +367,7 @@ function remove(item: KeycloakIntegrationResponse) {
   );
 }
 
+useInspectionHeading()
 const pageLink = defineProps<IntegrationPageLink>()
 const linkedConnections = useIntegrationPageLink(pageLink, items,
   () => allowed('read') && allowed('create'), () => edit())

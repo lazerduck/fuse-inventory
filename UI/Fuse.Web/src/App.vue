@@ -2,7 +2,9 @@
   <q-layout view="hHh lpR fFf">
     <q-header class="app-header">
       <q-toolbar>
-        <q-btn aria-label="Toggle navigation" :aria-expanded="leftDrawerOpen" dense flat round icon="menu" @click="leftDrawerOpen = !leftDrawerOpen" />
+        <q-btn ref="navigationToggle" aria-label="Toggle navigation" aria-controls="primary-navigation"
+          :aria-expanded="leftDrawerOpen" dense flat round icon="menu"
+          @keydown.tab="keepDrawerFocus" @click="leftDrawerOpen = !leftDrawerOpen" />
         <router-link :to="{ name: 'home' }" class="app-brand" aria-label="Fuse Inventory home">
           <img :src="$q.dark.isActive ? '/brand/fuse-inventory-logo-reverse.svg' : '/brand/fuse-inventory-logo-colour.svg'" alt="Fuse Inventory" width="142" height="60" />
         </router-link>
@@ -71,9 +73,11 @@
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :breakpoint="900" bordered class="app-nav">
+    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :behavior="drawerBehavior"
+      :persistent="firstPagePending" bordered class="app-nav">
       <q-scroll-area class="fit">
-        <q-list padding class="nav-list">
+        <nav id="primary-navigation" ref="primaryNavigation" aria-label="Primary" class="nav-list"
+          :inert="!leftDrawerOpen" @keydown.tab="keepDrawerFocus" @keydown.esc="dismissNavigation">
           <q-item clickable v-ripple :to="{ name: 'home' }" exact-active-class="nav-active"
             data-tour-id="nav-home" class="nav-home">
             <q-item-section avatar>
@@ -360,7 +364,7 @@
               </q-item-section>
             </q-item>
           </q-expansion-item>
-        </q-list>
+        </nav>
       </q-scroll-area>
     </q-drawer>
 
@@ -368,19 +372,19 @@
       v-model="cheatSheetDialog"
       side="right"
       :width="400"
-      :breakpoint="900"
+      :behavior="drawerBehavior"
       :class="$q.dark.isActive ? 'bg-dark text-white' : 'bg-white text-dark'"
       bordered
     >
       <CheatSheetDialog v-model="cheatSheetDialog" />
     </q-drawer>
 
-    <q-page-container>
+    <q-page-container :inert="navigationOverlay">
       <div v-if="focusedProvider" class="integration-list-back">
         <q-btn flat dense no-caps icon="arrow_back" color="primary" :label="'All ' + focusedProvider.name + ' connections'"
           :to="{ name: focusedProvider.route, query: { kind: focusedProvider.key } }" />
       </div>
-      <router-view :key="['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate', 'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'].includes(String(route.name)) ? route.path : undefined" />
+      <router-view :key="pageKey" />
     </q-page-container>
 
     <LoginDialog v-model="showLoginDialog" :loading="loginLoading" :error="loginError" @submit="handleLogin" />
@@ -450,8 +454,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { ref, nextTick, onMounted, onBeforeUnmount, computed, watch, useTemplateRef } from 'vue'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRouter, useRoute } from 'vue-router'
 import { integrationProviders, integrationRoutes } from './components/integrations/integrationProviders'
 import { Notify, Dialog, useQuasar } from 'quasar'
@@ -467,13 +471,74 @@ import InitialSetupWizard from './components/onboarding/InitialSetupWizard.vue'
 import InventoryNavigator from './components/InventoryNavigator.vue'
 import LicenseChip from './components/license/LicenseChip.vue'
 import { saveThemePreference } from './utils/themePreference'
+import { useApplications } from './composables/useApplications'
+import { useEnvironments } from './composables/useEnvironments'
+import { useDataStores } from './composables/useDataStores'
 import { useFuseClient } from './composables/useFuseClient'
 
 const leftDrawerOpen = ref(false)
 const quasar = useQuasar()
+// A dialog locks body scrolling, during which QDrawer skips layout width changes.
+const drawerBehavior = computed(() => quasar.screen.width <= 900 ? 'mobile' : 'desktop')
+const navigationOverlay = computed(() => drawerBehavior.value === 'mobile' && leftDrawerOpen.value)
+const primaryNavigation = useTemplateRef<HTMLElement>('primaryNavigation')
+const navigationToggle = useTemplateRef('navigationToggle')
+
+watch(navigationOverlay, open => {
+  if (open) primaryNavigation.value?.querySelector<HTMLElement>('a[href]')?.focus()
+  else if (!leftDrawerOpen.value) navigationToggle.value?.$el.focus({ preventScroll: true })
+}, { flush: 'post' })
+
+function keepDrawerFocus(event: KeyboardEvent) {
+  const nav = primaryNavigation.value
+  if (!navigationOverlay.value || !nav) return
+  const stops = [...nav.querySelectorAll<HTMLElement>('a[href],button,[tabindex]')]
+    .filter(el => el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]') && el.getClientRects().length)
+  const first = stops[0]
+  const last = stops.at(-1)
+  if (!first || !last) return
+  if (!nav.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const target = event.shiftKey ? last : first
+    target.focus()
+  }
+}
+
+function dismissNavigation(event: KeyboardEvent) {
+  if (!navigationOverlay.value) return
+  event.preventDefault()
+  leftDrawerOpen.value = false
+}
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()
+// QDrawer treats the lazy initial route resolving as a navigation. Keep an
+// already open menu in place unless the user chose a different destination.
+const firstPagePending = ref(!route.name)
+if (firstPagePending.value) {
+  const entry = router.options.history.location
+  watch(() => route.name, () => {
+    if (navigationOverlay.value && route.fullPath !== entry) leftDrawerOpen.value = false
+    firstPagePending.value = false
+  }, { once: true, flush: 'post' })
+}
+
+const editorRoutes = new Set(['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate',
+  'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'])
+const pageKey = computed(() => {
+  const name = String(route.name)
+  // These pages keep local entries and polling state that belong to one viewer.
+  if (['activities', 'auditLogs', 'systemLogs', 'home'].includes(name)) {
+    return JSON.stringify([name, fuseStore.currentUser?.id])
+  }
+  // Provider pages own both their inspection state and request cancellation.
+  // Dispose of both when switching connections, including browser Back and Forward.
+  if (integrationProviders.some(provider => provider.route === name)) {
+    return JSON.stringify([route.path, route.query?.connection, route.query?.kind])
+  }
+  if (editorRoutes.has(name) || integrationRoutes.has(name)) return route.path
+  return undefined
+})
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?
@@ -482,10 +547,19 @@ const onboardingStore = useOnboardingStore()
 const { startTour } = useOnboardingTour()
 const client = useFuseClient()
 
-// Onboarding evaluates these only after authentication and its permissions are known.
-const environmentsQuery = useQuery({ queryKey: ['environments'], queryFn: () => client.environmentAll(), enabled: false, retry: false })
-const dataStoresQuery = useQuery({ queryKey: ['dataStores'], queryFn: () => client.dataStoreAll(), enabled: false, retry: false })
-const applicationsQuery = useQuery({ queryKey: ['applications'], queryFn: () => client.applicationAll(), enabled: false, retry: false })
+// Onboarding uses the page's query keys and retry policy. Fetch only after checking access.
+const environmentsQuery = useEnvironments(false)
+const dataStoresQuery = useDataStores(false)
+const applicationsQuery = useApplications(false)
+const queryCache = useQueryClient().getQueryCache()
+
+function onboardingRead(key: string, load: () => Promise<unknown>) {
+  // Active pages own their retry behaviour. Join an in-flight read or use
+  // its settled result, including a failure the page is already showing.
+  const current = queryCache.find({ queryKey: [key], exact: true })
+  return current?.isActive() ? current.promise : load()
+}
+
 const canCheckInitialSetup = computed(() =>
   fuseStore.hasPermission(Permission.EnvironmentsCreate) &&
   fuseStore.hasPermission(Permission.EnvironmentsRead) &&
@@ -661,11 +735,18 @@ onBeforeUnmount(() => {
 async function evaluateOnboardingPrompt() {
   showSetupWizard.value = false
   showOnboardingPrompt.value = false
+  // Let the lazy route subscribe first. A shared request can fail before
+  // the dashboard mounts, leaving it unaware that a retry is in progress.
+  await router.isReady()
+  await nextTick()
   if (fuseStore.requireSetup || (!canCheckInitialSetup.value && !canSuggestFirstApplication.value)) return
 
-  const requests = [applicationsQuery.refetch()]
+  const requests = [onboardingRead('applications', applicationsQuery.refetch)]
   if (canCheckInitialSetup.value) {
-    requests.push(environmentsQuery.refetch(), dataStoresQuery.refetch())
+    requests.push(
+      onboardingRead('environments', environmentsQuery.refetch),
+      onboardingRead('dataStores', dataStoresQuery.refetch)
+    )
   }
   await Promise.allSettled(requests)
 
@@ -865,7 +946,8 @@ h1 {
 .nav-list .nav-active .q-item__section--avatar { color: var(--q-primary); }
 @media (max-width: 600px) {
   .app-header .q-toolbar { padding: 0 8px; gap: 2px; }
-  .app-brand img { width: 104px; height: 52px; }
+  /* Reserve room for the five toolbar buttons and license chip on narrow phones. */
+  .app-brand img { width: clamp(72px, 100vw - 248px, 104px); height: 52px; }
   .app-header .q-toolbar { flex-wrap: wrap; }
   .app-header .license-status-label { display: none; }
   .app-header .license-chip { padding: 0 6px; margin: 0 2px; }

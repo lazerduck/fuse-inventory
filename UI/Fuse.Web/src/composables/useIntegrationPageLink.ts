@@ -1,4 +1,4 @@
-import { computed, watch, type Ref } from 'vue'
+import { computed, useTemplateRef, watch, type Ref } from 'vue'
 
 export interface IntegrationPageLink {
   setupProvider?: string
@@ -13,8 +13,20 @@ export function useIntegrationPageLink<T extends { id?: string }>(link: Integrat
   watch(() => canCreate() && link.setupProvider, provider => {
     if (provider) open(provider)
   }, { immediate: true })
-  return computed(() => {
-    const selected = link.connectionId && rows.value.find(row => row.id === link.connectionId)
-    return selected ? [selected] : rows.value
-  })
+  return computed(() => link.connectionId
+    ? rows.value.filter(row => row.id === link.connectionId)
+    : rows.value)
+}
+
+/** A long list can push new inspection results several screens below the action. */
+export function useInspectionHeading() {
+  const heading = useTemplateRef<HTMLElement>('inspectionHeading')
+  watch(heading, element => {
+    if (!element) return
+    element.focus({ preventScroll: true })
+    const bounds = element.getBoundingClientRect()
+    if (bounds.top < 80 || bounds.bottom > window.innerHeight) {
+      element.scrollIntoView({ block: 'center' })
+    }
+  }, { flush: 'post' })
 }

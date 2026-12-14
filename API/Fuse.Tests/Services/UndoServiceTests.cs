@@ -240,6 +240,66 @@ public class UndoServiceTests
         var service = new UndoService(history, store, new FakeAuditService(), new FakeCurrentUser());
         Assert.True((await service.UndoChangeAsync(entry.Id)).IsSuccess);
         Assert.Equal("1.0", Assert.Single(store.Current!.Applications).Version);
+        Assert.NotEqual(app.Revision, Assert.Single(store.Current!.Applications).Revision);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FirstTrackedIdentityEditRestoresTheExistingRecord(bool delete)
+    {
+        var now = DateTime.UtcNow;
+        var store = new InMemoryFuseStore();
+        var identity = new Identity(Guid.NewGuid(), "Support", IdentityKind.Custom, null, null, [], [], now, now);
+        var original = store.Current! with { Identities = [identity] };
+        var history = new InMemoryVersionHistoryService();
+        var tracker = new SnapshotChangeTracker(history);
+        tracker.Initialize(original);
+        var edited = original with { Identities = delete ? [] : [identity with { Name = "Logistics" }] };
+        await store.SaveAsync(edited);
+        await tracker.OnSnapshotChangedAsync(edited);
+
+        var entry = Assert.Single(await history.GetVersionsAsync(identity.Id, EntityType.Identity));
+        var service = new UndoService(history, store, new FakeAuditService(), new FakeCurrentUser());
+        Assert.True((await service.UndoChangeAsync(entry.Id)).IsSuccess);
+        var restored = Assert.Single(store.Current!.Identities);
+        Assert.Equal(identity.Id, restored.Id);
+        Assert.Equal("Support", restored.Name);
+    }
+
+    [Fact]
+    public async Task UndoLegacyEditWithNoBaselineCannotRemoveTheRecord()
+    {
+        var store = new InMemoryFuseStore();
+        var app = CreateApp(Guid.NewGuid(), "2.0");
+        await store.SaveAsync(store.Current! with { Applications = [app] });
+        var history = new InMemoryVersionHistoryService();
+        var edit = new EntityVersion(Guid.NewGuid(), app.Id, EntityType.Application, 1,
+            EntityExtractor.SerializeEntity(app), DateTime.UtcNow, AuditAction.ApplicationUpdated, "tester", null, null);
+        await history.SaveVersionAsync(edit);
+        var audit = new FakeAuditService();
+
+        var result = await new UndoService(history, store, audit, new FakeCurrentUser()).UndoChangeAsync(edit.Id);
+        Assert.Equal(ErrorType.Validation, result.ErrorType);
+        Assert.Equal(app, Assert.Single(store.Current!.Applications));
+        Assert.Empty(audit.Logs);
+    }
+
+    [Fact]
+    public async Task UndoExplicitCreationStillRemovesTheNewRecord()
+    {
+        var store = new InMemoryFuseStore();
+        var app = CreateApp(Guid.NewGuid(), "1.0");
+        await store.SaveAsync(store.Current! with { Applications = [app] });
+        var history = new InMemoryVersionHistoryService();
+        var created = new EntityVersion(Guid.NewGuid(), app.Id, EntityType.Application, 1,
+            EntityExtractor.SerializeEntity(app), DateTime.UtcNow, AuditAction.ApplicationCreated, "tester", null, null);
+        await history.SaveVersionAsync(created);
+
+        var result = await new UndoService(history, store, new FakeAuditService(), new FakeCurrentUser())
+            .UndoChangeAsync(created.Id);
+        Assert.True(result.IsSuccess);
+        Assert.Empty(store.Current!.Applications);
     }
 
     private static Application CreateApp(Guid id, string version)

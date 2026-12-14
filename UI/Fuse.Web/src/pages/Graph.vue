@@ -181,7 +181,7 @@ const focus = computed(() => {
 })
 const selectedHealth = computed(() => {
   if (selectedNode.value?.kind !== 'Application') return undefined
-  const result = healthQuery.data.value?.results?.find(r => r.instanceId === selectedNode.value?.entityId)
+  const result = healthQuery.current.value?.results?.find(r => r.instanceId === selectedNode.value?.entityId)
   return result ? { status: result.state ?? 'Unknown', checkedAt: result.checkedAt } : undefined
 })
 const graphEl = ref<HTMLDivElement | null>(null)
@@ -335,7 +335,11 @@ watch(selectedEnvIds, () => {
 .graph-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .instance { background: #0080ff; }.datastore { background: #8b5cf6; }.broker { background: #f59e0b; }.external { background: #10b981; }
-.risk-critical { color: #dc2626; }.risk-high { color: #ea580c; }.risk-medium { color: #a16207; }.risk-low { color: #15803d; }
+.risk-critical { color: var(--q-negative); }
+.risk-high { color: #b54708; }
+.body--dark .risk-high { color: #ffa26b; }
+.risk-medium { color: var(--q-warning); }
+.risk-low { color: var(--q-positive); }
 .focus-summary { padding: 8px 14px; border-top: 1px solid var(--fuse-panel-border); color: var(--fuse-text-muted); }
 .graph-warning { background: var(--fuse-panel-bg); border: 1px solid #d97706; }
 .inspector-host { min-width: 0; max-height: calc(100vh - 100px); overflow-y: auto; position: sticky; top: 80px; }

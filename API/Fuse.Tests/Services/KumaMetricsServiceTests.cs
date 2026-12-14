@@ -54,25 +54,46 @@ public class KumaMetricsServiceTests
         Assert.Null(result);
     }
 
-    [Fact]
-    public void GetHealthStatus_NormalizedUrls_ReturnsMatchingStatus()
+    [Theory]
+    [InlineData("orders", "Orders {EU}", MonitorStatus.Down)]
+    [InlineData("catalog", "Catalog \"West\" \\ QA", MonitorStatus.Up)]
+    [InlineData("returns", "Returns, desk\n2", MonitorStatus.Maintenance)]
+    public async Task MonitorLabels_KeepTheirFullNameAndStatus(string path, string name, MonitorStatus status)
     {
-        // Arrange
-        var store = NewStore();
-        var mockHttpClientFactory = new Mock<IHttpClientFactory>();
-        var mockLogger = new Mock<ILogger<KumaMetricsService>>();
-        var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var service = new KumaMetricsService(mockLogger.Object, mockHttpClientFactory.Object, store, memoryCache);
+        const string metrics = """
+            # TYPE monitor_status gauge
+            monitor_status{monitor_name="Orders {EU}",monitor_url="https://warehouse.test/orders"} 0
+            monitor_status{monitor_name="Catalog \"West\" \\ QA",monitor_url="https://warehouse.test/catalog"} 1
+            monitor_status{monitor_url="https://warehouse.test/returns",monitor_name="Returns, desk\n2"} 3
+            monitor_status{monitor_url="https://warehouse.test/control",monitor_name="Control"} 2
+            """;
+        var env = Guid.NewGuid();
+        var source = new KumaIntegration(Guid.NewGuid(), "QA", [env], null, null,
+            new Uri("https://kuma.test"), "test-key", DateTime.UtcNow, DateTime.UtcNow);
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metrics) });
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient("kuma-metrics")).Returns(() => new HttpClient(handler.Object));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var service = new KumaMetricsService(Mock.Of<ILogger<KumaMetricsService>>(),
+            factory.Object, NewStore([source]), cache);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 
-        // Act & Assert - URLs should be normalized (lowercase, no trailing slash)
-        // Both should return null initially since cache is empty
-        var result1 = service.GetHealthStatus("http://example.com/health");
-        var result2 = service.GetHealthStatus("http://example.com/health/");
-        var result3 = service.GetHealthStatus("HTTP://EXAMPLE.COM/HEALTH");
+        await service.StartAsync(deadline.Token);
+        try
+        {
+            while (service.GetHealthStatus("https://warehouse.test/control", env) is null)
+                await Task.Delay(50, deadline.Token);
+            Assert.Equal(MonitorStatus.Pending, service.GetHealthStatus("https://warehouse.test/control", env)!.Status);
 
-        Assert.Null(result1);
-        Assert.Null(result2);
-        Assert.Null(result3);
+            var reading = service.GetHealthStatus("https://warehouse.test/" + path, env);
+            Assert.NotNull(reading);
+            Assert.Equal(status, reading.Status);
+            Assert.Equal(name, reading.MonitorName);
+        }
+        finally { await service.StopAsync(CancellationToken.None); }
     }
 
     [Fact]
@@ -98,6 +119,9 @@ public class KumaMetricsServiceTests
 # TYPE monitor_status gauge
 monitor_status{monitor_id=""1"",monitor_name=""fuse"",monitor_type=""http"",monitor_url=""http://fuse.ubuntu.lan"",monitor_hostname=""null"",monitor_port=""null""} 1
 monitor_status{monitor_id=""2"",monitor_name=""api"",monitor_type=""http"",monitor_url=""http://api.example.com/health"",monitor_hostname=""null"",monitor_port=""null""} 0
+monitor_status{monitor_name=""other"",monitor_url=""http://api.example.com/Health""} 1
+monitor_status{monitor_name=""lower"",monitor_url=""http://api.example.com/health?svc=abc""} 0
+monitor_status{monitor_name=""upper"",monitor_url=""http://api.example.com/health?svc=ABC""} 1
 ";
 
         var mockHttpMessageHandler = new Mock<HttpMessageHandler>();
@@ -144,5 +168,12 @@ monitor_status{monitor_id=""2"",monitor_name=""api"",monitor_type=""http"",monit
         Assert.NotNull(healthStatus2);
         Assert.Equal(MonitorStatus.Down, healthStatus2.Status);
         Assert.Equal("api", healthStatus2.MonitorName);
+        Assert.Same(healthStatus1, service.GetHealthStatus("HTTP://FUSE.UBUNTU.LAN:80/"));
+        Assert.Same(healthStatus2, service.GetHealthStatus("HTTP://API.EXAMPLE.COM:80/health#client"));
+        Assert.Equal("other", service.GetHealthStatus("http://api.example.com/Health")?.MonitorName);
+        Assert.Null(service.GetHealthStatus("http://api.example.com/HEALTH"));
+        Assert.Null(service.GetHealthStatus("http://api.example.com/health/"));
+        Assert.Equal(MonitorStatus.Down, service.GetHealthStatus("http://api.example.com/health?svc=abc")?.Status);
+        Assert.Equal(MonitorStatus.Up, service.GetHealthStatus("http://api.example.com/health?svc=ABC")?.Status);
     }
 }

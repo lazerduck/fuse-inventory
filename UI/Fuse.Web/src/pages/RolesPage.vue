@@ -20,8 +20,9 @@
       {{ roleError }}
     </q-banner>
 
-    <q-banner v-if="!fuseStore.hasPermission(Permission.RolesRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
-      You do not have permission to manage roles. Only administrators can access this feature.
+    <q-banner v-if="fuseStore.securityPosture === null" dense role="status">Checking access…</q-banner>
+    <q-banner v-else-if="!fuseStore.hasPermission(Permission.RolesRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
+      You do not have permission to manage roles.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.RolesRead)" class="content-card">

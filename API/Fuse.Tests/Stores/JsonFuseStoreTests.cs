@@ -26,6 +26,75 @@ public class JsonFuseStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateAsync_ReturningTheCurrentSnapshotDoesNotNotifyChangeListeners()
+    {
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+        var notifications = new List<Snapshot>();
+        store.Changed += notifications.Add;
+        await store.UpdateAsync(s => s with { Tags = [new Tag(Guid.NewGuid(), "Saved", null, null)] });
+        var saved = await store.GetAsync();
+
+        // The result of an edit rejected under the write lock is the same snapshot.
+        await store.UpdateAsync(s => s);
+        Assert.Same(saved, Assert.Single(notifications));
+        Assert.Same(saved, await store.GetAsync());
+        Assert.Equal("Saved", Assert.Single((await store.LoadAsync()).Tags).Name);
+    }
+
+    [Fact]
+    public async Task InstanceIds_RejectDuplicateOwnershipBeforeWritingAndAllowDistinctInstances()
+    {
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+        var now = DateTime.UtcNow;
+        var env = new EnvironmentInfo(Guid.NewGuid(), "QA", null, []);
+        var instance = new ApplicationInstance(Guid.NewGuid(), env.Id, null, null, null, null, null, [], [], now, now);
+        var orders = new Application(Guid.NewGuid(), "Orders", null, null, null, null, null, null, null,
+            [], [instance], [], now, now);
+        var copy = orders with { Id = Guid.NewGuid(), Name = "Billing" };
+        await store.UpdateAsync(s => s with { Environments = [env], Applications = [orders] });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with
+        {
+            Applications = [.. s.Applications, copy],
+            Tags = [new Tag(Guid.NewGuid(), "Uncommitted", null, null)]
+        }));
+        Assert.Contains("duplicate instance ID", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(instance.Id.ToString(), error.Message);
+        Assert.Single((await store.GetAsync()).Applications);
+        var reloaded = await store.LoadAsync();
+        Assert.Single(reloaded.Applications);
+        Assert.Empty(reloaded.Tags);
+
+        var distinct = copy with { Instances = [instance with { Id = Guid.NewGuid() }] };
+        await store.UpdateAsync(s => s with { Applications = [.. s.Applications, distinct] });
+        Assert.Equal(2, (await store.LoadAsync()).Applications.SelectMany(a => a.Instances).Select(i => i.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task InstanceIds_AllowRepairOfLegacyCollisionsButNoNewOwnersOrReintroducedDuplicates()
+    {
+        var now = DateTime.UtcNow;
+        var env = new EnvironmentInfo(Guid.NewGuid(), "QA", null, []);
+        var item = new ApplicationInstance(Guid.NewGuid(), env.Id, null, null, null, null, null, [], [], now, now);
+        var a = new Application(Guid.NewGuid(), "Orders", null, null, null, null, null, null, null,
+            [], [item], [], now, now);
+        var b = a with { Id = Guid.NewGuid(), Name = "Billing" };
+        var c = a with { Id = Guid.NewGuid(), Name = "Reports" };
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        await File.WriteAllTextAsync(Path.Combine(_testDataDirectory, "environments.json"), System.Text.Json.JsonSerializer.Serialize(new[] { env }, json));
+        await File.WriteAllTextAsync(Path.Combine(_testDataDirectory, "applications.json"), System.Text.Json.JsonSerializer.Serialize(new[] { a, b }, json));
+        using var store = new JsonFuseStore(new JsonFuseStoreOptions { DataDirectory = _testDataDirectory });
+        Assert.Equal(2, (await store.GetAsync()).Applications.Count);
+        await store.UpdateAsync(s => s with { Applications = [b, a with { Name = "Purchase orders" }] });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with { Applications = [a, c] }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with { Applications = [a, b, c] }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with { Applications = [a with { Instances = [item, item] }] }));
+        await store.UpdateAsync(s => s with { Applications = [a, b with { Instances = [] }] });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(s => s with { Applications = [a, b] }));
+        Assert.Single((await store.LoadAsync()).Applications.SelectMany(app => app.Instances));
+    }
+
+    [Fact]
     public async Task EnvironmentScopes_AllowLegacyOrphansToBeRepaired_AndRejectNewOrphans()
     {
         var deleted = Guid.NewGuid();
@@ -195,6 +264,85 @@ public class JsonFuseStoreTests : IDisposable
         Assert.Equal(tag, Assert.Single((await reloaded.GetAsync()).Tags));
     }
 
+    [Theory]
+    [InlineData("environments.json.tmp", true)] // Opening the staging file fails.
+    [InlineData("environments.json", true)] // Publishing a middle file fails.
+    [InlineData("environments.json", false)] // Publishing the final file fails.
+    public async Task FailedBatch_RestoresExistingFilesAndRemovesNewFilesBeforeRetry(
+        string blockedFile, bool updateSettings)
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Orders", null, null, "Finance", null, null, null, null,
+            [], [], [], now, now, Guid.NewGuid());
+        await store.UpdateAsync(s => s with { Applications = [app], AppSettings = new AppSettings() });
+        var saved = await store.GetAsync();
+        var original = File.ReadAllBytes(Path.Combine(_testDataDirectory, "applications.json"));
+        var updated = app with { Owner = "Operations", Revision = Guid.NewGuid() };
+        var tag = new Tag(Guid.NewGuid(), "Dispatch", null, null);
+        var env = new EnvironmentInfo(Guid.NewGuid(), "QA", null, []);
+        var next = saved with
+        {
+            Applications = [updated],
+            Tags = [tag],
+            Environments = [env],
+            AppSettings = updateSettings ? saved.AppSettings with { IncompleteDataWarningEnabled = false } : saved.AppSettings
+        };
+
+        var blocker = Directory.CreateDirectory(Path.Combine(_testDataDirectory, blockedFile));
+        var notifications = new List<Snapshot>();
+        store.Changed += notifications.Add;
+        var error = await Record.ExceptionAsync(() => store.SaveAsync(next));
+        Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected error: {error}");
+        Assert.Same(saved, store.Current);
+        Assert.Empty(notifications);
+        blocker.Delete();
+
+        using var reopened = new JsonFuseStore(options);
+        var persisted = await reopened.GetAsync();
+        Assert.Equal("Finance", Assert.Single(persisted.Applications).Owner);
+        Assert.Equal(app.Revision, persisted.Applications[0].Revision);
+        Assert.Equal(original, File.ReadAllBytes(Path.Combine(_testDataDirectory, "applications.json")));
+        Assert.Empty(persisted.Tags);
+        Assert.Empty(persisted.Environments);
+        Assert.True(persisted.AppSettings.IncompleteDataWarningEnabled);
+        Assert.Equal(2, Directory.GetFileSystemEntries(_testDataDirectory).Length);
+
+        await store.SaveAsync(next).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Same(next, Assert.Single(notifications));
+        var retried = await reopened.LoadAsync();
+        Assert.Equal("Operations", Assert.Single(retried.Applications).Owner);
+        Assert.Equal(updated.Revision, retried.Applications[0].Revision);
+        Assert.Equal(tag, Assert.Single(retried.Tags));
+        Assert.Equal(env.Id, Assert.Single(retried.Environments).Id);
+        Assert.Equal(!updateSettings, retried.AppSettings.IncompleteDataWarningEnabled);
+        Assert.Equal(4, Directory.GetFileSystemEntries(_testDataDirectory).Length);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_CancelledBeforePublication_DiscardsStagedFilesWithoutNotifying()
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var saved = await store.GetAsync();
+        using var cancellation = new CancellationTokenSource();
+        var notifications = 0;
+        store.Changed += _ => notifications++;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.UpdateAsync(s =>
+        {
+            cancellation.Cancel();
+            return s with { Tags = [new Tag(Guid.NewGuid(), "Cancelled", null, null)], AppSettings = new AppSettings() };
+        }, cancellation.Token));
+
+        Assert.Same(saved, store.Current);
+        Assert.Equal(0, notifications);
+        Assert.Empty(Directory.GetFileSystemEntries(_testDataDirectory));
+        using var reopened = new JsonFuseStore(options);
+        Assert.Empty((await reopened.GetAsync()).Tags);
+    }
+
     [Fact]
     public async Task LoadAsync_ValidationFails_DoesNotPublishInvalidSnapshot()
     {
@@ -211,6 +359,37 @@ public class JsonFuseStoreTests : IDisposable
 
         await File.WriteAllTextAsync(path, "[]");
         Assert.Empty((await store.LoadAsync().WaitAsync(TimeSpan.FromSeconds(10))).Tags);
+    }
+
+    [Theory]
+    [InlineData("fuse-data.bak.tmp")]
+    [InlineData("fuse-data.bak")]
+    public async Task UpdateWithBackupAsync_BlockedArchiveLeavesTheInventoryIntact(string blockedFile)
+    {
+        var options = new JsonFuseStoreOptions { DataDirectory = _testDataDirectory };
+        using var store = new JsonFuseStore(options);
+        var tag = new Tag(Guid.NewGuid(), "Saved", null, null);
+        await store.UpdateAsync(s => s with { Tags = [tag] });
+        var saved = await store.GetAsync();
+        var notifications = 0;
+        store.Changed += _ => notifications++;
+        var blocker = Directory.CreateDirectory(Path.Combine(_testDataDirectory, blockedFile));
+        Snapshot Change(Snapshot current) => current with { Tags = [tag with { Name = "Updated" }] };
+
+        var error = await Record.ExceptionAsync(() => store.UpdateWithBackupAsync(Change));
+        Assert.True(error is IOException or UnauthorizedAccessException, $"Unexpected error: {error}");
+        Assert.Same(saved, store.Current);
+        Assert.Equal(0, notifications);
+        blocker.Delete();
+        Assert.Single(Directory.GetFileSystemEntries(_testDataDirectory));
+        using var reopened = new JsonFuseStore(options);
+        Assert.Equal(tag, Assert.Single((await reopened.GetAsync()).Tags));
+
+        await store.UpdateWithBackupAsync(Change);
+        Assert.Equal(1, notifications);
+        Assert.Equal("Updated", Assert.Single((await reopened.LoadAsync()).Tags).Name);
+        using var archive = ZipFile.OpenRead(Path.Combine(_testDataDirectory, "fuse-data.bak"));
+        Assert.Equal("tags.json", Assert.Single(archive.Entries).FullName);
     }
 
     [Fact]

@@ -23,9 +23,9 @@ public class EnvironmentService : IEnvironmentService
         {
             return Result<EnvironmentInfo>.Failure("Environment name cannot be empty.", ErrorType.Validation);
         }
-        
+
         var tagIds = command.TagIds ?? new HashSet<Guid>();
-        
+
         foreach (var tagId in tagIds)
         {
             var tag = await _tagService.GetTagByIdAsync(tagId);
@@ -33,12 +33,6 @@ public class EnvironmentService : IEnvironmentService
             {
                 return Result<EnvironmentInfo>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
             }
-        }
-
-        var environments = (await _fuseStore.GetAsync()).Environments;
-        if (environments.Any(e => string.Equals(e.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-        {
-            return Result<EnvironmentInfo>.Failure($"Environment with name '{command.Name}' already exists.", ErrorType.Conflict);
         }
 
         var newEnvironment = new EnvironmentInfo(
@@ -52,13 +46,15 @@ public class EnvironmentService : IEnvironmentService
             command.OpenApiUriTemplate
         );
 
-        await _fuseStore.UpdateAsync(store =>
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            var updatedEnvironments = store.Environments.Append(newEnvironment).ToList();
-            return store with { Environments = updatedEnvironments };
-        });
+            if (store.Environments.Any(e => string.Equals(e.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result<EnvironmentInfo>.Failure($"Environment with name '{command.Name}' already exists.", ErrorType.Conflict);
+            }
 
-        return Result<EnvironmentInfo>.Success(newEnvironment);
+            return Result<EnvironmentInfo>.Success(newEnvironment);
+        }, (s, created) => s with { Environments = s.Environments.Append(created).ToList() });
     }
 
     public async Task<Result> DeleteEnvironmentAsync(DeleteEnvironment command)
@@ -103,9 +99,9 @@ public class EnvironmentService : IEnvironmentService
         {
             return Result<EnvironmentInfo>.Failure("Environment name cannot be empty.", ErrorType.Validation);
         }
-        
+
         var tagIds = command.TagIds ?? new HashSet<Guid>();
-        
+
         foreach (var tagId in tagIds)
         {
             var tag = await _tagService.GetTagByIdAsync(tagId);
@@ -115,47 +111,34 @@ public class EnvironmentService : IEnvironmentService
             }
         }
 
-        var environments = (await _fuseStore.GetAsync()).Environments;
-
-        if (environments.Any(e => e.Id != command.Id && string.Equals(e.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            return Result<EnvironmentInfo>.Failure($"Environment with name '{command.Name}' already exists.", ErrorType.Conflict);
-        }
+            if (store.Environments.Any(e => e.Id != command.Id && string.Equals(e.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result<EnvironmentInfo>.Failure($"Environment with name '{command.Name}' already exists.", ErrorType.Conflict);
+            }
 
-        var environment = environments
-            .FirstOrDefault(e => e.Id == command.Id);
+            var environment = store.Environments.FirstOrDefault(e => e.Id == command.Id);
 
-        if (environment is null)
+            if (environment is null)
+            {
+                return Result<EnvironmentInfo>.Failure($"Environment with ID '{command.Id}' not found.", ErrorType.NotFound);
+            }
+
+            return Result<EnvironmentInfo>.Success(environment with
+            {
+                Name = command.Name,
+                Description = command.Description,
+                TagIds = tagIds,
+                AutoCreateInstances = command.AutoCreateInstances,
+                BaseUriTemplate = command.BaseUriTemplate,
+                HealthUriTemplate = command.HealthUriTemplate,
+                OpenApiUriTemplate = command.OpenApiUriTemplate
+            });
+        }, (s, saved) => s with
         {
-            return Result<EnvironmentInfo>.Failure($"Environment with ID '{command.Id}' not found.", ErrorType.NotFound);
-        }
-
-        var updatedEnvironment = environment;
-
-        await _fuseStore.UpdateAsync(store =>
-        {
-            var updatedEnvironments = store.Environments
-                .Select(e =>
-                {
-                    if (e.Id != command.Id) return e;
-                    updatedEnvironment = e with
-                    {
-                        Name = command.Name,
-                        Description = command.Description,
-                        TagIds = tagIds,
-                        AutoCreateInstances = command.AutoCreateInstances,
-                        BaseUriTemplate = command.BaseUriTemplate,
-                        HealthUriTemplate = command.HealthUriTemplate,
-                        OpenApiUriTemplate = command.OpenApiUriTemplate
-                    };
-                    return updatedEnvironment;
-                })
-                .ToList();
-            return store with { Environments = updatedEnvironments };
+            Environments = s.Environments.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-
-        return Result<EnvironmentInfo>.Success(updatedEnvironment);
-
     }
 
     public async Task<Result<int>> ApplyEnvironmentAutomationAsync(ApplyEnvironmentAutomation command)

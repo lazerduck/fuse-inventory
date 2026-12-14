@@ -8,7 +8,9 @@ namespace Fuse.Tests.Services;
 
 public class HttpKumaIntegrationValidatorTests
 {
-    private static IHttpClientFactory CreateMockHttpClientFactory(HttpStatusCode statusCode, bool shouldThrow = false)
+    private static IHttpClientFactory CreateMockHttpClientFactory(HttpStatusCode statusCode, bool shouldThrow = false,
+        string content = "# TYPE monitor_status gauge", string mediaType = "text/plain",
+        Action<HttpRequestMessage>? check = null)
     {
         var mockHandler = new Mock<HttpMessageHandler>();
         
@@ -28,9 +30,11 @@ public class HttpKumaIntegrationValidatorTests
                     "SendAsync",
                     ItExpr.IsAny<HttpRequestMessage>(),
                     ItExpr.IsAny<CancellationToken>())
+                .Callback<HttpRequestMessage, CancellationToken>((request, _) => check?.Invoke(request))
                 .ReturnsAsync(new HttpResponseMessage
                 {
-                    StatusCode = statusCode
+                    StatusCode = statusCode,
+                    Content = new StringContent(content, System.Text.Encoding.UTF8, mediaType)
                 });
         }
 
@@ -47,16 +51,35 @@ public class HttpKumaIntegrationValidatorTests
     public async Task ValidateAsync_WithValidCredentials_ReturnsTrue()
     {
         // Arrange
-        var factory = CreateMockHttpClientFactory(HttpStatusCode.OK);
-        var validator = new HttpKumaIntegrationValidator(factory);
         var uri = new Uri("https://kuma.example.com");
         var apiKey = "valid-api-key";
+        var factory = CreateMockHttpClientFactory(HttpStatusCode.OK, check: request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal(new Uri(uri, "/metrics"), request.RequestUri);
+            Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+            var credentials = Convert.FromBase64String(request.Headers.Authorization!.Parameter!);
+            Assert.Equal(":" + apiKey, System.Text.Encoding.UTF8.GetString(credentials));
+        });
+        var validator = new HttpKumaIntegrationValidator(factory);
 
         // Act
         var result = await validator.ValidateAsync(uri, apiKey);
 
         // Assert
         Assert.True(result);
+    }
+
+    [Theory]
+    [InlineData("", "text/plain")]
+    [InlineData("<html>Sign in</html>", "text/html")]
+    [InlineData("<html>Sign in</html>", "text/plain")]
+    [InlineData("# TYPE monitor_status gauge", "text/html")]
+    public async Task ValidateAsync_RejectsSuccessWithoutMetrics(string body, string mediaType)
+    {
+        var factory = CreateMockHttpClientFactory(HttpStatusCode.OK, content: body, mediaType: mediaType);
+        var validator = new HttpKumaIntegrationValidator(factory);
+        Assert.False(await validator.ValidateAsync(new Uri("https://kuma.example.com"), "key"));
     }
 
     [Fact]

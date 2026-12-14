@@ -71,7 +71,7 @@
               icon="edit" 
               color="primary" 
               class="q-ml-xs"
-              :disable="!fuseStore.hasPermission(Permission.SqlConnectionsCreate)"
+              :disable="!fuseStore.hasPermission(Permission.SqlConnectionsUpdate)"
               @click="openEditDialog(props.row)" 
             >
               <q-tooltip>Edit Integration</q-tooltip>
@@ -103,7 +103,7 @@
         :mode="selectedIntegration ? 'edit' : 'create'"
         :initial-value="selectedIntegration"
         :loading="formLoading"
-        :disabled="!fuseStore.hasPermission(Permission.SqlConnectionsCreate)"
+        :disabled="!fuseStore.hasPermission(selectedIntegration ? Permission.SqlConnectionsUpdate : Permission.SqlConnectionsCreate)"
         @submit="handleFormSubmit"
         @cancel="closeFormDialog"
       />
@@ -210,7 +210,8 @@ const createMutation = useMutation({
 const updateMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: UpdateSqlIntegration }) => 
     client.sqlIntegrationPUT(id, payload),
-  onSuccess: () => {
+  onSuccess: (_, { id }) => {
+    queryClient.removeQueries({ queryKey: ['sql-permissions-overview', id] })
     queryClient.invalidateQueries({ queryKey: ['sqlIntegrations'] })
     Notify.create({ type: 'positive', message: 'SQL integration updated' })
     closeFormDialog()
@@ -222,7 +223,8 @@ const updateMutation = useMutation({
 
 const deleteMutation = useMutation({
   mutationFn: (id: string) => client.sqlIntegrationDELETE(id),
-  onSuccess: () => {
+  onSuccess: (_, id) => {
+    queryClient.removeQueries({ queryKey: ['sql-permissions-overview', id] })
     queryClient.invalidateQueries({ queryKey: ['sqlIntegrations'] })
     Notify.create({ type: 'positive', message: 'SQL integration deleted' })
   },

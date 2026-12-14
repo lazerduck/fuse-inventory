@@ -38,19 +38,12 @@ public class PlatformService : IPlatformService
         if (addressError is not null)
             return Result<Models.Platform>.Failure(addressError, ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-
-        // Validate tags
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
             if (await _tagService.GetTagByIdAsync(tagId) is null)
                 return Result<Models.Platform>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
-
-        // Unique display name globally
-        if (store.Platforms.Any(s => string.Equals(s.DisplayName, command.DisplayName, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.Platform>.Failure($"Platform with display name '{command.DisplayName}' already exists.", ErrorType.Conflict);
 
         var now = DateTime.UtcNow;
         var platform = new Models.Platform(
@@ -67,22 +60,20 @@ public class PlatformService : IPlatformService
             Nodes: MapNodes(command.Nodes)
         );
 
-        await _fuseStore.UpdateAsync(s => s with { Platforms = s.Platforms.Append(platform).ToList() });
-        return Result<Models.Platform>.Success(platform);
+        return await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            // Unique display name globally
+            if (store.Platforms.Any(s => string.Equals(s.DisplayName, command.DisplayName, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.Platform>.Failure($"Platform with display name '{command.DisplayName}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.Platform>.Success(platform);
+        }, (s, created) => s with { Platforms = s.Platforms.Append(created).ToList() });
     }
 
     public async Task<Result<Models.Platform>> UpdatePlatformAsync(UpdatePlatform command)
     {
         if (string.IsNullOrWhiteSpace(command.DisplayName))
             return Result<Models.Platform>.Failure("Platform display name cannot be empty.", ErrorType.Validation);
-
-        var store = await _fuseStore.GetAsync();
-        var existing = store.Platforms.FirstOrDefault(s => s.Id == command.Id);
-        if (existing is null)
-            return Result<Models.Platform>.Failure($"Platform with ID '{command.Id}' not found.", ErrorType.NotFound);
-
-        if (command.Kind != PlatformKind.Cluster && existing.Nodes is { Count: > 0 } && command.Nodes is null)
-            return Result<Models.Platform>.Failure("Remove all platform nodes before changing a cluster to another kind.", ErrorType.Validation);
 
         var nodeError = ValidateNodes(command.Kind, command.Nodes);
         if (nodeError is not null)
@@ -99,33 +90,35 @@ public class PlatformService : IPlatformService
                 return Result<Models.Platform>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        // Unique display name globally (excluding current platform)
-        if (store.Platforms.Any(s => s.Id != command.Id && string.Equals(s.DisplayName, command.DisplayName, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.Platform>.Failure($"Platform with display name '{command.DisplayName}' already exists.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            Platforms = s.Platforms.Select(x =>
+            var existing = store.Platforms.FirstOrDefault(s => s.Id == command.Id);
+            if (existing is null)
+                return Result<Models.Platform>.Failure($"Platform with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            if (command.Kind != PlatformKind.Cluster && existing.Nodes is { Count: > 0 } && command.Nodes is null)
+                return Result<Models.Platform>.Failure("Remove all platform nodes before changing a cluster to another kind.", ErrorType.Validation);
+
+            // Unique display name globally (excluding current platform)
+            if (store.Platforms.Any(s => s.Id != command.Id && string.Equals(s.DisplayName, command.DisplayName, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.Platform>.Failure($"Platform with display name '{command.DisplayName}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.Platform>.Success(existing with
             {
-                if (x.Id != command.Id) return x;
-                updated = x with
-                {
-                    DisplayName = command.DisplayName,
-                    DnsName = command.DnsName,
-                    Os = command.Os,
-                    Kind = command.Kind,
-                    IpAddresses = NormalizeAddresses(command.IpAddresses),
-                    Notes = command.Notes,
-                    TagIds = tagIds,
-                    UpdatedAt = DateTime.UtcNow,
-                    Nodes = MapNodes(command.Nodes, x.Nodes)
-                };
-                return updated;
-            }).ToList()
+                DisplayName = command.DisplayName,
+                DnsName = command.DnsName,
+                Os = command.Os,
+                Kind = command.Kind,
+                IpAddresses = NormalizeAddresses(command.IpAddresses),
+                Notes = command.Notes,
+                TagIds = tagIds,
+                UpdatedAt = DateTime.UtcNow,
+                Nodes = MapNodes(command.Nodes, existing.Nodes)
+            });
+        }, (s, saved) => s with
+        {
+            Platforms = s.Platforms.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-        return Result<Models.Platform>.Success(updated);
     }
 
     public async Task<Result> DeletePlatformAsync(DeletePlatform command)

@@ -1,12 +1,13 @@
-import { computed } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useFuseClient } from './useFuseClient'
 
-export function usePlatforms() {
+export function usePlatforms(enabled: MaybeRefOrGetter<boolean> = true) {
   const client = useFuseClient()
 
   const query = useQuery({
     queryKey: ['platforms'],
+    enabled: computed(() => toValue(enabled)),
     queryFn: () => client.platformAll()
   })
 

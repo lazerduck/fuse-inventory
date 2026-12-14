@@ -15,7 +15,8 @@ public record Application
     IReadOnlyList<ApplicationInstance> Instances,
     IReadOnlyList<ApplicationPipeline> Pipelines,
     DateTime CreatedAt,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    Guid Revision = default
 );
 
 public record ApplicationPipeline

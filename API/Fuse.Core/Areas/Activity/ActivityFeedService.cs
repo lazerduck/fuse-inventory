@@ -55,10 +55,8 @@ public sealed class ActivityFeedService : IActivityFeedService
             for (var i = 0; i < ordered.Count; i++)
             {
                 var version = ordered[i];
-                var hasPrevious = i + 1 < ordered.Count;
-
-                // A delete requires a previous version to restore. Other changes can always be reverted.
-                lookup[version.Id] = version.EntitySnapshot is not null || hasPrevious || version.InitialApplicationSnapshot is not null;
+                var previous = i + 1 < ordered.Count ? ordered[i + 1] : null;
+                lookup[version.Id] = version.TryGetUndoSnapshot(previous, out _);
             }
         }
 

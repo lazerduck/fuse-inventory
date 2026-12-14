@@ -579,6 +579,59 @@ public class SqlPermissionsCacheServiceTests
         Assert.Contains("Read permission", result.Overview.ErrorMessage);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task InventoryWarningSurvivesCachedReadsUntilRecovery(bool warm, bool reconfigured)
+    {
+        var now = DateTime.UtcNow;
+        var integration = new SqlIntegration(Guid.NewGuid(), "Reporting", Guid.NewGuid(),
+            "Server=test;", null, SqlPermissions.Read, now, now);
+        var store = NewStore(integrations: [integration]);
+        var inspector = new Mock<ISqlPermissionsInspector>();
+        var healthy = new SqlIntegrationPermissionsOverviewResponse(integration.Id, integration.Name, [],
+            [new SqlOrphanPrincipal("reporting", [])], new SqlPermissionsOverviewSummary(0, 0, 0, 0, 0, 1), null);
+        var offline = healthy with
+        {
+            OrphanPrincipals = [],
+            Summary = healthy.Summary with { OrphanPrincipalCount = 0 },
+            ErrorMessage = "SQL inventory unavailable."
+        };
+        var replies = inspector.SetupSequence(i => i.GetOverviewAsync(
+            It.IsAny<SqlIntegration>(), It.IsAny<Snapshot>(), It.IsAny<CancellationToken>()));
+        if (warm) replies.ReturnsAsync(healthy);
+        replies.ReturnsAsync(offline).ReturnsAsync(offline).ReturnsAsync(healthy);
+        var service = CreateService(store, inspector.Object);
+        var first = warm ? await service.RefreshIntegrationAsync(integration.Id) : null;
+        if (reconfigured)
+            await store.UpdateAsync(s => s with { SqlIntegrations = [integration with { UpdatedAt = now.AddMinutes(1) }] });
+
+        for (var i = 0; i < 2; i++)
+        {
+            var failed = await service.RefreshIntegrationAsync(integration.Id);
+            var cached = service.GetCachedOverview(integration.Id);
+            Assert.Contains("unavailable", failed!.Overview.ErrorMessage);
+            Assert.Equal(failed.Overview.ErrorMessage, cached!.Overview.ErrorMessage);
+            if (warm && !reconfigured)
+            {
+                Assert.Equal(first!.CachedAt, cached.CachedAt);
+                Assert.Equal("reporting", Assert.Single(cached.Overview.OrphanPrincipals).PrincipalName);
+                Assert.Contains("last verified", cached.Overview.ErrorMessage);
+            }
+            else
+            {
+                Assert.Empty(cached.Overview.OrphanPrincipals);
+                Assert.DoesNotContain("last verified", cached.Overview.ErrorMessage);
+            }
+        }
+
+        var recovered = await service.RefreshIntegrationAsync(integration.Id);
+        Assert.Null(recovered!.Overview.ErrorMessage);
+        Assert.Null(service.GetCachedOverview(integration.Id)!.Overview.ErrorMessage);
+        Assert.Single(recovered.Overview.OrphanPrincipals);
+    }
+
     [Fact]
     public async Task RefreshIntegrationAsync_DetectsOrphanPrincipals()
     {

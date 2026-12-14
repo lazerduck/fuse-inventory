@@ -36,7 +36,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 70px">
             Base URI:
           </q-item-section>
-          <q-item-section class="text-grey-9" style="word-break: break-word">
+          <q-item-section style="word-break: break-word">
             {{ instance.baseUri }}
           </q-item-section>
         </q-item>
@@ -44,7 +44,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 70px">
             Platform:
           </q-item-section>
-          <q-item-section class="text-grey-9">
+          <q-item-section>
             {{ platformName }}
           </q-item-section>
         </q-item>
@@ -52,7 +52,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 70px">
             Version:
           </q-item-section>
-          <q-item-section class="text-grey-9">
+          <q-item-section>
             v{{ instance.version }}
           </q-item-section>
         </q-item>

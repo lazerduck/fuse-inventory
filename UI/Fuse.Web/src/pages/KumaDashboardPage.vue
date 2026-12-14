@@ -7,27 +7,38 @@
       </div>
       <div class="row items-center q-gutter-sm">
         <q-chip v-if="isFetching" dense icon="sync" color="primary" text-color="white" label="Refreshing…" />
-        <q-btn aria-label="Refresh" flat round dense icon="refresh" :loading="isFetching" @click="() => void refetch()" />
+        <q-btn v-if="canRead" aria-label="Refresh" flat round dense icon="refresh" :loading="isFetching" @click="refetch()" />
       </div>
     </div>
 
-    <q-banner v-if="!fuseStore.hasPermission(Permission.ApplicationsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
+    <q-banner v-if="fuseStore.securityPosture === null || isLoading" role="status">
+      <q-spinner class="q-mr-sm" /> Loading monitored services…
+    </q-banner>
+    <q-banner v-else-if="!canRead" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view the health dashboard. Please log in with appropriate credentials.
     </q-banner>
 
-    <template v-if="fuseStore.hasPermission(Permission.ApplicationsRead)">
-      <q-banner v-if="!hasKumaIntegration" dense class="bg-blue-1 text-blue-9 q-mb-md" icon="info">
+    <template v-else>
+      <q-banner v-if="isError || partialFailure" role="alert" rounded class="bg-red-1 text-negative q-mb-md">
+        <template v-if="isError">Kuma dashboard data is unavailable. Try again to reload the inventory and its monitors.</template>
+        <template v-else>Some health results are unavailable. Affected services are shown as Unknown.</template>
+        <template #action>
+          <q-btn flat label="Retry" :loading="isFetching" @click="refetch()" />
+        </template>
+      </q-banner>
+
+      <q-banner v-if="unconfigured" dense class="bg-blue-1 text-blue-9 q-mb-md" icon="info">
         No Kuma integrations are configured. Add a Kuma integration to start monitoring services.
       </q-banner>
 
-      <template v-else>
+      <template v-else-if="!isError">
         <!-- Summary chips -->
         <div class="row q-gutter-sm q-mb-md">
           <q-chip icon="check_circle" color="positive" text-color="white" :label="`Up: ${statusCounts.up}`" />
           <q-chip icon="cancel" color="negative" text-color="white" :label="`Down: ${statusCounts.down}`" />
           <q-chip icon="pending" color="warning" text-color="white" :label="`Pending: ${statusCounts.pending}`" />
-          <q-chip icon="build" color="grey" text-color="white" :label="`Maintenance: ${statusCounts.maintenance}`" />
-          <q-chip icon="help" color="grey-5" text-color="white" :label="`Unknown: ${statusCounts.unknown}`" />
+          <q-chip icon="build" color="grey" text-color="dark" :label="`Maintenance: ${statusCounts.maintenance}`" />
+          <q-chip icon="help" color="grey-5" text-color="dark" :label="`Unknown: ${statusCounts.unknown}`" />
         </div>
 
         <!-- Filters -->
@@ -63,15 +74,11 @@
         </q-card>
 
         <!-- Service Cards -->
-        <q-inner-loading :showing="isLoading">
-          <q-spinner-gears size="50px" color="primary" />
-        </q-inner-loading>
-
-        <div v-if="!isLoading && services.length === 0" class="text-grey-7 q-pa-md">
+        <div v-if="services.length === 0" class="text-grey-7 q-pa-md">
           No monitored services found for the selected filters.
         </div>
 
-        <div v-if="!isLoading && services.length > 0" class="services-grid">
+        <div v-else class="services-grid">
           <q-card
             v-for="service in services"
             :key="`${service.applicationId}-${service.instanceId}`"
@@ -93,7 +100,7 @@
                 dense
                 :icon="statusIcon(service)"
                 :color="statusColor(service)"
-                text-color="white"
+                :text-color="statusColor(service).startsWith('grey') ? 'dark' : 'white'"
                 :label="statusLabel(service)"
                 class="q-ml-sm"
               />
@@ -103,6 +110,7 @@
               <div v-if="service.health?.lastChecked">
                 Last checked: {{ formatTime(service.health.lastChecked) }}
               </div>
+              <div v-else-if="service.unavailable">Unable to read status</div>
               <div v-else>Status not yet available</div>
               <div class="ellipsis text-grey-5 q-mt-xs">{{ service.healthUri }}</div>
             </q-card-section>
@@ -127,8 +135,9 @@ const router = useRouter()
 const route = useRoute()
 const fuseStore = useFuseStore()
 
-const environmentsStore = useEnvironments()
-const platformsStore = usePlatforms()
+const canRead = computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+const environmentsStore = useEnvironments(() => canRead.value && fuseStore.hasPermission(Permission.EnvironmentsRead))
+const platformsStore = usePlatforms(() => canRead.value && fuseStore.hasPermission(Permission.PlatformsRead))
 
 // URL-backed filter state
 const selectedEnvironments = ref<string[]>(
@@ -142,18 +151,16 @@ const selectedPlatforms = ref<string[]>(
 watch([selectedEnvironments, selectedPlatforms], ([envs, platforms]) => {
   void router.replace({
     query: {
-      ...(envs.length ? { environments: envs.join(',') } : {}),
-      ...(platforms.length ? { platforms: platforms.join(',') } : {})
+      ...(envs?.length ? { environments: envs.join(',') } : {}),
+      ...(platforms?.length ? { platforms: platforms.join(',') } : {})
     }
   })
 })
 
-const { data, isLoading, isFetching, refetch, hasKumaIntegration, statusCounts } = useKumaDashboard({
+const { services, isLoading, isFetching, isError, partialFailure, refetch, unconfigured, statusCounts } = useKumaDashboard({
   environmentIds: selectedEnvironments,
   platformIds: selectedPlatforms
 })
-
-const services = computed(() => data.value ?? [])
 
 const environmentLookup = environmentsStore.lookup
 const platformLookup = platformsStore.lookup
