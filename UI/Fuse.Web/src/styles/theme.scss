@@ -110,7 +110,8 @@ body { color: var(--fuse-text); }
 .body--dark .q-btn--outline.text-secondary {
   color: var(--fuse-text-muted) !important;
 }
-.q-item .q-item__label--caption { color: var(--fuse-text-muted); }
+.q-item .q-item__label--caption,
+.q-item .q-item__section--side { color: var(--fuse-text-muted); }
 .q-banner.bg-red-1.text-negative {
   background-color: var(--fuse-status-error-bg) !important;
   color: var(--fuse-text) !important;

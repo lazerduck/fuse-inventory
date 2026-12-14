@@ -26,8 +26,8 @@
           <q-chip icon="check_circle" color="positive" text-color="white" :label="`Up: ${statusCounts.up}`" />
           <q-chip icon="cancel" color="negative" text-color="white" :label="`Down: ${statusCounts.down}`" />
           <q-chip icon="pending" color="warning" text-color="white" :label="`Pending: ${statusCounts.pending}`" />
-          <q-chip icon="build" color="grey" text-color="white" :label="`Maintenance: ${statusCounts.maintenance}`" />
-          <q-chip icon="help" color="grey-5" text-color="white" :label="`Unknown: ${statusCounts.unknown}`" />
+          <q-chip icon="build" color="grey" text-color="dark" :label="`Maintenance: ${statusCounts.maintenance}`" />
+          <q-chip icon="help" color="grey-5" text-color="dark" :label="`Unknown: ${statusCounts.unknown}`" />
         </div>
 
         <!-- Filters -->
@@ -93,7 +93,7 @@
                 dense
                 :icon="statusIcon(service)"
                 :color="statusColor(service)"
-                text-color="white"
+                :text-color="statusColor(service).startsWith('grey') ? 'dark' : 'white'"
                 :label="statusLabel(service)"
                 class="q-ml-sm"
               />
