@@ -88,9 +88,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
         if (provider == HealthCheckProvider.None) return;
 
         var environments = snapshot.Environments.ToDictionary(x => x.Id, x => x.Name);
-        var targets = snapshot.Applications.SelectMany(app => app.Instances
-            .Where(instance => instance.HealthUri is not null)
-            .Select(instance => (App: app, Instance: instance))).ToList();
+        var targets = MonitoredTargets(snapshot).ToList();
         var ids = targets.Select(x => x.Instance.Id).ToHashSet();
         await _healthStore.RemoveOrphansAsync(ids, ct);
 
@@ -258,13 +256,41 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
         _ => "http-request"
     };
 
+    private static IEnumerable<(Models.Application App, ApplicationInstance Instance)> MonitoredTargets(Snapshot snapshot) =>
+        snapshot.Applications.SelectMany(app => app.Instances
+            .Where(instance => instance.HealthUri is not null)
+            .Select(instance => (app, instance)));
+
     public async Task<HealthOverview> GetOverviewAsync(CancellationToken ct = default)
     {
         var snapshot = await _store.GetAsync(ct);
         var provider = snapshot.AppSettings.HealthCheckProvider;
         var available = provider != HealthCheckProvider.Kuma || snapshot.KumaIntegrations.Count > 0;
-        var results = provider == HealthCheckProvider.None ? [] : await _healthStore.GetCurrentAsync(ct);
-        return new HealthOverview(provider, available, available ? null : "No Uptime Kuma integration is configured.",
+        if (provider == HealthCheckProvider.None || !available)
+            return new HealthOverview(provider, available, available ? null : "No Uptime Kuma integration is configured.", 0, 0, 0, []);
+
+        // A check can still be in flight when its provider or target changes. Only use
+        // observations for the current target, even if the instance ID was retained.
+        var current = (await _healthStore.GetCurrentAsync(ct)).ToDictionary(result => result.InstanceId);
+        var environments = snapshot.Environments.ToDictionary(env => env.Id, env => env.Name);
+        var results = new List<InstanceHealthResult>();
+        foreach (var (app, instance) in MonitoredTargets(snapshot))
+        {
+            var environment = environments.GetValueOrDefault(instance.EnvironmentId);
+            if (current.TryGetValue(instance.Id, out var result) &&
+                result.ApplicationId == app.Id && result.EnvironmentId == instance.EnvironmentId &&
+                result.Provider == provider && string.Equals(result.HealthUrl, instance.HealthUri!.ToString(), StringComparison.Ordinal))
+            {
+                results.Add(result with { ApplicationName = app.Name, EnvironmentName = environment });
+            }
+            else
+            {
+                // No check time exists yet. This placeholder is never persisted as a transition.
+                results.Add(BaseResult(app, instance, environment, provider, InstanceHealthState.Unknown, default, failure: "pending"));
+            }
+        }
+
+        return new HealthOverview(provider, available, null,
             results.Count(x => x.State == InstanceHealthState.Healthy), results.Count(x => x.State == InstanceHealthState.Unhealthy),
             results.Count(x => x.State == InstanceHealthState.Unknown), results);
     }

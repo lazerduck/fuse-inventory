@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Fuse.Core.Models;
 
 public enum InstanceHealthState { Unknown, Healthy, Unhealthy }
@@ -11,7 +13,7 @@ public sealed record InstanceHealthResult(
     string HealthUrl,
     HealthCheckProvider Provider,
     InstanceHealthState State,
-    DateTime CheckedAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTime CheckedAt,
     long? DurationMs = null,
     int? HttpStatusCode = null,
     string? FailureCategory = null,
