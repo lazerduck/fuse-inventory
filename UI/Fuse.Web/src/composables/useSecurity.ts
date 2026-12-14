@@ -1,3 +1,4 @@
+import { Permission } from 'permissions'
 import { useQuery } from '@tanstack/vue-query'
 import { useFuseClient } from './useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
@@ -13,7 +14,6 @@ export function useSecurities() {
   return useQuery({
     queryKey,
     queryFn: () => client.accountsAll(),
-    // Only fetch if user is logged in and is an admin
-    enabled: computed(() => fuseStore.isLoggedIn)
+    enabled: computed(() => fuseStore.hasPermission(Permission.UsersRead))
   })
 }

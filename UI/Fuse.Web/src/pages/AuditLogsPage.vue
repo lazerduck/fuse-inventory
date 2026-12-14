@@ -6,8 +6,9 @@
     </div>
 
     <!-- Access restriction banner -->
-    <q-banner v-if="!isAdmin" dense class="bg-orange-1 text-orange-9 q-mb-md" rounded>
-      You do not have permission to view audit logs. Please log in as an administrator.
+    <q-banner v-if="fuseStore.securityPosture === null" dense role="status">Checking access…</q-banner>
+    <q-banner v-else-if="!canReadAudit" dense class="bg-orange-1 text-orange-9 q-mb-md" rounded>
+      You do not have permission to view audit logs. Sign in with audit log access.
     </q-banner>
 
     <template v-else>
@@ -71,7 +72,7 @@
           :columns="columns"
           row-key="id"
           :loading="loading"
-          :pagination="qPagination"
+          v-model:pagination="qPagination"
           :rows-per-page-options="[10,25,50,100]"
           @request="onRequest"
           flat
@@ -114,7 +115,7 @@
 
 <script setup lang="ts">
 import { usePersistedFilter } from '../composables/usePersistedTableState'
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { useAuditLogs } from '../composables/useAuditLogs'
 import type { QTableProps } from 'quasar'
 import { useQuasar } from 'quasar'
@@ -122,7 +123,7 @@ import { useFuseStore } from '../stores/FuseStore'
 import { Permission } from 'permissions'
 
 const fuseStore = useFuseStore()
-const isAdmin = computed(() => fuseStore.hasPermission(Permission.AuditLogsView))
+const canReadAudit = computed(() => fuseStore.hasPermission(Permission.AuditLogsView))
 
 const { 
   logs,
@@ -150,11 +151,12 @@ const filters = ref({
 })
 usePersistedFilter('AuditLogsPage_filters', filters)
 
-onMounted(async () => {
-  if (!isAdmin.value) return
-  await Promise.all([loadActions(), loadAreas()])
-  await search()
-})
+watch(canReadAudit, allowed => {
+  if (!allowed) return
+  void loadActions()
+  void loadAreas()
+  search()
+}, { immediate: true })
 
 const actionOptions = computed(() => [
   { label: 'All Actions', value: null },
@@ -167,17 +169,7 @@ const areaOptions = computed(() => [
 ])
 
 function search() {
-  const query: any = {
-    page: 1,
-    pageSize: pageSize.value
-  }
-  if (filters.value.startTime) query.startTime = new Date(filters.value.startTime).toISOString()
-  if (filters.value.endTime) query.endTime = new Date(filters.value.endTime).toISOString()
-  if (filters.value.area) query.area = filters.value.area
-  if (filters.value.action) query.action = filters.value.action
-  if (filters.value.userName) query.userName = filters.value.userName
-  if (filters.value.searchText) query.searchText = filters.value.searchText
-  queryLogs(query)
+  if (canReadAudit.value) void queryLogs({ ...buildQuery(), page: 1 })
 }
 
 function clearFilters() {
@@ -211,7 +203,7 @@ watch([totalCount, currentPage, pageSize], () => {
 })
 
 async function onRequest(props: Parameters<NonNullable<QTableProps['onRequest']>>[0]) {
-  if (!isAdmin.value) return
+  if (!canReadAudit.value) return
   const { page, rowsPerPage } = props.pagination
   await queryLogs({ ...buildQuery(), page, pageSize: rowsPerPage })
 }

@@ -5,7 +5,7 @@
         <h1>Activities</h1>
         <p class="subtitle">Track recent inventory changes and revert where allowed.</p>
       </div>
-      <div class="row items-center q-gutter-sm">
+      <div v-if="canReadActivity" class="row items-center q-gutter-sm">
         <q-select
           v-model="pollIntervalSeconds"
           :options="pollingOptions"
@@ -20,7 +20,8 @@
       </div>
     </div>
 
-    <q-banner v-if="!canReadActivity" dense class="bg-orange-1 text-orange-9" rounded>
+    <q-banner v-if="fuseStore.securityPosture === null" dense role="status">Checking access…</q-banner>
+    <q-banner v-else-if="!canReadActivity" dense class="bg-orange-1 text-orange-9" rounded>
       You do not have permission to view activity events.
     </q-banner>
 
@@ -119,7 +120,7 @@
 
 <script setup lang="ts">
 import { usePersistedFilter } from '../composables/usePersistedTableState'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Notify, type QTableColumn, type QTableProps } from 'quasar'
 import ApplicationChangesDialog from '../components/activity/ApplicationChangesDialog.vue'
 import { type ActivityFeedItem, EntityType, SecurityPosture } from 'api/client'
@@ -195,29 +196,15 @@ watch([totalCount, currentPage, pageSize], () => {
   }
 })
 
+watch(canReadActivity, (allowed, _, onCleanup) => {
+  if (!allowed) return
+  void search()
+  restartPolling()
+  onCleanup(stopPolling)
+}, { immediate: true })
+
 watch(pollIntervalSeconds, () => {
-  restartPolling()
-})
-
-watch(canReadActivity, (canRead) => {
-  if (!canRead) {
-    stopPolling()
-    return
-  }
-  restartPolling()
-})
-
-onMounted(async () => {
-  if (!canReadActivity.value) {
-    return
-  }
-
-  await search()
-  restartPolling()
-})
-
-onBeforeUnmount(() => {
-  stopPolling()
+  if (canReadActivity.value) restartPolling()
 })
 
 async function search() {
@@ -300,7 +287,7 @@ function restartPolling() {
   stopPolling()
 
   pollTimer = window.setInterval(() => {
-    loadPage(currentPage.value, pageSize.value, true)
+    if (!loading.value) void loadPage(currentPage.value, pageSize.value, true)
   }, pollIntervalSeconds.value * 1000)
 }
 

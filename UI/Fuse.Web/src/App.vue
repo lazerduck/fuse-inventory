@@ -478,6 +478,10 @@ const editorRoutes = new Set(['applicationEdit', 'instanceEdit', 'accountEdit', 
   'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'])
 const pageKey = computed(() => {
   const name = String(route.name)
+  // These pages keep local entries and polling state that belong to one viewer.
+  if (['activities', 'auditLogs', 'systemLogs', 'home'].includes(name)) {
+    return JSON.stringify([name, fuseStore.currentUser?.id])
+  }
   // Provider pages own both their inspection state and request cancellation.
   // Dispose of both when switching connections, including browser Back and Forward.
   if (integrationProviders.some(provider => provider.route === name)) {
