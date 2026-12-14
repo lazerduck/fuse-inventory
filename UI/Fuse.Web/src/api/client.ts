@@ -5124,6 +5124,15 @@ export class FuseApiClient implements IFuseApiClient {
           result404,
         );
       });
+    } else if (status === 503) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "Service Unavailable",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
     } else if (status !== 200 && status !== 204) {
       return response.text().then((_responseText) => {
         return throwException(

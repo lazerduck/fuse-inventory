@@ -59,6 +59,32 @@ test('an unavailable Kuma provider cannot report a previous check as current', a
   await expect(page.getByText(item.applicationName)).toHaveCount(0);
 });
 
+test('a failed Kuma poll explains the outage while other readings stay visible', async ({ authenticatedPage: page }) => {
+  const other = { ...item, instanceId: randomUUID(), applicationName: 'Warehouse', state: 'Healthy' };
+  const missing = { ...item, state: 'Unknown', failureCategory: 'kuma-unavailable', checkedAt: undefined };
+  let failed = true;
+  await page.route(endpoint, route => route.fulfill({ json: {
+    ...overview, healthy: 1, unhealthy: failed ? 0 : 1, unknown: failed ? 1 : 0,
+    results: [failed ? missing : item, other],
+  } }));
+  await page.route(endpoint + '/instances/*/history', route => route.fulfill({ json: [] }));
+  await page.goto('/health');
+  const alert = page.getByRole('alert').filter({ hasText: 'Kuma metrics are unavailable' });
+  const row = page.locator('.q-expansion-item').filter({ hasText: item.applicationName });
+  await expect(alert).toBeVisible();
+  await expect(page.locator('.summary-card .text-h4')).toHaveText(['1', '0', '1', '2']);
+  await expect(page.locator('.q-expansion-item').filter({ hasText: 'Warehouse' })).toContainText('Healthy');
+  await row.getByRole('button', { name: /Parcel tracking.*Unknown.*No reading/ }).click();
+  await expect(row.getByText(/check the Kuma connection/i)).toBeVisible();
+  await expect(row.getByText(/exactly one Kuma monitor|kuma-unavailable/)).toHaveCount(0);
+
+  failed = false;
+  await page.getByRole('button', { name: 'Refresh service health' }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(row.getByText('Unhealthy', { exact: true })).toBeVisible();
+  await expect(row.getByText('No reading', { exact: true })).toHaveCount(0);
+});
+
 test('a missing Kuma match is unknown without a fabricated check time', async ({ authenticatedPage: page }) => {
   const missing = { ...item, state: 'Unknown', failureCategory: 'monitor-not-found', checkedAt: undefined };
   await page.route(endpoint, route => route.fulfill({ json: {

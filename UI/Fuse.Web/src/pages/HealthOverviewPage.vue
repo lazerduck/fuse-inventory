@@ -28,6 +28,11 @@
       </template>
     </q-banner>
 
+    <q-banner v-if="overview?.results?.some(row => row.failureCategory === 'kuma-unavailable')"
+      role="alert" class="unavailable q-mb-md" rounded>
+      Kuma metrics are unavailable for some services. Affected services show Unknown until the next successful check.
+    </q-banner>
+
     <div v-if="overview" class="summary-grid q-mb-lg">
       <q-card v-for="item in summaries" :key="item.label" flat bordered class="summary-card">
         <q-card-section><div :class="`text-${item.color} text-h4`">{{ item.value }}</div><div class="fuse-text-muted">{{ item.label }}</div></q-card-section>
@@ -63,6 +68,9 @@
           <q-card flat class="details-panel">
             <q-card-section>
               <div v-if="result.failureCategory === 'pending'" class="fuse-text-muted">Waiting for the first check of this endpoint.</div>
+              <div v-else-if="result.failureCategory === 'kuma-unavailable'" class="fuse-text-muted">
+                Fuse could not read metrics. Check the Kuma connection for this environment.
+              </div>
               <div v-else-if="result.failureCategory === 'monitor-not-found'" class="fuse-text-muted">
                 Check that exactly one Kuma monitor matches this URL in this environment.
               </div>
@@ -82,7 +90,7 @@
               </q-banner>
               <q-timeline v-else-if="histories[result.instanceId!]?.length" color="primary" layout="dense">
                 <q-timeline-entry v-for="event in histories[result.instanceId!]" :key="event.id" :title="`${event.previousState} → ${event.state}`" :subtitle="formatDate(event.checkedAt)" :color="stateColor(event.state)">
-                  <div v-if="event.failureCategory || event.httpStatusCode">{{ event.failureCategory || `HTTP ${event.httpStatusCode}` }}</div>
+                  <div v-if="event.failureCategory || event.httpStatusCode">{{ failureLabel(event.failureCategory) || `HTTP ${event.httpStatusCode}` }}</div>
                   <pre v-if="event.responseSummary" class="response">{{ event.responseSummary }}</pre>
                 </q-timeline-entry>
               </q-timeline>
@@ -154,8 +162,15 @@ function stateColor(state?: InstanceHealthState) { return state === InstanceHeal
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
 function formatDate(value?: Date) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(value) : 'Pending' }
 
+function failureLabel(category?: string) {
+  if (category === 'kuma-unavailable') return 'Kuma metrics unavailable'
+  if (category === 'monitor-not-found') return 'No matching Kuma monitor'
+  return category
+}
+
 function observationTime(result: InstanceHealthResult) {
-  return result.failureCategory === 'monitor-not-found' ? 'No reading' : formatDate(result.checkedAt)
+  if (result.failureCategory === 'monitor-not-found' || result.failureCategory === 'kuma-unavailable') return 'No reading'
+  return formatDate(result.checkedAt)
 }
 
 // Quasar builds the accessible expand/collapse name from label, even when

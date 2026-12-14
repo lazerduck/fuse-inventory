@@ -24,8 +24,7 @@ public class HttpKumaIntegrationValidator(IHttpClientFactory httpClientFactory) 
             using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
             while (await reader.ReadLineAsync(timeout.Token) is { } line)
             {
-                if (line.StartsWith("# TYPE monitor_status gauge", StringComparison.Ordinal) ||
-                    line.StartsWith("monitor_status{", StringComparison.Ordinal))
+                if (KumaMetricsRequest.IsMonitorMetric(line))
                     return true;
             }
             return false;

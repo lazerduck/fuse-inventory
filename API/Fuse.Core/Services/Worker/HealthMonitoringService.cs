@@ -115,7 +115,12 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
     private InstanceHealthResult CheckKuma(Models.Application app, ApplicationInstance instance, string? environment)
     {
-        var status = _kuma.GetHealthStatus(instance.HealthUri!.ToString(), instance.EnvironmentId);
+        var lookup = _kuma.LookupMonitor(instance.HealthUri!.ToString(), instance.EnvironmentId);
+        if (lookup.FeedUnavailable)
+            return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, InstanceHealthState.Unknown,
+                default, failure: "kuma-unavailable");
+
+        var status = lookup.Status;
         var stale = status is not null && DateTime.UtcNow - status.LastChecked > TimeSpan.FromMinutes(2.5);
         var state = stale ? InstanceHealthState.Unknown : status?.Status switch
         {

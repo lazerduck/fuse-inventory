@@ -46,6 +46,85 @@ public sealed class KumaEnvironmentTests
         }
     }
 
+    private sealed class OutageMetrics(string failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var host = request.RequestUri!.Host;
+            if (host == "broken.test")
+            {
+                if (failure == "network") throw new HttpRequestException("Connection refused");
+                if (failure == "http") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                var type = failure == "html" ? "text/html" : "text/plain";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>Sign in</html>", System.Text.Encoding.UTF8, type)
+                });
+            }
+
+            var body = host == "empty.test"
+                ? "# TYPE monitor_status gauge\n"
+                : $"monitor_status{{monitor_name=\"Working\",monitor_url=\"{Target}\"}} 1\n";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    [Theory]
+    [InlineData("network")]
+    [InlineData("http")]
+    [InlineData("html")]
+    [InlineData("unexpected content")]
+    public async Task Overview_FailedFeedIsDistinctFromAMissingMonitor(string failure)
+    {
+        var broken = Instance(Guid.NewGuid());
+        var empty = Instance(Guid.NewGuid());
+        var working = Instance(Guid.NewGuid());
+        var unassigned = Instance(Guid.NewGuid());
+        var shared = Instance(Guid.NewGuid());
+        var unavailable = Connection("broken", broken.EnvironmentId, shared.EnvironmentId);
+        var store = new InMemoryFuseStore();
+        await store.UpdateAsync(s => s with
+        {
+            Applications = [App(broken, empty, working, unassigned, shared)],
+            AppSettings = new AppSettings(HealthCheckProvider: HealthCheckProvider.Kuma),
+            KumaIntegrations = [unavailable, Connection("empty", empty.EnvironmentId), Connection("working", working.EnvironmentId, shared.EnvironmentId)]
+        });
+
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient("kuma-metrics")).Returns(() => new HttpClient(new OutageMetrics(failure)));
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var kuma = new KumaMetricsService(NullLogger<KumaMetricsService>.Instance, factory.Object, store, cache);
+        using var worker = Health(store, Mock.Of<IHealthMonitoringStore>(), kuma);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await kuma.StartAsync(deadline.Token);
+        try
+        {
+            while (kuma.GetHealthStatus(Target.ToString(), working.EnvironmentId) is null)
+                await Task.Delay(25, deadline.Token);
+            var rows = (await worker.GetOverviewAsync()).Results.ToDictionary(x => x.InstanceId);
+            Assert.Equal(InstanceHealthState.Healthy, rows[working.Id].State);
+            Assert.Equal(InstanceHealthState.Healthy, rows[shared.Id].State);
+            Assert.Null(rows[shared.Id].FailureCategory);
+            Assert.Equal("monitor-not-found", rows[empty.Id].FailureCategory);
+            Assert.Equal("monitor-not-found", rows[unassigned.Id].FailureCategory);
+            Assert.Equal(InstanceHealthState.Unknown, rows[broken.Id].State);
+            Assert.Equal(default, rows[broken.Id].CheckedAt);
+            Assert.Equal("kuma-unavailable", rows[broken.Id].FailureCategory);
+
+            // An old failure must not follow a connection that was just edited.
+            await store.UpdateAsync(s => s with
+            {
+                KumaIntegrations = [unavailable with { UpdatedAt = Now.AddMinutes(1) }]
+            });
+            var changed = (await worker.GetOverviewAsync()).Results.Single(r => r.InstanceId == broken.Id);
+            Assert.NotEqual("kuma-unavailable", changed.FailureCategory);
+        }
+        finally
+        {
+            await kuma.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task SameUrl_UsesOnlyTheAssignedMonitorForStorageAndOverview()
     {

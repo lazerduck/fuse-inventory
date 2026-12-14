@@ -5,6 +5,10 @@ namespace Fuse.Core.Areas.KumaIntegration;
 
 internal static class KumaMetricsRequest
 {
+    public static bool IsMonitorMetric(string line) =>
+        line.StartsWith("# TYPE monitor_status gauge", StringComparison.Ordinal) ||
+        line.StartsWith("monitor_status{", StringComparison.Ordinal);
+
     public static HttpRequestMessage Create(Uri baseUri, string apiKey)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "/metrics"));

@@ -222,6 +222,7 @@ namespace Fuse.API.Controllers
         [RequirePermissionKey(ApplicationPermissions.ReadKey)]
         [ProducesResponseType(200, Type = typeof(HealthStatusResponse))]
         [ProducesResponseType(404)]
+        [ProducesResponseType(503)]
         public async Task<ActionResult<HealthStatusResponse>> GetInstanceHealth([FromRoute] Guid appId, [FromRoute] Guid instanceId)
         {
             var app = await _appService.GetApplicationByIdAsync(appId);
@@ -235,11 +236,13 @@ namespace Fuse.API.Controllers
             if (instance.HealthUri is null)
                 return NotFound(new { error = "Instance does not have a health check URL configured." });
 
-            var healthStatus = _healthService.GetHealthStatus(instance.HealthUri.ToString(), instance.EnvironmentId);
-            if (healthStatus is null)
+            var lookup = _healthService.LookupMonitor(instance.HealthUri.ToString(), instance.EnvironmentId);
+            if (lookup.FeedUnavailable)
+                return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, detail: "Uptime Kuma metrics are unavailable.");
+            if (lookup.Status is null)
                 return NotFound(new { error = "No health check data available for this instance." });
 
-            return Ok(healthStatus);
+            return Ok(lookup.Status);
         }
 
         [HttpGet("{appId}/instances/{instanceId}/api-key")]
