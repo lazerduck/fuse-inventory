@@ -1,34 +1,40 @@
-using System.Net.Http.Headers;
-using Fuse.Core.Interfaces;
-
 namespace Fuse.Core.Areas.KumaIntegration;
 
-public class HttpKumaIntegrationValidator : IKumaIntegrationValidator
+public class HttpKumaIntegrationValidator(IHttpClientFactory httpClientFactory) : IKumaIntegrationValidator
 {
-    private readonly IHttpClientFactory _httpClientFactory;
-    private const string TestEndpoint = "/api/status"; // typical uptime-kuma endpoint
-
-    public HttpKumaIntegrationValidator(IHttpClientFactory httpClientFactory)
-    {
-        _httpClientFactory = httpClientFactory;
-    }
-
     public async Task<bool> ValidateAsync(Uri baseUri, string apiKey, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(apiKey) || !baseUri.IsAbsoluteUri ||
+            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
+            return false;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            if (string.IsNullOrWhiteSpace(apiKey)) return false;
-            if (!baseUri.IsAbsoluteUri) return false;
+            using var client = httpClientFactory.CreateClient("kuma-validator");
+            using var request = KumaMetricsRequest.Create(baseUri, apiKey);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode ||
+                string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+                return false;
 
-            var client = _httpClientFactory.CreateClient("kuma-validator");
-            client.BaseAddress = baseUri;
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            client.Timeout = TimeSpan.FromSeconds(5);
-
-            using var resp = await client.GetAsync(TestEndpoint, ct);
-            return resp.IsSuccessStatusCode;
+            // A login page can return 200. An empty installation can still expose
+            // the metric definition before it has any monitor samples.
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+            while (await reader.ReadLineAsync(timeout.Token) is { } line)
+            {
+                if (line.StartsWith("# TYPE monitor_status gauge", StringComparison.Ordinal) ||
+                    line.StartsWith("monitor_status{", StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
         }
-        catch
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             return false;
         }

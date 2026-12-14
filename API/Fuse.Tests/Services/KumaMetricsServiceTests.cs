@@ -55,27 +55,6 @@ public class KumaMetricsServiceTests
     }
 
     [Fact]
-    public void GetHealthStatus_NormalizedUrls_ReturnsMatchingStatus()
-    {
-        // Arrange
-        var store = NewStore();
-        var mockHttpClientFactory = new Mock<IHttpClientFactory>();
-        var mockLogger = new Mock<ILogger<KumaMetricsService>>();
-        var memoryCache = new MemoryCache(new MemoryCacheOptions());
-        var service = new KumaMetricsService(mockLogger.Object, mockHttpClientFactory.Object, store, memoryCache);
-
-        // Act & Assert - URLs should be normalized (lowercase, no trailing slash)
-        // Both should return null initially since cache is empty
-        var result1 = service.GetHealthStatus("http://example.com/health");
-        var result2 = service.GetHealthStatus("http://example.com/health/");
-        var result3 = service.GetHealthStatus("HTTP://EXAMPLE.COM/HEALTH");
-
-        Assert.Null(result1);
-        Assert.Null(result2);
-        Assert.Null(result3);
-    }
-
-    [Fact]
     public async Task ParseMetricsResponse_ValidPrometheusFormat_ParsesCorrectly()
     {
         // Arrange
@@ -98,6 +77,9 @@ public class KumaMetricsServiceTests
 # TYPE monitor_status gauge
 monitor_status{monitor_id=""1"",monitor_name=""fuse"",monitor_type=""http"",monitor_url=""http://fuse.ubuntu.lan"",monitor_hostname=""null"",monitor_port=""null""} 1
 monitor_status{monitor_id=""2"",monitor_name=""api"",monitor_type=""http"",monitor_url=""http://api.example.com/health"",monitor_hostname=""null"",monitor_port=""null""} 0
+monitor_status{monitor_name=""other"",monitor_url=""http://api.example.com/Health""} 1
+monitor_status{monitor_name=""lower"",monitor_url=""http://api.example.com/health?svc=abc""} 0
+monitor_status{monitor_name=""upper"",monitor_url=""http://api.example.com/health?svc=ABC""} 1
 ";
 
         var mockHttpMessageHandler = new Mock<HttpMessageHandler>();
@@ -144,5 +126,12 @@ monitor_status{monitor_id=""2"",monitor_name=""api"",monitor_type=""http"",monit
         Assert.NotNull(healthStatus2);
         Assert.Equal(MonitorStatus.Down, healthStatus2.Status);
         Assert.Equal("api", healthStatus2.MonitorName);
+        Assert.Same(healthStatus1, service.GetHealthStatus("HTTP://FUSE.UBUNTU.LAN:80/"));
+        Assert.Same(healthStatus2, service.GetHealthStatus("HTTP://API.EXAMPLE.COM:80/health#client"));
+        Assert.Equal("other", service.GetHealthStatus("http://api.example.com/Health")?.MonitorName);
+        Assert.Null(service.GetHealthStatus("http://api.example.com/HEALTH"));
+        Assert.Null(service.GetHealthStatus("http://api.example.com/health/"));
+        Assert.Equal(MonitorStatus.Down, service.GetHealthStatus("http://api.example.com/health?svc=abc")?.Status);
+        Assert.Equal(MonitorStatus.Up, service.GetHealthStatus("http://api.example.com/health?svc=ABC")?.Status);
     }
 }

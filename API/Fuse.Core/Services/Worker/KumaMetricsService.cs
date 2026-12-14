@@ -33,11 +33,10 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
 
     public HealthStatusResponse? GetHealthStatus(string monitorUrl)
     {
-        if (string.IsNullOrWhiteSpace(monitorUrl))
+        var normalizedUrl = NormalizeUrl(monitorUrl);
+        if (normalizedUrl is null)
             return null;
 
-        // Normalize URL for comparison (remove trailing slashes, etc.)
-        var normalizedUrl = NormalizeUrl(monitorUrl);
         _cache.TryGetValue(GetHealthKey(normalizedUrl), out HealthStatusResponse? status);
         return status;
     }
@@ -99,25 +98,15 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
 
     private async Task FetchMetricsForIntegrationAsync(Uri baseUri, string apiKey, CancellationToken ct)
     {
-        var client = _httpClientFactory.CreateClient("kuma-metrics");
-        
+        using var client = _httpClientFactory.CreateClient("kuma-metrics");
         try
         {
-            var metricsUrl = new Uri(baseUri, "/metrics");
-            var request = new HttpRequestMessage(HttpMethod.Get, metricsUrl);
-            
-            // Add HTTP Basic Auth if API key is provided
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                var authValue = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($":{apiKey}"));
-                request.Headers.Add("Authorization", $"Basic {authValue}");
-            }
-
+            using var request = KumaMetricsRequest.Create(baseUri, apiKey);
             using var response = await client.SendAsync(request, ct);
             
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("Failed to fetch metrics from {Uri}: {StatusCode}", metricsUrl, response.StatusCode);
+                _logger.LogWarning("Failed to fetch metrics from {Uri}: {StatusCode}", request.RequestUri, response.StatusCode);
                 return;
             }
 
@@ -156,6 +145,8 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
                 var monitorUrl = urlMatch.Groups[1].Value;
                 var monitorName = nameMatch.Groups[1].Value;
                 var normalizedUrl = NormalizeUrl(monitorUrl);
+                if (normalizedUrl is null)
+                    continue;
                 
                 var status = statusValue switch
                 {
@@ -184,13 +175,15 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
         }
     }
 
-    private static string NormalizeUrl(string url)
+    private static string? NormalizeUrl(string url)
     {
-        if (string.IsNullOrWhiteSpace(url))
-            return string.Empty;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return null;
 
-        // Remove trailing slashes and normalize to lowercase for consistent comparison
-        return url.TrimEnd('/').ToLowerInvariant();
+        // HTTP normalises scheme, host and default port. Path and query are
+        // case-sensitive and the fragment is never sent to the server.
+        return uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
     }
 
     private static string GetHealthKey(string normalizedUrl) => $"kuma:health:{normalizedUrl}";
