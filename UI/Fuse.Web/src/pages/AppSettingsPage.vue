@@ -97,7 +97,7 @@
             :options="healthProviderOptions"
             emit-value map-options dense outlined
             :disable="!canEdit"
-            style="min-width: 190px"
+            style="min-width: min(190px, 100%)"
             aria-label="Health-check provider"
           />
         </div>
@@ -201,7 +201,7 @@
             :options="logLevelOptions"
             emit-value map-options dense outlined
             :disable="!canEdit"
-            style="min-width: 190px"
+            style="min-width: min(190px, 100%)"
             aria-label="Technical logging minimum level"
             @update:model-value="saveLoggingState"
           />
@@ -237,7 +237,7 @@
             dense outlined
             :disable="!canEdit"
             placeholder="Security, HealthCheck"
-            style="min-width: 260px"
+            style="min-width: min(260px, 100%)"
             aria-label="Technical logging excluded areas"
             @blur="saveLoggingExcludeAreas"
             @keyup.enter="saveLoggingExcludeAreas"
@@ -435,9 +435,9 @@ const canEdit = computed(() => fuseStore.hasPermission('appsettings:update'))
 <style scoped>
 @import '../styles/pages.css';
 
-.settings-content { margin-top: .5rem; }
+.settings-content { margin-top: .5rem; container-type: inline-size; }
 .settings-card-section { padding: 0 2rem; }
-.settings-section { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; column-gap: 3rem; padding: 1.75rem 0; }
+.settings-section { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); column-gap: 3rem; padding: 1.75rem 0; }
 .section-heading h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
 .section-heading p { margin: .35rem 0 0; color: var(--fuse-text-muted); font-size: .82rem; line-height: 1.45; }
 .setting-row { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 2rem; min-height: 64px; padding: .4rem 0; }
@@ -452,9 +452,10 @@ const canEdit = computed(() => fuseStore.hasPermission('appsettings:update'))
 .retention-control { display: flex; flex: 0 0 190px; flex-direction: column; align-items: flex-start; gap: .5rem; }
 .retention-input { width: 190px; flex: none; }
 
-@media (max-width: 700px) {
-  .settings-section { grid-template-columns: 1fr; row-gap: 1rem; }
-  .setting-row { grid-column: 1; }
+@container (max-width: 800px) {
+  .settings-section { grid-template-columns: minmax(0, 1fr); row-gap: 1rem; }
+  .setting-row { grid-column: 1; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; }
+  .setting-row > .q-field { flex: 1 1 100%; }
   .entra-controls { grid-column: 1; }
   .entra-controls .setting-row { align-items: flex-start; flex-direction: column; gap: .75rem; }
   .entra-controls .setting-row > div { flex-basis: auto; }

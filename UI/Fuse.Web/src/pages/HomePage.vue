@@ -412,7 +412,9 @@ h2 { font-size: 1.15rem; margin: 0; font-weight: 600; }
 .summary-label { font-weight: 500; }
 .summary-detail { color: var(--fuse-text-muted); font-size: .75rem; line-height: 1.5; margin-top: 4px; }
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 1rem; align-items: start; }
-.attention-card, .activity-card, .explore-section { border-radius: 5px; }
+.attention-card, .activity-card, .explore-section { min-width: 0; border-radius: 5px; }
+.attention-card, .activity-card { overflow-wrap: anywhere; }
+.card-heading > div { min-width: 0; }
 .card-heading { padding: 1rem; }
 .card-heading > .q-btn, .card-heading > .q-chip { flex-shrink: 0; }
 .empty-panel { min-height: 130px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: .6rem; color: var(--fuse-text-muted); }

@@ -71,7 +71,7 @@
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :breakpoint="900" bordered class="app-nav">
+    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :behavior="drawerBehavior" bordered class="app-nav">
       <q-scroll-area class="fit">
         <q-list padding class="nav-list">
           <q-item clickable v-ripple :to="{ name: 'home' }" exact-active-class="nav-active"
@@ -368,7 +368,7 @@
       v-model="cheatSheetDialog"
       side="right"
       :width="400"
-      :breakpoint="900"
+      :behavior="drawerBehavior"
       :class="$q.dark.isActive ? 'bg-dark text-white' : 'bg-white text-dark'"
       bordered
     >
@@ -471,6 +471,8 @@ import { useFuseClient } from './composables/useFuseClient'
 
 const leftDrawerOpen = ref(false)
 const quasar = useQuasar()
+// A dialog locks body scrolling, during which QDrawer skips layout width changes.
+const drawerBehavior = computed(() => quasar.screen.width <= 900 ? 'mobile' : 'desktop')
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()

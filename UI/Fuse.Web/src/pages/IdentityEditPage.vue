@@ -14,7 +14,7 @@
           color="secondary"
           icon="content_copy"
           label="Clone across environments"
-          @click="openCloneDialog"
+          @click="isCloneDialogOpen = true"
         />
         <q-btn
           outline color="primary"
@@ -141,53 +141,13 @@
       </q-card>
     </q-dialog>
 
-    <!-- Clone Dialog -->
-    <q-dialog v-model="isCloneDialogOpen" persistent>
-      <q-card style="min-width: 480px">
-        <q-card-section class="dialog-header">
-          <div class="text-h6">Clone across environments</div>
-          <q-btn aria-label="Close dialog" flat round dense icon="close" @click="isCloneDialogOpen = false" />
-        </q-card-section>
-        <q-separator />
-        <q-card-section>
-          <div v-if="isCloneTargetsLoading" class="row items-center justify-center q-pa-md">
-            <q-spinner color="primary" size="2em" />
-          </div>
-          <div v-else-if="cloneTargets.length === 0" class="text-grey-6 q-pa-sm">
-            No other environments found for this identity's application.
-          </div>
-          <div v-else>
-            <p class="q-mb-sm text-body2">Select the environments to clone this identity into:</p>
-            <q-list>
-              <q-item v-for="target in cloneTargets" :key="target.id" tag="label" dense>
-                <q-item-section side>
-                  <q-checkbox v-model="selectedCloneTargetIds" :val="target.id!" />
-                </q-item-section>
-                <q-item-section>
-                  <q-item-label>{{ target.label }}</q-item-label>
-                  <q-item-label caption>{{ target.environmentName }}</q-item-label>
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </div>
-        </q-card-section>
-        <q-separator />
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" @click="isCloneDialogOpen = false" />
-          <q-btn
-            color="primary"
-            label="Clone"
-            :loading="isCloning"
-            :disable="selectedCloneTargetIds.length === 0"
-            @click="handleClone"
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <CloneAcrossEnvironmentsDialog v-if="identityId" v-model="isCloneDialogOpen"
+      kind="identity" :id="identityId" :saving="isCloning" @clone="handleClone" />
   </div>
 </template>
 
 <script setup lang="ts">
+import CloneAcrossEnvironmentsDialog from '../components/CloneAcrossEnvironmentsDialog.vue'
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { useSaveShortcut } from '../composables/useSaveShortcut'
@@ -211,7 +171,6 @@ import {
   CreateApplicationDependency,
   UpdateApplicationDependency,
   DependencyAuthKind,
-  CloneTarget,
   CloneIdentity,
   EntityType
 } from 'api/client'
@@ -635,9 +594,6 @@ useSaveShortcut(editorRoot, () => handleSave(false), canSave)
 
 // Clone across environments
 const isCloneDialogOpen = ref(false)
-const selectedCloneTargetIds = ref<string[]>([])
-const cloneTargets = ref<CloneTarget[]>([])
-const isCloneTargetsLoading = ref(false)
 
 const cloneMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: CloneIdentity }) =>
@@ -654,24 +610,10 @@ const cloneMutation = useMutation({
 
 const isCloning = computed(() => cloneMutation.isPending.value)
 
-async function openCloneDialog() {
-  if (!identityId.value) return
-  isCloneDialogOpen.value = true
-  selectedCloneTargetIds.value = []
-  isCloneTargetsLoading.value = true
-  try {
-    cloneTargets.value = await client.identityCloneTargets(identityId.value)
-  } catch {
-    cloneTargets.value = []
-  } finally {
-    isCloneTargetsLoading.value = false
-  }
-}
-
-function handleClone() {
-  if (!identityId.value || selectedCloneTargetIds.value.length === 0) return
+function handleClone(targetIds: string[]) {
+  if (!identityId.value || targetIds.length === 0) return
   const payload = Object.assign(new CloneIdentity(), {
-    targetOwnerInstanceIds: [...selectedCloneTargetIds.value]
+    targetOwnerInstanceIds: targetIds
   })
   cloneMutation.mutate({ id: identityId.value, payload })
 }

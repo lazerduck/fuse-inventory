@@ -49,8 +49,8 @@
             <template #body-cell-status="props">
               <q-td :props="props">
                 <q-icon
-                  :name="props.row.success ? 'check_circle' : (props.row.errorMessage?.includes('skipped') ? 'warning' : 'error')"
-                  :color="props.row.success ? 'positive' : (props.row.errorMessage?.includes('skipped') ? 'orange' : 'negative')"
+                  :name="props.row.success ? 'check_circle' : (isSkipped(props.row) ? 'warning' : 'error')"
+                  :color="props.row.success ? 'positive' : (isSkipped(props.row) ? 'orange' : 'negative')"
                   size="sm"
                 />
               </q-td>
@@ -58,9 +58,8 @@
             <template #body-cell-message="props">
               <q-td :props="props">
                 <span v-if="props.row.success" class="text-positive">Success</span>
-                <span v-else :class="props.row.errorMessage?.includes('skipped') ? 'text-orange' : 'text-negative'">
-                  {{ props.row.errorMessage ?? 'Failed' }}
-                </span>
+                <span v-else-if="isSkipped(props.row)">Skipped — {{ props.row.errorMessage || 'No changes planned' }}</span>
+                <span v-else class="text-negative">{{ props.row.errorMessage ?? 'Failed' }}</span>
               </q-td>
             </template>
           </q-table>
@@ -82,6 +81,10 @@
 import { computed } from 'vue'
 import type { QTableColumn } from 'quasar'
 import type { BulkResolveAccountResult, BulkResolveResponse } from 'api/client'
+
+function isSkipped(row: BulkResolveAccountResult) {
+  return row.operationType === 'Skip' || row.errorMessage?.startsWith('Account skipped:')
+}
 
 interface Props {
   modelValue: boolean

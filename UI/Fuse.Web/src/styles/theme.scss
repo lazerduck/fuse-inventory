@@ -128,3 +128,13 @@ a:focus-visible, button:focus-visible, [tabindex="0"]:focus-visible { outline: 2
 @media (prefers-reduced-motion: reduce) {
   .q-layout, .q-page-container { transition: none; }
 }
+
+// Quasar reserves an inset around non-maximized dialogs. Fixed desktop minimums
+// (including inline styles) must yield to the remaining space on small screens.
+@media (max-width: 959px) {
+  .q-dialog__inner--minimized > .q-card {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow-wrap: anywhere;
+  }
+}

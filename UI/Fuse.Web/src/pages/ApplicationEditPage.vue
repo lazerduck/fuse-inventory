@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <q-btn aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
-        <div style="display: inline-block">
+        <div class="application-title">
           <h1>{{ applicationName }}</h1>
           <p class="subtitle">Edit application details, instances, and pipelines.</p>
         </div>
@@ -683,6 +683,8 @@ async function handleDeleteRisk(riskId: string) {
 
 <style scoped>
 @import '../styles/pages.css';
+
+.application-title { display: inline-block; max-width: 100%; }
 
 .form-dialog {
   min-width: 500px;
