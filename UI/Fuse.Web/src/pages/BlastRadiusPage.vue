@@ -75,8 +75,22 @@
       </q-card-section>
     </q-card>
 
-    <!-- Empty / prompt state -->
-    <q-card v-if="!selectedId" class="content-card">
+    <q-banner v-if="invalidSelection" class="bg-orange-1 text-dark" role="alert">
+      This resource link is invalid. Select a resource to check its impact.
+    </q-banner>
+    <q-banner v-else-if="unavailable.length" class="bg-orange-1 text-dark" role="alert">
+      Impact unavailable. Could not load {{ unavailable.map(source => source.label).join(', ') }}.
+      <template #action>
+        <q-btn flat label="Retry" :loading="isLoadingAny" @click="retryInventory" />
+      </template>
+    </q-banner>
+    <q-banner v-else-if="selectedId && isLoadingAny" role="status">
+      <q-spinner class="q-mr-sm" /> Checking dependencies…
+    </q-banner>
+    <q-banner v-else-if="selectedId && !selectedResource" class="bg-orange-1 text-dark" role="alert">
+      {{ selectedKindLabel }} not found. Select a different resource to check its impact.
+    </q-banner>
+    <q-card v-else-if="!selectedId" class="content-card">
       <q-card-section class="flex flex-center column q-pa-xl text-center">
         <q-icon name="crisis_alert" size="96px" color="grey-4" />
         <div class="text-h6 text-grey-6 q-mt-lg">Select a resource above to analyse its blast radius</div>
@@ -195,7 +209,7 @@
             <q-icon name="warning" color="warning" size="1.6rem" class="q-mr-sm" />
             <div>
               <div class="text-subtitle1 text-weight-medium">Indirectly Affected</div>
-              <div class="text-caption text-grey-7">These instances depend on directly affected applications.</div>
+              <div class="text-caption text-grey-7">These instances depend on affected applications or hosted data stores.</div>
             </div>
           </div>
           <q-badge color="warning" rounded>
@@ -242,8 +256,8 @@
         </q-card-section>
       </q-card>
     </template>
-    <IntegrationFindings v-if="selectedId && (selectedKind==='DataStore' || selectedKind==='MessageBroker')" :target-id="selectedId" />
-    <IntegrationFindings v-if="selectedId && selectedKind==='Application'" :instance-id="selectedId" />
+    <IntegrationFindings v-if="blastRadius && selectedId && (selectedKind==='DataStore' || selectedKind==='MessageBroker')" :target-id="selectedId" />
+    <IntegrationFindings v-if="blastRadius && selectedId && selectedKind==='Application'" :instance-id="selectedId" />
   </div>
 </template>
 
@@ -257,30 +271,38 @@ import { useDataStores } from '../composables/useDataStores'
 import { useExternalResources } from '../composables/useExternalResources'
 import { useMessageBrokers } from '../composables/useMessageBrokers'
 import { useEnvironments } from '../composables/useEnvironments'
-import type { Application, ApplicationInstance } from 'api/client'
+import { calculateBlastRadius, type ResourceKind } from '../utils/blastRadius'
 
 const route = useRoute()
 
 // ── Data queries ─────────────────────────────────────────────────────────────
-const { data: applicationsData, isLoading: appsLoading } = useApplications()
-const { data: platformsData, isLoading: platformsLoading } = usePlatforms()
-const { data: dataStoresData, isLoading: dataStoresLoading } = useDataStores()
-const { data: externalResourcesData, isLoading: externalsLoading } = useExternalResources()
-const { data: messageBrokersData, isLoading: brokersLoading } = useMessageBrokers()
-const environmentsStore = useEnvironments()
-const envLookup = environmentsStore.lookup
+const inventory = {
+  Application: { label: 'applications', query: useApplications() },
+  Platform: { label: 'platforms', query: usePlatforms() },
+  DataStore: { label: 'data stores', query: useDataStores() },
+  External: { label: 'external resources', query: useExternalResources() },
+  MessageBroker: { label: 'message brokers', query: useMessageBrokers() }
+}
+const envLookup = useEnvironments().lookup
 
-const isLoadingAny = computed(
-  () =>
-    appsLoading.value ||
-    platformsLoading.value ||
-    dataStoresLoading.value ||
-    externalsLoading.value ||
-    brokersLoading.value
+// All traversals need applications. A platform also needs the stores it hosts.
+// An unrelated inventory failure should not hide a complete result.
+const required = computed(() => {
+  const kind = selectedKind.value
+  const kinds = new Set<ResourceKind>(['Application'])
+  if (kind) kinds.add(kind)
+  if (kind === 'Platform') kinds.add('DataStore')
+  return Array.from(kinds, key => inventory[key])
+})
+const isLoadingAny = computed(() =>
+  required.value.some(({ query }) => query.isPending.value || query.isFetching.value)
 )
-
-// ── Kind selector ─────────────────────────────────────────────────────────────
-type ResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker' | 'Platform'
+const unavailable = computed(() => required.value.filter(({ query }) =>
+  query.isError.value || (!query.isPending.value && !Array.isArray(query.data.value))
+))
+function retryInventory() {
+  for (const { query } of unavailable.value) void query.refetch()
+}
 
 interface KindOption {
   label: string
@@ -306,7 +328,9 @@ const selectedKindIcon = computed(
   () => kindOptions.find((o) => o.value === selectedKind.value)?.icon ?? 'help'
 )
 
+const invalidSelection = ref(false)
 function selectKind(kind: ResourceKind) {
+  invalidSelection.value = false
   if (selectedKind.value !== kind) {
     selectedKind.value = kind
     selectedId.value = null
@@ -335,7 +359,7 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
   switch (selectedKind.value) {
     case 'Application': {
       const opts: ResourceOption[] = []
-      for (const app of applicationsData.value ?? []) {
+      for (const app of inventory.Application.query.data.value ?? []) {
         for (const inst of app.instances ?? []) {
           if (!inst.id) continue
           opts.push({
@@ -348,7 +372,7 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
       return opts.sort((a, b) => a.label.localeCompare(b.label))
     }
     case 'DataStore':
-      return (dataStoresData.value ?? [])
+      return (inventory.DataStore.query.data.value ?? [])
         .filter((d) => !!d.id)
         .map((d) => ({
           label: d.name ?? d.id!,
@@ -358,13 +382,13 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
         .sort((a, b) => a.label.localeCompare(b.label))
 
     case 'External':
-      return (externalResourcesData.value ?? [])
+      return (inventory.External.query.data.value ?? [])
         .filter((e) => !!e.id)
         .map((e) => ({ label: e.name ?? e.id!, value: e.id! }))
         .sort((a, b) => a.label.localeCompare(b.label))
 
     case 'MessageBroker':
-      return (messageBrokersData.value ?? [])
+      return (inventory.MessageBroker.query.data.value ?? [])
         .filter((b) => !!b.id)
         .map((b) => ({
           label: b.name ?? b.id!,
@@ -374,7 +398,7 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
         .sort((a, b) => a.label.localeCompare(b.label))
 
     case 'Platform':
-      return (platformsData.value ?? [])
+      return (inventory.Platform.query.data.value ?? [])
         .filter((p) => !!p.id)
         .map((p) => ({
           label: p.displayName ?? p.dnsName ?? p.id!,
@@ -399,187 +423,28 @@ const filteredResourceOptions = computed<ResourceOption[]>(() => {
 
 // ── Pre-selection from query params ──────────────────────────────────────────
 watch(
-  () => [route.query.kind, route.query.id, isLoadingAny.value] as const,
-  ([kind, id, loading]) => {
-    if (loading) return
-    if (kind && id) {
-      const validKind = kindOptions.find((o) => o.value === kind)?.value
-      if (validKind) {
-        selectedKind.value = validKind
-        selectedId.value = id as string
-      }
-    }
+  () => [route.query.kind, route.query.id] as const,
+  ([kind, id]) => {
+    selectedKind.value = kindOptions.find(option => option.value === kind)?.value ?? null
+    selectedId.value = selectedKind.value && typeof id === 'string' ? id : null
+    invalidSelection.value = !!(kind || id) && !selectedKind.value
+    resourceFilterQuery.value = ''
   },
   { immediate: true }
 )
 
-// ── Blast radius calculation ──────────────────────────────────────────────────
-interface AffectedItem {
-  instanceId: string
-  appId: string
-  appName: string
-  envName: string
-  reasons: string[]
-}
-
-interface BlastRadiusResult {
-  failedResourceName: string
-  directlyAffected: AffectedItem[]
-  indirectlyAffected: AffectedItem[]
-  total: number
-}
-
-const blastRadius = computed<BlastRadiusResult | null>(() => {
-  if (!selectedId.value || !selectedKind.value) return null
-  if (isLoadingAny.value) return null
-
-  const allApps = applicationsData.value ?? []
-  const allPlatforms = platformsData.value ?? []
-  const allDataStores = dataStoresData.value ?? []
-  const allExternals = externalResourcesData.value ?? []
-  const allBrokers = messageBrokersData.value ?? []
-
-  // ── Resolve failed resource name ────────────────────────────────────────
-  let failedResourceName = selectedId.value
-  switch (selectedKind.value) {
-    case 'Application': {
-      for (const app of allApps) {
-        const inst = app.instances?.find((i) => i.id === selectedId.value)
-        if (inst) {
-          failedResourceName = `${app.name} — ${envLookup.value[inst.environmentId ?? ''] ?? '?'}`
-          break
-        }
-      }
-      break
-    }
-    case 'DataStore':
-      failedResourceName =
-        allDataStores.find((d) => d.id === selectedId.value)?.name ?? selectedId.value
-      break
-    case 'External':
-      failedResourceName =
-        allExternals.find((e) => e.id === selectedId.value)?.name ?? selectedId.value
-      break
-    case 'MessageBroker':
-      failedResourceName =
-        allBrokers.find((b) => b.id === selectedId.value)?.name ?? selectedId.value
-      break
-    case 'Platform': {
-      const p = allPlatforms.find((pl) => pl.id === selectedId.value)
-      failedResourceName = p?.displayName ?? p?.dnsName ?? selectedId.value
-      break
-    }
-  }
-
-  // ── Build instance lookup ──────────────────────────────────────────────
-  type InstanceLookupEntry = { app: Application; instance: ApplicationInstance }
-  const instanceLookup = new Map<string, InstanceLookupEntry>()
-  for (const app of allApps) {
-    for (const inst of app.instances ?? []) {
-      if (inst.id) instanceLookup.set(inst.id, { app, instance: inst })
-    }
-  }
-
-  // ── Find directly affected ─────────────────────────────────────────────
-  const directlyAffectedIds = new Set<string>()
-  const directReasons = new Map<string, string[]>()
-
-  function addDirectReason(instId: string, reason: string) {
-    directlyAffectedIds.add(instId)
-    const list = directReasons.get(instId) ?? []
-    if (!list.includes(reason)) list.push(reason)
-    directReasons.set(instId, list)
-  }
-
-  if (selectedKind.value === 'Platform') {
-    const platName = failedResourceName
-    for (const app of allApps) {
-      for (const inst of app.instances ?? []) {
-        if (inst.id && inst.platformId === selectedId.value) {
-          addDirectReason(inst.id, `Hosted on platform "${platName}"`)
-        }
-      }
-    }
-  } else {
-    for (const app of allApps) {
-      for (const inst of app.instances ?? []) {
-        if (!inst.id) continue
-        for (const dep of inst.dependencies ?? []) {
-          if (dep.targetKind === selectedKind.value && dep.targetId === selectedId.value) {
-            addDirectReason(inst.id, `Relies on ${failedResourceName}`)
-          }
-        }
-      }
-    }
-  }
-
-  // ── Build reverse instance-to-instance dependency map ─────────────────
-  // Maps targetInstanceId -> list of instanceIds that depend on it
-  const reverseInstDeps = new Map<string, string[]>()
-  for (const app of allApps) {
-    for (const inst of app.instances ?? []) {
-      if (!inst.id) continue
-      for (const dep of inst.dependencies ?? []) {
-        if (dep.targetKind === 'Application' && dep.targetId) {
-          const list = reverseInstDeps.get(dep.targetId) ?? []
-          if (!list.includes(inst.id)) list.push(inst.id)
-          reverseInstDeps.set(dep.targetId, list)
-        }
-      }
-    }
-  }
-
-  // ── BFS for indirectly affected ────────────────────────────────────────
-  const indirectlyAffectedIds = new Set<string>()
-  const indirectReasons = new Map<string, string[]>()
-  const visited = new Set<string>(directlyAffectedIds)
-  const queue = [...directlyAffectedIds]
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!
-    const currentInfo = instanceLookup.get(currentId)
-    if (!currentInfo) continue
-
-    const currentLabel = `${currentInfo.app.name} — ${envLookup.value[currentInfo.instance.environmentId ?? ''] ?? '?'}`
-
-    for (const dependentInstId of reverseInstDeps.get(currentId) ?? []) {
-      if (!visited.has(dependentInstId)) {
-        visited.add(dependentInstId)
-        indirectlyAffectedIds.add(dependentInstId)
-        const list = indirectReasons.get(dependentInstId) ?? []
-        list.push(`Relies on ${currentLabel}, which is affected`)
-        indirectReasons.set(dependentInstId, list)
-        queue.push(dependentInstId)
-      }
-    }
-  }
-
-  // ── Build result ───────────────────────────────────────────────────────
-  function buildItems(ids: Set<string>, reasons: Map<string, string[]>): AffectedItem[] {
-    const items: AffectedItem[] = []
-    for (const instId of ids) {
-      const info = instanceLookup.get(instId)
-      if (!info) continue
-      items.push({
-        instanceId: instId,
-        appId: info.app.id ?? '',
-        appName: info.app.name ?? instId,
-        envName: envLookup.value[info.instance.environmentId ?? ''] ?? '—',
-        reasons: reasons.get(instId) ?? []
-      })
-    }
-    return items.sort((a, b) => a.appName.localeCompare(b.appName))
-  }
-
-  const directlyAffected = buildItems(directlyAffectedIds, directReasons)
-  const indirectlyAffected = buildItems(indirectlyAffectedIds, indirectReasons)
-
-  return {
-    failedResourceName,
-    directlyAffected,
-    indirectlyAffected,
-    total: directlyAffectedIds.size + indirectlyAffectedIds.size
-  }
+const selectedResource = computed(() => allResourceOptions.value.find(option => option.value === selectedId.value))
+const blastRadius = computed(() => {
+  const resource = selectedResource.value
+  const kind = selectedKind.value
+  if (!kind || !resource || isLoadingAny.value || unavailable.value.length) return null
+  const name = kind === 'Application' ? resource.label + ' — ' + (resource.caption ?? '?') : resource.label
+  return calculateBlastRadius(
+    { kind, id: resource.value, name },
+    inventory.Application.query.data.value ?? [],
+    inventory.DataStore.query.data.value ?? [],
+    envLookup.value
+  )
 })
 </script>
 
