@@ -52,6 +52,7 @@
         <ApplicationDetailsForm
           ref="detailsForm"
           :initial-value="application"
+          :tag-names="tagLookup"
           :loading="updateApplicationMutation.isPending.value"
           :disabled="!!applicationError || !fuseStore.hasPermission(Permission.ApplicationsUpdate)"
           @cancel="navigateBack"

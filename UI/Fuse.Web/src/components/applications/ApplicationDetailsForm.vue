@@ -91,7 +91,6 @@ import SaveStatus from '../shared/SaveStatus.vue'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import type { QForm } from 'quasar'
 import type { Application } from 'api/client'
-import { useTags } from '../../composables/useTags'
 import TagSelect from '../tags/TagSelect.vue'
 import { APPLICATION_ICON_OPTIONS, DEFAULT_APPLICATION_ICON } from '../../constants/applicationIcons'
 
@@ -109,6 +108,7 @@ interface ApplicationFormModel {
 
 interface Props {
   initialValue?: Partial<Application> | null
+  tagNames?: Record<string, string>
   loading?: boolean
   showDelete?: boolean
   disabled?: boolean
@@ -172,9 +172,8 @@ const labels = {
   icon: 'Icon', tagIds: 'Tags', description: 'Description', notes: 'Notes'
 }
 const keys = Object.keys(labels) as (keyof ApplicationFormModel)[]
-const { lookup: tagNames } = useTags()
 function display(value: string | string[]) {
-  return (Array.isArray(value) ? value.map(id => tagNames.value[id] ?? id).join(', ') : value) || '(empty)'
+  return (Array.isArray(value) ? value.map(id => props.tagNames?.[id] ?? id).join(', ') : value) || '(empty)'
 }
 const changes = computed(() => {
   const original = fields(baseline.value)
