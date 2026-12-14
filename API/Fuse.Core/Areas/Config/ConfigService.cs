@@ -46,6 +46,7 @@ public class ConfigService : IConfigService
     private static readonly ISerializer YamlSerializer = new SerializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
         .WithTypeConverter(new UriConverter())
+        .DisableAliases()
         .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
         .Build();
 
@@ -408,23 +409,39 @@ public class ConfigService : IConfigService
                 return new Uri(scalar.Value, UriKind.RelativeOrAbsolute);
             }
 
-            // Older Fuse YAML exposed the entire System.Uri object, including
-            // computed fields. Only the original URL is needed for a restore.
-            var legacy = (LegacyUri?)rootDeserializer(typeof(LegacyUri));
-            var value = legacy?.OriginalString ?? legacy?.AbsoluteUri;
-            if (string.IsNullOrWhiteSpace(value))
-                throw new YamlException("Expected a URI string or an exported URI with originalString.");
-            return new Uri(value, UriKind.RelativeOrAbsolute);
+            // Older exports serialized the entire System.Uri. YamlDotNet sometimes
+            // aliased both string representations back to the enclosing mapping.
+            // Ignore those self-references and read the original escaped components.
+            parser.Consume<MappingStart>();
+            var fields = new Dictionary<string, string>();
+            while (!parser.TryConsume<MappingEnd>(out _))
+            {
+                var key = parser.Consume<Scalar>().Value;
+                if (parser.TryConsume<Scalar>(out var field))
+                    fields[key] = field.Value;
+                else
+                    parser.SkipThisAndNestedEvents();
+            }
+
+            var original = fields.GetValueOrDefault("originalString") ?? fields.GetValueOrDefault("absoluteUri");
+            if (!string.IsNullOrWhiteSpace(original))
+                return new Uri(original, UriKind.RelativeOrAbsolute);
+
+            if (fields.TryGetValue("scheme", out var scheme) &&
+                fields.TryGetValue("authority", out var authority) &&
+                fields.TryGetValue("pathAndQuery", out var pathAndQuery))
+            {
+                var user = fields.GetValueOrDefault("userInfo");
+                var prefix = string.IsNullOrEmpty(user) ? "" : $"{user}@";
+                var fragment = fields.GetValueOrDefault("fragment");
+                return new Uri($"{scheme}://{prefix}{authority}{pathAndQuery}{fragment}", UriKind.Absolute);
+            }
+
+            throw new YamlException("Expected a URI string or an exported URI with complete URL components.");
         }
 
         public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer) =>
             serializer(((Uri)value!).OriginalString);
-
-        private sealed class LegacyUri
-        {
-            public string? OriginalString { get; set; }
-            public string? AbsoluteUri { get; set; }
-        }
     }
 
     // YamlDotNet selects the sequence deserializer before asking the object

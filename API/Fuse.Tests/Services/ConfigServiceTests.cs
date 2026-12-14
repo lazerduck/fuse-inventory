@@ -385,6 +385,34 @@ tags:
     }
 
     [Fact]
+    public async Task ImportAsync_ReconstructsSelfReferencingUrlsInLegacyYaml()
+    {
+        var store = NewStoreWith();
+        await CreateService(store).ImportAsync("""
+            applications:
+            - id: 00000000-0000-0000-0000-000000000001
+              name: Warehouse
+              repositoryUri: &o0
+                absoluteUri: *o0
+                authority: example.test:8080
+                pathAndQuery: /Health?mode=A%20B
+                scheme: http
+                fragment: '#Tab'
+                originalString: *o0
+              pipelines: &o1 []
+              instances: []
+            - id: 00000000-0000-0000-0000-000000000002
+              name: Returns
+              pipelines: *o1
+              instances: []
+            """, ConfigFormat.Yaml);
+
+        var applications = store.Current!.Applications;
+        Assert.Equal("http://example.test:8080/Health?mode=A%20B#Tab", applications[0].RepositoryUri?.OriginalString);
+        Assert.Empty(applications[1].Pipelines);
+    }
+
+    [Fact]
     public async Task ImportAsync_InvalidJson_ThrowsException()
     {
         var store = NewStoreWith();
