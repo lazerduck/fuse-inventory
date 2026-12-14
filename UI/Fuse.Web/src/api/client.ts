@@ -27220,6 +27220,7 @@ export class Application implements IApplication {
   pipelines?: ApplicationPipeline[] | undefined;
   createdAt?: Date;
   updatedAt?: Date;
+  revision?: string;
 
   constructor(data?: IApplication) {
     if (data) {
@@ -27261,6 +27262,7 @@ export class Application implements IApplication {
       this.updatedAt = _data["updatedAt"]
         ? new Date(_data["updatedAt"].toString())
         : (undefined as any);
+      this.revision = _data["revision"];
     }
   }
 
@@ -27302,6 +27304,7 @@ export class Application implements IApplication {
     data["updatedAt"] = this.updatedAt
       ? this.updatedAt.toISOString()
       : (undefined as any);
+    data["revision"] = this.revision;
     return data;
   }
 }
@@ -27321,6 +27324,7 @@ export interface IApplication {
   pipelines?: ApplicationPipeline[] | undefined;
   createdAt?: Date;
   updatedAt?: Date;
+  revision?: string;
 }
 
 export class ApplicationChange implements IApplicationChange {
@@ -42378,6 +42382,7 @@ export class UpdateApplication implements IUpdateApplication {
   repositoryUri?: string | undefined;
   icon?: string | undefined;
   tagIds?: string[] | undefined;
+  expectedRevision?: string | undefined;
 
   constructor(data?: IUpdateApplication) {
     if (data) {
@@ -42403,6 +42408,7 @@ export class UpdateApplication implements IUpdateApplication {
         this.tagIds = [] as any;
         for (let item of _data["tagIds"]) this.tagIds!.push(item);
       }
+      this.expectedRevision = _data["expectedRevision"];
     }
   }
 
@@ -42428,6 +42434,7 @@ export class UpdateApplication implements IUpdateApplication {
       data["tagIds"] = [];
       for (let item of this.tagIds) data["tagIds"].push(item);
     }
+    data["expectedRevision"] = this.expectedRevision;
     return data;
   }
 }
@@ -42443,6 +42450,7 @@ export interface IUpdateApplication {
   repositoryUri?: string | undefined;
   icon?: string | undefined;
   tagIds?: string[] | undefined;
+  expectedRevision?: string | undefined;
 }
 
 export class UpdateApplicationDependency implements IUpdateApplicationDependency {

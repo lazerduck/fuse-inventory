@@ -121,3 +121,54 @@ test('instance API keys offer only vaults and save the selected reference', asyn
   await page.getByLabel('App Configuration Integration', { exact: true }).click();
   await expect(page.getByRole('option')).toHaveText(['Legacy configuration', 'Named configuration']);
 });
+
+test('a stale application draft can be compared, merged and saved again', async ({ authenticatedPage: page, adminApi }) => {
+  const name = 'Review-' + randomUUID().slice(0, 8);
+  const response = await adminApi.post('/api/application', { data: { name, owner: 'Operations', version: '1.0' } });
+  expect(response.ok()).toBeTruthy();
+  const app = await response.json();
+  const path = '/api/application/' + app.id;
+  const version = page.getByLabel('Version', { exact: true });
+  const owner = page.getByLabel('Owner', { exact: true });
+  async function save(status: number) {
+    const written = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(app.id));
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await written).status()).toBe(status);
+  }
+  try {
+    await page.goto('/applications/' + app.id);
+    await expect(owner).toHaveValue('Operations');
+    await version.fill('1.1');
+    expect((await adminApi.put(path, { data: { ...app, owner: 'Finance' } })).ok()).toBeTruthy();
+    await save(409);
+    await expect(page.getByText(/Saved as Finance/)).toBeVisible();
+    await expect(version).toHaveValue('1.1');
+    expect(await (await adminApi.get(path)).json()).toMatchObject({ owner: 'Finance', version: '1.0' });
+
+    await page.getByRole('button', { name: 'Keep my edits' }).click();
+    await expect(owner).toHaveValue('Finance');
+    await expect(version).toHaveValue('1.1');
+    await save(200);
+    await version.fill('1.2');
+    await save(200);
+    const saved = await (await adminApi.get(path)).json();
+    expect(saved).toMatchObject({ owner: 'Finance', version: '1.2' });
+
+    await owner.fill('Purchasing');
+    expect((await adminApi.put(path, { data: { ...saved, owner: 'Logistics' } })).ok()).toBeTruthy();
+    await save(409);
+    await expect(page.getByText(/Saved as Logistics/)).toBeVisible();
+    await expect(page.getByText(/Your edit is Purchasing/)).toBeVisible();
+    await page.getByRole('button', { name: 'Discard my edits' }).click();
+    await expect(owner).toHaveValue('Logistics');
+    await expect(version).toHaveValue('1.2');
+  } finally {
+    await adminApi.delete(path);
+  }
+});
+
+test('a missing application cannot be edited', async ({ authenticatedPage: page }) => {
+  await page.goto('/applications/' + randomUUID());
+  await expect(page.getByText('Application not found', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+});

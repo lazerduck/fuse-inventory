@@ -36,7 +36,7 @@
       {{ applicationError }}
     </q-banner>
 
-    <q-tabs v-model="activeTab" class="text-primary q-mb-md" align="left" narrow-indicator>
+    <q-tabs v-if="application" v-model="activeTab" class="text-primary q-mb-md" align="left" narrow-indicator>
       <q-tab name="details" label="Details" />
       <q-tab v-if="fuseStore.hasPermission('integrationreviews:read')" name="integration-reviews" label="Integration findings" />
       <q-tab name="instances" label="Instances" />
@@ -46,7 +46,7 @@
       <q-tab name="history" label="History" />
     </q-tabs>
 
-    <q-tab-panels keep-alive v-model="activeTab" animated class="application-tab-panels">
+    <q-tab-panels v-if="application" :key="applicationId" keep-alive v-model="activeTab" animated class="application-tab-panels">
       <q-tab-panel name="integration-reviews"><IntegrationFindings :application-id="applicationId" /></q-tab-panel>
       <q-tab-panel name="details" class="q-pa-none">
         <ApplicationDetailsForm
@@ -256,6 +256,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import type { QTableColumn } from 'quasar'
 import {
+  ApiException,
+  type Application,
   ApplicationInstance,
   ApplicationPipeline,
   CreateApplicationInstance,
@@ -415,13 +417,18 @@ const closeAfterSave = ref(false)
 
 const updateApplicationMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: UpdateApplication }) => client.applicationPUT(id, payload),
-  onSuccess: () => {
+  onSuccess: (saved) => {
+    queryClient.setQueryData<Application[]>(['applications'], apps => apps?.map(app => app.id === saved.id ? saved : app))
     queryClient.invalidateQueries({ queryKey: ['applications'] })
-    detailsForm.value?.markSaved()
+    if (saved.id !== applicationId.value) return
+    detailsForm.value?.markSaved(saved)
     Notify.create({ type: 'positive', message: 'Application updated' })
     if (closeAfterSave.value) navigateBack()
   },
   onError: (error) => {
+    if (error instanceof ApiException && error.status === 409) {
+      queryClient.invalidateQueries({ queryKey: ['applications'] })
+    }
     Notify.create({ type: 'negative', message: getErrorMessage(error, 'Unable to update application') })
   }
 })
@@ -439,6 +446,7 @@ const deleteApplicationMutation = useMutation({
 })
 
 function handleSubmitApplication(model: {
+  expectedRevision?: string
   name: string
   version: string
   description: string
@@ -453,6 +461,7 @@ function handleSubmitApplication(model: {
   closeAfterSave.value = close
   if (!application.value?.id) return
   const payload = Object.assign(new UpdateApplication(), {
+    expectedRevision: model.expectedRevision,
     name: model.name || undefined,
     version: model.version || undefined,
     description: model.description || undefined,

@@ -64,6 +64,51 @@ public class ApplicationServiceTests
     }
 
     [Fact]
+    public async Task UpdateApplication_StaleDraftPreservesWinnerAndDoesNotLogSuccess()
+    {
+        var now = DateTime.UtcNow;
+        var original = new Application(Guid.NewGuid(), "Payments", "1.0", null, "Operations",
+            null, null, null, null, [], [], [], now, now);
+        var store = NewStore(apps: [original]);
+        var audit = new FakeAuditService();
+        var service = new ApplicationService(store, new FakeTagService(store), audit,
+            new FakeEnvironmentService(store), new FakeCurrentUser());
+        var edit = new UpdateApplication(original.Id, original.Name, "1.0", null, "Finance",
+            null, null, null, ExpectedRevision: original.Revision);
+
+        var winner = await service.UpdateApplicationAsync(edit);
+        Assert.True(winner.IsSuccess);
+        Assert.NotEqual(original.Revision, winner.Value!.Revision);
+
+        var stale = await service.UpdateApplicationAsync(edit with { Owner = "Operations", Version = "1.1" });
+        Assert.Equal(ErrorType.Conflict, stale.ErrorType);
+        Assert.Equal(winner.Value, Assert.Single(store.Current!.Applications));
+        Assert.Single(audit.Logs);
+
+        var retry = await service.UpdateApplicationAsync(edit with { Version = "1.1", ExpectedRevision = winner.Value.Revision });
+        Assert.True(retry.IsSuccess);
+        Assert.Equal("Finance", retry.Value!.Owner);
+        Assert.Equal("1.1", retry.Value.Version);
+        Assert.NotEqual(winner.Value.Revision, retry.Value.Revision);
+    }
+
+    [Fact]
+    public async Task UpdateApplication_LegacyWriteAlsoInvalidatesAnOpenDraft()
+    {
+        var store = NewStore();
+        var service = new ApplicationService(store, new FakeTagService(store), new FakeAuditService(),
+            new FakeEnvironmentService(store), new FakeCurrentUser());
+        var original = (await service.CreateApplicationAsync(new CreateApplication(
+            "Payments", "1.0", null, null, null, null, null))).Value!;
+        var edit = new UpdateApplication(original.Id, original.Name, "1.1", null, null, null, null, null);
+
+        Assert.True((await service.UpdateApplicationAsync(edit)).IsSuccess);
+        var stale = await service.UpdateApplicationAsync(edit with { Version = "1.2", ExpectedRevision = original.Revision });
+        Assert.Equal(ErrorType.Conflict, stale.ErrorType);
+        Assert.Equal("1.1", Assert.Single(store.Current!.Applications).Version);
+    }
+
+    [Fact]
     public async Task UpdateApplication_Success_UpdatesFields()
     {
         var app = new Application(Guid.NewGuid(), "App", null, null, null, null, null, null, null, new HashSet<Guid>(), Array.Empty<ApplicationInstance>(), Array.Empty<ApplicationPipeline>(), DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(-1));
