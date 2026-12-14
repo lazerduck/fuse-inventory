@@ -107,7 +107,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
     private InstanceHealthResult CheckKuma(Models.Application app, ApplicationInstance instance, string? environment)
     {
-        var status = _kuma.GetHealthStatus(instance.HealthUri!.ToString());
+        var status = _kuma.GetHealthStatus(instance.HealthUri!.ToString(), instance.EnvironmentId);
         var stale = status is not null && DateTime.UtcNow - status.LastChecked > TimeSpan.FromMinutes(2.5);
         var state = stale ? InstanceHealthState.Unknown : status?.Status switch
         {
@@ -115,7 +115,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
             MonitorStatus.Down => InstanceHealthState.Unhealthy,
             _ => InstanceHealthState.Unknown
         };
-        return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, state, status?.LastChecked ?? DateTime.UtcNow,
+        return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, state, status?.LastChecked ?? default,
             failure: status is null ? "monitor-not-found" : stale ? "stale" : null, monitor: status?.MonitorName);
     }
 
@@ -271,13 +271,21 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
         // A check can still be in flight when its provider or target changes. Only use
         // observations for the current target, even if the instance ID was retained.
-        var current = (await _healthStore.GetCurrentAsync(ct)).ToDictionary(result => result.InstanceId);
+        // Kuma already keeps a current observation cache. Reading a persisted
+        // result here could show a different connection's status after reconfiguration.
+        var current = provider == HealthCheckProvider.Kuma
+            ? null
+            : (await _healthStore.GetCurrentAsync(ct)).ToDictionary(result => result.InstanceId);
         var environments = snapshot.Environments.ToDictionary(env => env.Id, env => env.Name);
         var results = new List<InstanceHealthResult>();
         foreach (var (app, instance) in MonitoredTargets(snapshot))
         {
             var environment = environments.GetValueOrDefault(instance.EnvironmentId);
-            if (current.TryGetValue(instance.Id, out var result) &&
+            if (provider == HealthCheckProvider.Kuma)
+            {
+                results.Add(CheckKuma(app, instance, environment));
+            }
+            else if (current is not null && current.TryGetValue(instance.Id, out var result) &&
                 result.ApplicationId == app.Id && result.EnvironmentId == instance.EnvironmentId &&
                 result.Provider == provider && string.Equals(result.HealthUrl, instance.HealthUri!.ToString(), StringComparison.Ordinal))
             {

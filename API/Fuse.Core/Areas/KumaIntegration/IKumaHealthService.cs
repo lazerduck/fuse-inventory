@@ -5,7 +5,7 @@ namespace Fuse.Core.Areas.KumaIntegration;
 public interface IKumaHealthService
 {
     /// <summary>
-    /// Gets the cached health status for a given monitor URL.
+    /// Gets a unique cached monitor assigned to the given environment.
     /// </summary>
-    HealthStatusResponse? GetHealthStatus(string monitorUrl);
+    HealthStatusResponse? GetHealthStatus(string monitorUrl, Guid environmentId);
 }

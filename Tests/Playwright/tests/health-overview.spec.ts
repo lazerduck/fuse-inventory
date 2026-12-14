@@ -59,6 +59,22 @@ test('an unavailable Kuma provider cannot report a previous check as current', a
   await expect(page.getByText(item.applicationName)).toHaveCount(0);
 });
 
+test('a missing Kuma match is unknown without a fabricated check time', async ({ authenticatedPage: page }) => {
+  const missing = { ...item, state: 'Unknown', failureCategory: 'monitor-not-found', checkedAt: undefined };
+  await page.route(endpoint, route => route.fulfill({ json: {
+    ...overview, unhealthy: 0, unknown: 1, results: [missing],
+  } }));
+  await page.route(endpoint + '/instances/*/history', route => route.fulfill({ json: [] }));
+  await page.goto('/health');
+  const row = page.locator('.q-expansion-item').filter({ hasText: item.applicationName });
+  await expect(row.getByText('Unknown', { exact: true })).toBeVisible();
+  await expect(row.getByText('No reading', { exact: true })).toBeVisible();
+  await expect(row.getByText('Pending', { exact: true })).toHaveCount(0);
+  await row.getByRole('button', { name: /Parcel tracking.*Unknown.*No reading/ }).click();
+  await expect(row.getByText(/exactly one Kuma monitor/)).toBeVisible();
+  await expect(row.getByText('monitor-not-found')).toHaveCount(0);
+});
+
 test('Service Health distinguishes a pending check from a failure and updates the expanded row', async ({ authenticatedPage: page }) => {
   const pending = { ...item, state: 'Unknown', failureCategory: 'pending', checkedAt: undefined };
   await page.route(endpoint, route => route.fulfill({ json: {

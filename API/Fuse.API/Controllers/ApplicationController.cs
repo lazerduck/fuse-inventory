@@ -235,7 +235,7 @@ namespace Fuse.API.Controllers
             if (instance.HealthUri is null)
                 return NotFound(new { error = "Instance does not have a health check URL configured." });
 
-            var healthStatus = _healthService.GetHealthStatus(instance.HealthUri.ToString());
+            var healthStatus = _healthService.GetHealthStatus(instance.HealthUri.ToString(), instance.EnvironmentId);
             if (healthStatus is null)
                 return NotFound(new { error = "No health check data available for this instance." });
 

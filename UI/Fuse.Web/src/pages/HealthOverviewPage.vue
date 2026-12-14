@@ -56,13 +56,16 @@
             </q-item-section>
             <q-item-section side class="health-meta">
               <q-chip dense :color="stateColor(result.state)" text-color="white">{{ result.state }}</q-chip>
-              <span class="text-caption fuse-text-muted">{{ formatDate(result.checkedAt) }}</span>
+              <span class="text-caption fuse-text-muted">{{ observationTime(result) }}</span>
               <span v-if="result.durationMs != null" class="text-caption">{{ result.durationMs }} ms</span>
             </q-item-section>
           </template>
           <q-card flat class="details-panel">
             <q-card-section>
               <div v-if="result.failureCategory === 'pending'" class="fuse-text-muted">Waiting for the first check of this endpoint.</div>
+              <div v-else-if="result.failureCategory === 'monitor-not-found'" class="fuse-text-muted">
+                Check that exactly one Kuma monitor matches this URL in this environment.
+              </div>
               <div v-else class="details-grid">
                 <div><b>HTTP status</b><br>{{ result.httpStatusCode ?? '—' }}</div>
                 <div><b>Failure</b><br>{{ result.failureCategory ?? '—' }}</div>
@@ -151,12 +154,16 @@ function stateColor(state?: InstanceHealthState) { return state === InstanceHeal
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
 function formatDate(value?: Date) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(value) : 'Pending' }
 
+function observationTime(result: InstanceHealthResult) {
+  return result.failureCategory === 'monitor-not-found' ? 'No reading' : formatDate(result.checkedAt)
+}
+
 // Quasar builds the accessible expand/collapse name from label, even when
 // the visible header is supplied by a slot.
 function monitorLabel(result: InstanceHealthResult) {
   return [
     result.applicationName, result.environmentName || 'Unknown environment', '·', result.healthUrl,
-    result.state, formatDate(result.checkedAt), result.durationMs == null ? '' : result.durationMs + ' ms'
+    result.state, observationTime(result), result.durationMs == null ? '' : result.durationMs + ' ms'
   ].filter(Boolean).join(' ')
 }
 

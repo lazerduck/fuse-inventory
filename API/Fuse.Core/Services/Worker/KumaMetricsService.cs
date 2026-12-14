@@ -17,6 +17,8 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
     private readonly IMemoryCache _cache;
     private readonly TimeSpan _updateInterval = TimeSpan.FromMinutes(1);
     private readonly TimeSpan _ttl;
+    private readonly object _cacheKey = new();
+    private sealed record Feed(Uri Endpoint, DateTime UpdatedAt, Dictionary<string, HealthStatusResponse?> Monitors);
 
     public KumaMetricsService(
         ILogger<KumaMetricsService> logger,
@@ -31,14 +33,39 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
         _ttl = TimeSpan.FromTicks(_updateInterval.Ticks * 2);
     }
 
-    public HealthStatusResponse? GetHealthStatus(string monitorUrl)
+    public HealthStatusResponse? GetHealthStatus(string monitorUrl, Guid environmentId) =>
+        Lookup(monitorUrl, environmentId);
+
+    // Diagnostic URL-only lookups can only identify a single monitor across all feeds.
+    public HealthStatusResponse? GetHealthStatus(string monitorUrl) => Lookup(monitorUrl, null);
+
+    private HealthStatusResponse? Lookup(string monitorUrl, Guid? environmentId)
     {
-        var normalizedUrl = NormalizeUrl(monitorUrl);
-        if (normalizedUrl is null)
+        var url = NormalizeUrl(monitorUrl);
+        var snapshot = _store.Current;
+        if (url is null || snapshot?.AppSettings.HealthCheckProvider != HealthCheckProvider.Kuma ||
+            !_cache.TryGetValue(_cacheKey, out Dictionary<Guid, Feed>? feeds) || feeds is null)
             return null;
 
-        _cache.TryGetValue(GetHealthKey(normalizedUrl), out HealthStatusResponse? status);
-        return status;
+        // Check the current assignment on every read. A poll can complete after
+        // a connection has been removed, edited or assigned to another environment.
+        HealthStatusResponse? match = null;
+        foreach (var source in snapshot.KumaIntegrations)
+        {
+            if (environmentId is Guid id && !source.EnvironmentIds.Contains(id))
+                continue;
+            if (!feeds.TryGetValue(source.Id, out var feed) ||
+                feed.Endpoint != source.Uri || feed.UpdatedAt != source.UpdatedAt ||
+                !feed.Monitors.TryGetValue(url, out var candidate))
+                continue;
+
+            // Neither duplicate monitors nor overlapping integrations have a
+            // defined winner. Do not let response order decide the result.
+            if (candidate is null || match is not null)
+                return null;
+            match = candidate;
+        }
+        return match;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -83,44 +110,37 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
 
         _logger.LogDebug("Updating metrics for {Count} Kuma integration(s)", integrations.Count);
 
+        var feeds = new Dictionary<Guid, Feed>();
         foreach (var integration in integrations)
         {
             try
             {
-                await FetchMetricsForIntegrationAsync(integration.Uri, integration.ApiKey, ct);
+                using var client = _httpClientFactory.CreateClient("kuma-metrics");
+                using var request = KumaMetricsRequest.Create(integration.Uri, integration.ApiKey);
+                using var response = await client.SendAsync(request, ct);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("Failed to fetch metrics from {Uri}: {StatusCode}", request.RequestUri, response.StatusCode);
+                    continue;
+                }
+
+                var content = await response.Content.ReadAsStringAsync(ct);
+                feeds[integration.Id] = new Feed(integration.Uri, integration.UpdatedAt, ParseMetrics(content));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Failed to fetch metrics from {Uri}", integration.Uri);
             }
         }
+
+        // Publish the whole poll together, including removals. Readers never see
+        // a partial set where a second source has not yet been considered.
+        _cache.Set(_cacheKey, feeds, _ttl);
     }
 
-    private async Task FetchMetricsForIntegrationAsync(Uri baseUri, string apiKey, CancellationToken ct)
+    private static Dictionary<string, HealthStatusResponse?> ParseMetrics(string metricsContent)
     {
-        using var client = _httpClientFactory.CreateClient("kuma-metrics");
-        try
-        {
-            using var request = KumaMetricsRequest.Create(baseUri, apiKey);
-            using var response = await client.SendAsync(request, ct);
-            
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Failed to fetch metrics from {Uri}: {StatusCode}", request.RequestUri, response.StatusCode);
-                return;
-            }
-
-            var content = await response.Content.ReadAsStringAsync(ct);
-            ParseAndCacheMetrics(content);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Exception fetching metrics from {Uri}", baseUri);
-        }
-    }
-
-    private void ParseAndCacheMetrics(string metricsContent)
-    {
+        var monitors = new Dictionary<string, HealthStatusResponse?>(StringComparer.Ordinal);
         // Parse Prometheus-format metrics
         // Example line: monitor_status{monitor_id="1",monitor_name="fuse",monitor_type="http",monitor_url="http://fuse.ubuntu.lan",monitor_hostname="null",monitor_port="null"} 1
         
@@ -164,15 +184,11 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
                     LastChecked: now
                 );
 
-                _cache.Set(GetHealthKey(normalizedUrl), healthStatus, new MemoryCacheEntryOptions
-                {
-                    AbsoluteExpirationRelativeToNow = _ttl,
-                    Priority = CacheItemPriority.Normal
-                });
-                
-                _logger.LogDebug("Cached health status for {Url}: {Status}", normalizedUrl, status);
+                if (!monitors.TryAdd(normalizedUrl, healthStatus))
+                    monitors[normalizedUrl] = null;
             }
         }
+        return monitors;
     }
 
     private static string? NormalizeUrl(string url)
@@ -185,6 +201,4 @@ public class KumaMetricsService : BackgroundService, IKumaHealthService
         // case-sensitive and the fragment is never sent to the server.
         return uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
     }
-
-    private static string GetHealthKey(string normalizedUrl) => $"kuma:health:{normalizedUrl}";
 }
