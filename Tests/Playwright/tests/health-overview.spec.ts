@@ -59,6 +59,41 @@ test('an unavailable Kuma provider cannot report a previous check as current', a
   await expect(page.getByText(item.applicationName)).toHaveCount(0);
 });
 
+test('Service Health distinguishes a pending check from a failure and updates the expanded row', async ({ authenticatedPage: page }) => {
+  const pending = { ...item, state: 'Unknown', failureCategory: 'pending', checkedAt: undefined };
+  await page.route(endpoint, route => route.fulfill({ json: {
+    ...overview, results: [{ ...item, failureCategory: 'timeout' }],
+  } }));
+  await page.route(endpoint, route => route.fulfill({ json: {
+    ...overview, unhealthy: 0, unknown: 1, results: [pending],
+  } }), { times: 1 });
+  let reads = 0;
+  await page.route(endpoint + '/instances/*/history', route => route.fulfill({ json: ++reads === 1 ? [] : [
+    { id: randomUUID(), instanceId: item.instanceId, previousState: 'Healthy', state: 'Unhealthy', checkedAt: item.checkedAt },
+  ] }));
+  await page.goto('/health');
+  await page.getByText(item.applicationName).click();
+  const row = page.locator('.q-expansion-item').filter({ hasText: item.applicationName });
+  await expect(row.getByText('Pending', { exact: true })).toBeVisible();
+  await expect.soft(row.getByText('Failure', { exact: true })).toHaveCount(0, { timeout: 1000 });
+  await expect(row.getByText('No state changes recorded.')).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh service health' }).click();
+  await expect(row.getByText('Unhealthy', { exact: true })).toBeVisible();
+  await expect(row.getByText('Pending', { exact: true })).toHaveCount(0);
+  await expect(row).toContainText('timeout');
+  await expect(row.getByText('Healthy → Unhealthy')).toBeVisible();
+});
+
+test('Service Health restores the list when the search clear button is used', async ({ authenticatedPage: page }) => {
+  await page.route(endpoint, route => route.fulfill({ json: overview }));
+  await page.goto('/health');
+  await expect(page.getByText(item.applicationName)).toBeVisible();
+  await page.getByPlaceholder('Search applications or instances').fill('No such application');
+  await expect(page.getByText('No health results match these filters.')).toBeVisible();
+  await page.locator('.q-input .q-field__focusable-action').click();
+  await expect(page.getByText(item.applicationName)).toBeVisible();
+});
+
 test('Service Health retries a failed history request before saying there were no changes', async ({ authenticatedPage: page }) => {
   await page.route(endpoint, route => route.fulfill({ json: overview }));
   let calls = 0;

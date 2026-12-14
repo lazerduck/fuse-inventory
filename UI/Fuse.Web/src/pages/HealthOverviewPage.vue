@@ -43,7 +43,10 @@
       <q-separator />
 
       <div v-if="filtered.length" class="q-list q-list--separator">
-        <q-expansion-item v-for="result in filtered" :key="result.instanceId" @show="loadHistory(result.instanceId!)">
+        <q-expansion-item v-for="result in filtered" :key="result.instanceId"
+          @before-show="loadHistory(result.instanceId!)"
+          @before-hide="closeHistory(result.instanceId!)"
+          @vue:before-unmount="closeHistory(result.instanceId!)">
           <template #header>
             <q-item-section avatar><q-icon :name="stateIcon(result.state)" :color="stateColor(result.state)" size="28px" /></q-item-section>
             <q-item-section>
@@ -58,7 +61,8 @@
           </template>
           <q-card flat class="details-panel">
             <q-card-section>
-              <div class="details-grid">
+              <div v-if="result.failureCategory === 'pending'" class="fuse-text-muted">Waiting for the first check of this endpoint.</div>
+              <div v-else class="details-grid">
                 <div><b>HTTP status</b><br>{{ result.httpStatusCode ?? '—' }}</div>
                 <div><b>Failure</b><br>{{ result.failureCategory ?? '—' }}</div>
                 <div><b>Monitor</b><br>{{ result.monitorName ?? '—' }}</div>
@@ -89,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { Permission } from 'permissions'
 import { useFuseStore } from '../stores/FuseStore'
 import { HealthCheckProvider, InstanceHealthState, type InstanceHealthTransition } from 'api/client'
@@ -121,7 +125,7 @@ async function retryOverview() {
   }
 }
 
-const search = ref('')
+const search = ref<string | null>('')
 const status = ref<InstanceHealthState | null>(null)
 const environment = ref<string | null>(null)
 const histories = reactive<Record<string, InstanceHealthTransition[]>>({})
@@ -137,7 +141,7 @@ const summaries = computed(() => [
 const statusOptions = Object.values(InstanceHealthState).map(value => ({ label: value, value }))
 const environmentOptions = computed(() => [...new Map((overview.value?.results ?? []).map(x => [x.environmentId, { label: x.environmentName || 'Unknown', value: x.environmentId }])).values()])
 const filtered = computed(() => {
-  const term = search.value.toLowerCase().trim()
+  const term = (search.value ?? '').toLowerCase().trim()
   return (overview.value?.results ?? []).filter(x =>
     (!status.value || x.state === status.value) && (!environment.value || x.environmentId === environment.value) &&
     (!term || `${x.applicationName} ${x.environmentName} ${x.healthUrl}`.toLowerCase().includes(term)))
@@ -145,16 +149,33 @@ const filtered = computed(() => {
 function stateColor(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'positive' : state === InstanceHealthState.Unhealthy ? 'negative' : 'warning' }
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
 function formatDate(value?: Date) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(value) : 'Pending' }
+// Refresh only expanded timelines after a successful overview refresh (manual or polled).
+const openHistories = new Map<string, AbortController>()
+watch(query.dataUpdatedAt, () => {
+  for (const id of openHistories.keys()) void loadHistory(id)
+}, { flush: 'post' })
+
+function closeHistory(id: string) {
+  openHistories.get(id)?.abort()
+  openHistories.delete(id)
+  delete histories[id]
+  delete historyLoading[id]
+  delete historyFailed[id]
+}
+
 async function loadHistory(id: string) {
-  if (historyLoading[id]) return
+  openHistories.get(id)?.abort()
+  const request = new AbortController()
+  openHistories.set(id, request)
   historyLoading[id] = true
   historyFailed[id] = false
   try {
-    histories[id] = await client.healthMonitoringHistory(id)
+    const changes = await client.healthMonitoringHistory(id, request.signal)
+    if (!request.signal.aborted) histories[id] = changes
   } catch {
-    historyFailed[id] = true
+    if (!request.signal.aborted) historyFailed[id] = true
   } finally {
-    historyLoading[id] = false
+    if (!request.signal.aborted) historyLoading[id] = false
   }
 }
 </script>
