@@ -16,6 +16,9 @@ test('two participants vote, reveal, reset and rejoin', async ({ browser, page, 
     await guest.getByRole('button', { name: 'Choose avatar 2', exact: true }).click();
     await guest.getByRole('button', { name: 'Join room', exact: true }).click();
     await expect(page.getByText('2 in room', { exact: true })).toBeVisible();
+    // A cached poll can hide an outage and keep a disconnected guest on an old round.
+    const poll = await guest.waitForResponse(/\/api\/scrum-poker\/rooms\/[^/]+\/state\?/);
+    expect(poll.headers()['cache-control']).toContain('no-store');
     await page.getByRole('button', { name: '3', exact: true }).click();
     await guest.getByRole('button', { name: '5', exact: true }).click();
     await expect(page.getByText('2 of 2 voted', { exact: true })).toBeVisible();

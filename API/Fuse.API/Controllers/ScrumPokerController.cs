@@ -70,6 +70,7 @@ public sealed class ScrumPokerController(
     }
 
     [HttpGet("rooms/{roomCode}/state")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [SwaggerOperation(OperationId = "scrumPokerState")]
     [ProducesResponseType<ScrumPokerRoomResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
