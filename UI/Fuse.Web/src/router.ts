@@ -316,6 +316,11 @@ const router = createRouter({
       path: '/appsettings',
       name: 'appSettings',
       component: () => import('./pages/AppSettingsPage.vue')
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'pageNotFound',
+      component: () => import('./pages/PageNotFound.vue')
     }
   ]
 })

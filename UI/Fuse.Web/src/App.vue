@@ -2,7 +2,9 @@
   <q-layout view="hHh lpR fFf">
     <q-header class="app-header">
       <q-toolbar>
-        <q-btn aria-label="Toggle navigation" :aria-expanded="leftDrawerOpen" dense flat round icon="menu" @click="leftDrawerOpen = !leftDrawerOpen" />
+        <q-btn ref="navigationToggle" aria-label="Toggle navigation" aria-controls="primary-navigation"
+          :aria-expanded="leftDrawerOpen" dense flat round icon="menu"
+          @keydown.tab="keepDrawerFocus" @click="leftDrawerOpen = !leftDrawerOpen" />
         <router-link :to="{ name: 'home' }" class="app-brand" aria-label="Fuse Inventory home">
           <img :src="$q.dark.isActive ? '/brand/fuse-inventory-logo-reverse.svg' : '/brand/fuse-inventory-logo-colour.svg'" alt="Fuse Inventory" width="142" height="60" />
         </router-link>
@@ -73,7 +75,8 @@
 
     <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :behavior="drawerBehavior" bordered class="app-nav">
       <q-scroll-area class="fit">
-        <q-list padding class="nav-list">
+        <nav id="primary-navigation" ref="primaryNavigation" aria-label="Primary" class="nav-list"
+          :inert="!leftDrawerOpen" @keydown.tab="keepDrawerFocus" @keydown.esc="dismissNavigation">
           <q-item clickable v-ripple :to="{ name: 'home' }" exact-active-class="nav-active"
             data-tour-id="nav-home" class="nav-home">
             <q-item-section avatar>
@@ -360,7 +363,7 @@
               </q-item-section>
             </q-item>
           </q-expansion-item>
-        </q-list>
+        </nav>
       </q-scroll-area>
     </q-drawer>
 
@@ -375,7 +378,7 @@
       <CheatSheetDialog v-model="cheatSheetDialog" />
     </q-drawer>
 
-    <q-page-container>
+    <q-page-container :inert="navigationOverlay">
       <div v-if="focusedProvider" class="integration-list-back">
         <q-btn flat dense no-caps icon="arrow_back" color="primary" :label="'All ' + focusedProvider.name + ' connections'"
           :to="{ name: focusedProvider.route, query: { kind: focusedProvider.key } }" />
@@ -450,7 +453,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, useTemplateRef } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useRouter, useRoute } from 'vue-router'
 import { integrationProviders, integrationRoutes } from './components/integrations/integrationProviders'
@@ -473,6 +476,35 @@ const leftDrawerOpen = ref(false)
 const quasar = useQuasar()
 // A dialog locks body scrolling, during which QDrawer skips layout width changes.
 const drawerBehavior = computed(() => quasar.screen.width <= 900 ? 'mobile' : 'desktop')
+const navigationOverlay = computed(() => drawerBehavior.value === 'mobile' && leftDrawerOpen.value)
+const primaryNavigation = useTemplateRef<HTMLElement>('primaryNavigation')
+const navigationToggle = useTemplateRef('navigationToggle')
+
+watch(navigationOverlay, open => {
+  if (open) primaryNavigation.value?.querySelector<HTMLElement>('a[href]')?.focus()
+  else if (!leftDrawerOpen.value) navigationToggle.value?.$el.focus({ preventScroll: true })
+}, { flush: 'post' })
+
+function keepDrawerFocus(event: KeyboardEvent) {
+  const nav = primaryNavigation.value
+  if (!navigationOverlay.value || !nav) return
+  const stops = [...nav.querySelectorAll<HTMLElement>('a[href],button,[tabindex]')]
+    .filter(el => el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]') && el.getClientRects().length)
+  const first = stops[0]
+  const last = stops.at(-1)
+  if (!first || !last) return
+  if (!nav.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const target = event.shiftKey ? last : first
+    target.focus()
+  }
+}
+
+function dismissNavigation(event: KeyboardEvent) {
+  if (!navigationOverlay.value) return
+  event.preventDefault()
+  leftDrawerOpen.value = false
+}
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()
