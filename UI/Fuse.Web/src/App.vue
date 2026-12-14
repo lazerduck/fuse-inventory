@@ -454,7 +454,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, onMounted, onBeforeUnmount, computed, watch, useTemplateRef } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRouter, useRoute } from 'vue-router'
 import { integrationProviders, integrationRoutes } from './components/integrations/integrationProviders'
 import { Notify, Dialog, useQuasar } from 'quasar'
@@ -539,6 +539,15 @@ const client = useFuseClient()
 const environmentsQuery = useEnvironments(false)
 const dataStoresQuery = useDataStores(false)
 const applicationsQuery = useApplications(false)
+const queryCache = useQueryClient().getQueryCache()
+
+function onboardingRead(key: string, load: () => Promise<unknown>) {
+  // Active pages own their retry behaviour. Join an in-flight read or use
+  // its settled result, including a failure the page is already showing.
+  const current = queryCache.find({ queryKey: [key], exact: true })
+  return current?.isActive() ? current.promise : load()
+}
+
 const canCheckInitialSetup = computed(() =>
   fuseStore.hasPermission(Permission.EnvironmentsCreate) &&
   fuseStore.hasPermission(Permission.EnvironmentsRead) &&
@@ -720,9 +729,12 @@ async function evaluateOnboardingPrompt() {
   await nextTick()
   if (fuseStore.requireSetup || (!canCheckInitialSetup.value && !canSuggestFirstApplication.value)) return
 
-  const requests: Promise<unknown>[] = [applicationsQuery.refetch()]
+  const requests = [onboardingRead('applications', applicationsQuery.refetch)]
   if (canCheckInitialSetup.value) {
-    requests.push(environmentsQuery.refetch(), dataStoresQuery.refetch())
+    requests.push(
+      onboardingRead('environments', environmentsQuery.refetch),
+      onboardingRead('dataStores', dataStoresQuery.refetch)
+    )
   }
   await Promise.allSettled(requests)
 

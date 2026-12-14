@@ -3,7 +3,7 @@ import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import * as components from 'quasar'
 import { QBtn, Quasar } from 'quasar'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query'
 import App from '../src/App.vue'
 import CheatSheetDialog from '../src/components/onboarding/CheatSheetDialog.vue'
 import InitialSetupWizard from '../src/components/onboarding/InitialSetupWizard.vue'
@@ -130,6 +130,27 @@ describe('Global onboarding requests', () => {
     await flushPromises()
     for (const read of reads) expect(read).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent(InitialSetupWizard).props('modelValue')).toBe(true)
+  })
+
+  it.each(['success', 'error'])('keeps the active page’s %s result until it asks for a refresh', async outcome => {
+    access.permissions = new Set(['environments:create', 'environments:read', 'datastores:read', 'application:read'])
+    prepare()
+    if (outcome === 'error') api.applicationAll.mockRejectedValue({ status: 503 })
+    const page = new QueryObserver(queryClient, {
+      queryKey: ['applications'], queryFn: () => api.applicationAll(), retry: false
+    })
+    const unsubscribe = page.subscribe(() => {})
+    try {
+      await flushPromises()
+      expect(page.getCurrentResult().status).toBe(outcome)
+      wrapper = shallowMount(App, { global: globalOptions() })
+      await flushPromises()
+      expect(api.applicationAll).toHaveBeenCalledTimes(1)
+      expect(api.environmentAll).toHaveBeenCalledTimes(1)
+      expect(wrapper.findComponent(InitialSetupWizard).props('modelValue')).toBe(outcome === 'success')
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('does not treat failed inventory reads as an empty installation', async () => {
