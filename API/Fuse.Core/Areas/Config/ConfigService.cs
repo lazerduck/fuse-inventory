@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -7,6 +8,8 @@ using Fuse.Core.Helpers;
 using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using Fuse.Core.Services;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -42,12 +45,15 @@ public class ConfigService : IConfigService
 
     private static readonly ISerializer YamlSerializer = new SerializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithTypeConverter(new UriConverter())
         .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
         .Build();
 
     private static readonly IDeserializer YamlDeserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithTypeConverter(new UriConverter())
         .IgnoreUnmatchedProperties()
+        .WithNodeTypeResolver(new ReadOnlyListResolver())
         .WithObjectFactory(new RecordFriendlyObjectFactory())
         .Build();
 
@@ -389,6 +395,53 @@ public class ConfigService : IConfigService
         public List<Models.KumaIntegration> KumaIntegrations { get; set; } = new();
     }
 
+    private sealed class UriConverter : IYamlTypeConverter
+    {
+        public bool Accepts(Type type) => type == typeof(Uri);
+
+        public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+        {
+            if (parser.TryConsume<Scalar>(out var scalar))
+            {
+                if (scalar.Style == ScalarStyle.Plain && scalar.Value is "" or "~" or "null")
+                    return null;
+                return new Uri(scalar.Value, UriKind.RelativeOrAbsolute);
+            }
+
+            // Older Fuse YAML exposed the entire System.Uri object, including
+            // computed fields. Only the original URL is needed for a restore.
+            var legacy = (LegacyUri?)rootDeserializer(typeof(LegacyUri));
+            var value = legacy?.OriginalString ?? legacy?.AbsoluteUri;
+            if (string.IsNullOrWhiteSpace(value))
+                throw new YamlException("Expected a URI string or an exported URI with originalString.");
+            return new Uri(value, UriKind.RelativeOrAbsolute);
+        }
+
+        public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer) =>
+            serializer(((Uri)value!).OriginalString);
+
+        private sealed class LegacyUri
+        {
+            public string? OriginalString { get; set; }
+            public string? AbsoluteUri { get; set; }
+        }
+    }
+
+    // YamlDotNet selects the sequence deserializer before asking the object
+    // factory to create a value. Resolve the writable type at that earlier step.
+    private sealed class ReadOnlyListResolver : INodeTypeResolver
+    {
+        public bool Resolve(NodeEvent? nodeEvent, ref Type currentType)
+        {
+            if (nodeEvent is not SequenceStart || !currentType.IsGenericType ||
+                currentType.GetGenericTypeDefinition() != typeof(IReadOnlyList<>))
+                return false;
+
+            currentType = typeof(List<>).MakeGenericType(currentType.GetGenericArguments());
+            return true;
+        }
+    }
+
     internal class RecordFriendlyObjectFactory : YamlDotNet.Serialization.ObjectFactories.DefaultObjectFactory
     {
         public override object Create(Type type)
@@ -401,7 +454,10 @@ public class ConfigService : IConfigService
                 {
                     var ctor = constructors.OrderBy(c => c.GetParameters().Length).First();
                     var parameters = ctor.GetParameters();
-                    var args = parameters.Select(p => GetDefaultValue(p.ParameterType)).ToArray();
+                    var nullability = new NullabilityInfoContext();
+                    var args = parameters.Select(p => p.HasDefaultValue ? p.DefaultValue :
+                        nullability.Create(p).ReadState == NullabilityState.Nullable ? null :
+                        GetDefaultValue(p.ParameterType)).ToArray();
                     
                     try
                     {

@@ -319,6 +319,71 @@ tags:
         Assert.Equal(TagColor.Blue, tag.Color);
     }
 
+    [Theory]
+    [InlineData(ConfigFormat.Json)]
+    [InlineData(ConfigFormat.Yaml)]
+    public async Task ExportAndImport_PreserveNestedInventoryAndOptionalValues(ConfigFormat format)
+    {
+        var now = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567);
+        var env = Guid.NewGuid();
+        var platform = Guid.NewGuid();
+        var store = Guid.NewGuid();
+        var account = Guid.NewGuid();
+        var instance = Guid.NewGuid();
+        var tag = Guid.NewGuid();
+        var source = NewStoreWith(
+            tags: [new Tag(tag, "Dispatch", null, TagColor.Teal)],
+            environments: [new EnvironmentInfo(env, "Live", null, [tag])],
+            platforms: [new Platform(platform, "Cluster", null, null, PlatformKind.Cluster, ["192.0.2.4"], null,
+                [tag], now, now, [new PlatformNode(Guid.NewGuid(), "Node", null, null, ["192.0.2.5"], null)])],
+            dataStores: [new DataStore(store, "Orders", null, "PostgreSQL", env, platform, null, [], now, now)],
+            applications: [new Application(Guid.NewGuid(), "Dispatch", "1.0", null, "", "Línea 1\nLine 2", null,
+                new Uri("https://example.test/Repo"), null, [tag],
+                [new ApplicationInstance(instance, env, platform, null, new Uri("https://example.test/Health?mode=A"),
+                    null, null, [new ApplicationInstanceDependency(Guid.NewGuid(), store, TargetKind.DataStore, 5432,
+                        DependencyAuthKind.Account, account, null)], [], now, now)],
+                [new ApplicationPipeline(Guid.NewGuid(), "Build", new Uri("https://example.test/build"))], now, now)],
+            accounts: [new Account(account, store, TargetKind.DataStore, AuthKind.UserPassword,
+                new SecretBinding(SecretBindingKind.None, null, null), "reader", new() { ["label"] = "001" },
+                [new Grant(Guid.NewGuid(), "orders", "public", [Privilege.Select])], [tag], now, now)]);
+        await source.UpdateAsync(s => s with
+        {
+            Identities = [new Identity(Guid.NewGuid(), "Dispatcher", IdentityKind.Custom, null, instance,
+                [new IdentityAssignment(Guid.NewGuid(), TargetKind.DataStore, store, "Reader", null)], [], now, now)],
+            KumaIntegrations = [new KumaIntegration(Guid.NewGuid(), "Status", [env], null, null,
+                new Uri("https://kuma.example.test"), "fixture", now, now)]
+        });
+        var original = CreateService(source);
+        var expected = await original.ExportAsync(ConfigFormat.Json);
+        var backup = await original.ExportAsync(format);
+        var destination = CreateService(NewStoreWith());
+
+        await destination.ImportAsync(backup, format);
+        Assert.Equal(expected, await destination.ExportAsync(ConfigFormat.Json));
+        await destination.ImportAsync(backup, format);
+        Assert.Equal(expected, await destination.ExportAsync(ConfigFormat.Json));
+    }
+
+    [Fact]
+    public async Task ImportAsync_AcceptsLegacyYamlWithUriObjectAndNestedSegments()
+    {
+        var store = NewStoreWith();
+        await CreateService(store).ImportAsync("""
+            applications:
+            - id: 00000000-0000-0000-0000-000000000001
+              name: Warehouse
+              repositoryUri:
+                absoluteUri: https://example.test/Repo
+                segments:
+                - /
+                - Repo
+                originalString: https://example.test/Repo
+              pipelines: []
+              instances: []
+            """, ConfigFormat.Yaml);
+        Assert.Equal("https://example.test/Repo", Assert.Single(store.Current!.Applications).RepositoryUri?.OriginalString);
+    }
+
     [Fact]
     public async Task ImportAsync_InvalidJson_ThrowsException()
     {
