@@ -106,3 +106,30 @@ test('Service Health retries a failed history request before saying there were n
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('No state changes recorded.')).toBeVisible();
 });
+
+test('Service Health buttons identify the monitor and open only its history from the keyboard', async ({ authenticatedPage: page }) => {
+  const live = {
+    ...item, instanceId: randomUUID(), environmentName: 'Live', environmentId: randomUUID(),
+    healthUrl: 'https://parcel.test/health', state: 'Healthy',
+  };
+  await page.route(endpoint, route => route.fulfill({ json: { ...overview, healthy: 1, results: [item, live] } }));
+  const histories: string[] = [];
+  await page.route(endpoint + '/instances/*/history', route => {
+    histories.push(route.request().url().split('/').at(-2)!);
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/health');
+  await expect(page.getByText(item.applicationName, { exact: true })).toHaveCount(2);
+  const failed = page.getByRole('button', { name: /Parcel tracking.*Test.*parcel\.test\/Health.*Unhealthy/ });
+  const healthy = page.getByRole('button', { name: /Parcel tracking.*Live.*parcel\.test\/health.*Healthy/ });
+  await expect(failed).toHaveAttribute('aria-expanded', 'false');
+  await expect(healthy).toHaveAttribute('aria-expanded', 'false');
+  await failed.focus();
+  await page.keyboard.press('Enter');
+  await expect(failed).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('No state changes recorded.')).toBeVisible();
+  expect(histories).toEqual([item.instanceId]);
+  await expect(healthy).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Space');
+  await expect(failed).toHaveAttribute('aria-expanded', 'false');
+});

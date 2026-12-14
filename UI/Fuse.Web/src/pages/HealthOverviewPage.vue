@@ -44,6 +44,7 @@
 
       <div v-if="filtered.length" class="q-list q-list--separator">
         <q-expansion-item v-for="result in filtered" :key="result.instanceId"
+          :label="monitorLabel(result)"
           @before-show="loadHistory(result.instanceId!)"
           @before-hide="closeHistory(result.instanceId!)"
           @vue:before-unmount="closeHistory(result.instanceId!)">
@@ -96,7 +97,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { Permission } from 'permissions'
 import { useFuseStore } from '../stores/FuseStore'
-import { HealthCheckProvider, InstanceHealthState, type InstanceHealthTransition } from 'api/client'
+import { HealthCheckProvider, InstanceHealthState, type InstanceHealthResult, type InstanceHealthTransition } from 'api/client'
 import { useHealthMonitoring } from '../composables/useHealthMonitoring'
 import { useFuseClient } from '../composables/useFuseClient'
 
@@ -149,6 +150,16 @@ const filtered = computed(() => {
 function stateColor(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'positive' : state === InstanceHealthState.Unhealthy ? 'negative' : 'warning' }
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
 function formatDate(value?: Date) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(value) : 'Pending' }
+
+// Quasar builds the accessible expand/collapse name from label, even when
+// the visible header is supplied by a slot.
+function monitorLabel(result: InstanceHealthResult) {
+  return [
+    result.applicationName, result.environmentName || 'Unknown environment', '·', result.healthUrl,
+    result.state, formatDate(result.checkedAt), result.durationMs == null ? '' : result.durationMs + ' ms'
+  ].filter(Boolean).join(' ')
+}
+
 // Refresh only expanded timelines after a successful overview refresh (manual or polled).
 const openHistories = new Map<string, AbortController>()
 watch(query.dataUpdatedAt, () => {
