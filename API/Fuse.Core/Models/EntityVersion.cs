@@ -33,6 +33,26 @@ public record EntityVersion
 
     // An existing application's first tracked change has no earlier history entry.
     public string? InitialApplicationSnapshot { get; init; }
+
+    // Preserve the older application field for stored histories and change comparisons.
+    public string? InitialSnapshot { get; init; }
+    public bool? IsCreation { get; init; }
+
+    internal bool TryGetUndoSnapshot(EntityVersion? previous, out string? snapshot)
+    {
+        // A retention boundary or an upgrade can leave an edit without a predecessor.
+        // Only undoing a known creation is allowed to remove a record.
+        snapshot = previous is null
+            ? InitialApplicationSnapshot ?? InitialSnapshot
+            : previous.Version == Version - 1 ? previous.EntitySnapshot : null;
+        if (snapshot is not null)
+            return true;
+
+        // Older versions use explicit Created actions, except for ambiguous
+        // actions such as SqlIntegrationDriftResolved. Those must fail closed.
+        return EntitySnapshot is not null &&
+            (IsCreation ?? Action.ToString().EndsWith("Created", StringComparison.Ordinal));
+    }
     
     /// <summary>
     /// Timestamp when this version was created

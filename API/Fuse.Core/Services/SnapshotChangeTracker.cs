@@ -326,7 +326,11 @@ public class SnapshotChangeTracker
             changeDescription: changeDescription ?? BuildChangeDescription(entityType, action, entityId, entity)
         )
         {
+            IsCreation = previousEntity is null && entity is not null,
             InitialApplicationSnapshot = latestVersion is null && entityType == EntityType.Application
+                ? EntityExtractor.SerializeEntity(previousEntity) : null,
+            InitialSnapshot = latestVersion is null &&
+                entityType is EntityType.Account or EntityType.Identity or EntityType.DataStore
                 ? EntityExtractor.SerializeEntity(previousEntity) : null
         };
 
@@ -469,7 +473,8 @@ public class SnapshotChangeTracker
         {
             "id",
             "createdAt",
-            "updatedAt"
+            "updatedAt",
+            "revision"
         };
 
         return ignored.Contains(propertyName);

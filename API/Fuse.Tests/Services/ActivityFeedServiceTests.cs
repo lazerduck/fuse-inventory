@@ -32,6 +32,20 @@ public class ActivityFeedServiceTests
         Assert.True(createItem.CanUndo);
     }
 
+    [Fact]
+    public async Task OldestRemainingUpdateCannotBeUndoneAfterHistoryWasPruned()
+    {
+        var id = Guid.NewGuid();
+        var oldest = CreateVersion(id, EntityType.Identity, 6, "{}", AuditAction.IdentityUpdated, "editor");
+        var latest = CreateVersion(id, EntityType.Identity, 7, "{}", AuditAction.IdentityUpdated, "editor");
+        var service = new ActivityFeedService(new InMemoryVersionHistoryService([latest, oldest]));
+
+        var result = await service.QueryByEntityAsync(EntityType.Identity, id);
+
+        Assert.False(result.Items.Single(item => item.Version == 6).CanUndo);
+        Assert.True(result.Items.Single(item => item.Version == 7).CanUndo);
+    }
+
     private static EntityVersion CreateVersion(
         Guid entityId,
         EntityType type,
