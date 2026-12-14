@@ -181,7 +181,7 @@ const focus = computed(() => {
 })
 const selectedHealth = computed(() => {
   if (selectedNode.value?.kind !== 'Application') return undefined
-  const result = healthQuery.data.value?.results?.find(r => r.instanceId === selectedNode.value?.entityId)
+  const result = healthQuery.current.value?.results?.find(r => r.instanceId === selectedNode.value?.entityId)
   return result ? { status: result.state ?? 'Unknown', checkedAt: result.checkedAt } : undefined
 })
 const graphEl = ref<HTMLDivElement | null>(null)

@@ -10,11 +10,19 @@ export function useHealthMonitoring() {
   const store = useFuseStore()
   const provider = computed(() => store.appSettings?.healthCheckProvider ?? HealthCheckProvider.None)
   const enabled = computed(() => provider.value !== HealthCheckProvider.None && store.hasPermission(Permission.ApplicationsRead))
-  return useQuery({
+  const query = useQuery({
     queryKey: computed(() => ['health-monitoring', provider.value]),
-    queryFn: () => client.healthMonitoringOverview(),
+    queryFn: ({ signal }) => client.healthMonitoringOverview(signal),
     enabled,
     refetchInterval: 60_000,
     retry: false
   })
+
+  // Vue Query retains prior data on refetch failure. Do not advertise that observation as current.
+  const current = computed(() => {
+    const result = query.data.value
+    return enabled.value && query.isSuccess.value && result?.providerAvailable && result.provider === provider.value
+      ? result : undefined
+  })
+  return { ...query, current }
 }

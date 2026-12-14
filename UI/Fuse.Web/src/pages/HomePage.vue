@@ -204,7 +204,7 @@ function available<T>(query: { data: Ref<T | undefined>; isEnabled: Ref<boolean>
 
 const applications = available(applicationsQuery)
 const risks = available(risksQuery)
-const health = available(healthQuery)
+const health = healthQuery.current
 const environments = available(environmentsQuery)
 const platforms = available(platformsQuery)
 const externalResources = available(externalResourcesQuery)
@@ -227,7 +227,7 @@ const summaries = computed(() => {
   const canReadApps = applicationsQuery.isEnabled.value
   const canReadRisks = risksQuery.isEnabled.value
   const appDetail = missingDetail('applications', canReadApps, applicationsQuery.isLoading.value)
-  const observed = health.value?.providerAvailable ? health.value : undefined
+  const observed = health.value
   const monitoringOff = fuseStore.appSettings?.healthCheckProvider === HealthCheckProvider.None
   return [
     { label: 'Applications', value: apps ?? '—', detail: apps === undefined ? appDetail : `${instanceCount.value} deployed instances`,
@@ -286,7 +286,7 @@ const attentionItems = computed<AttentionItem[]>(() => {
 const visibleAttentionItems = computed(() => showAllAttention.value ? attentionItems.value : attentionItems.value.slice(0, ATTENTION_LIMIT))
 const attentionLoading = computed(() => [applicationsQuery, completenessQuery, healthQuery, risksQuery].some(query => query.isLoading.value))
 const attentionIncomplete = computed(() => requiredGapCount.value === undefined || !risks.value ||
-  !fuseStore.appSettings || (healthMonitoringEnabled.value && !health.value?.providerAvailable))
+  !fuseStore.appSettings || (healthMonitoringEnabled.value && !health.value))
 
 function makeLookup<T>(arr: T[] | undefined, getId: (item: T) => string | undefined, getLabel: (item: T) => string | undefined, fallback: string) {
   return (arr ?? []).reduce<Record<string, string>>((map, item) => { map[getId(item) ?? ''] = getLabel(item) ?? fallback; return map }, {})

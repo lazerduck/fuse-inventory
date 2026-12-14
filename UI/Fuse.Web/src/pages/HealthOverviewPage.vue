@@ -5,20 +5,36 @@
         <h1>Service Health</h1>
         <p class="subtitle">Current instance health and state changes from the last seven days.</p>
       </div>
-      <q-chip outline color="primary" icon="monitor_heart">{{ overview?.provider }}</q-chip>
+      <div class="row items-center no-wrap">
+        <q-chip v-if="provider" outline color="primary" icon="monitor_heart">{{ provider }}</q-chip>
+        <q-btn v-if="overview" flat round icon="refresh" aria-label="Refresh service health"
+          :loading="query.isFetching.value" @click="query.refetch()" />
+      </div>
     </div>
 
-    <q-banner v-if="overview && !overview.providerAvailable" rounded class="bg-orange-1 text-orange-10 q-mb-md">
-      {{ overview.unavailableReason }} <router-link to="/kuma-integrations">Configure Uptime Kuma</router-link>.
+    <q-banner v-if="store.securityPosture === null || query.isLoading.value" role="status">
+      <q-spinner class="q-mr-sm" /> Loading service health…
+    </q-banner>
+    <q-banner v-else-if="!canRead" role="status">Service health access is not available.</q-banner>
+    <q-banner v-else-if="provider === HealthCheckProvider.None" role="status">Health monitoring is off.</q-banner>
+    <q-banner v-else-if="!overview" role="alert" class="unavailable" rounded>
+      <template v-if="unavailableReason">
+        {{ unavailableReason }}
+        <router-link v-if="store.hasPermission('kumaintegrations:read')" to="/kuma-integrations">Configure Uptime Kuma</router-link>
+      </template>
+      <template v-else>Health data is unavailable. Check the connection and try again.</template>
+      <template #action>
+        <q-btn flat label="Retry" color="primary" :loading="retrying || query.isFetching.value" @click="retryOverview" />
+      </template>
     </q-banner>
 
-    <div class="summary-grid q-mb-lg">
+    <div v-if="overview" class="summary-grid q-mb-lg">
       <q-card v-for="item in summaries" :key="item.label" flat bordered class="summary-card">
-        <q-card-section><div :class="`text-${item.color} text-h4`">{{ item.value }}</div><div class="text-grey-7">{{ item.label }}</div></q-card-section>
+        <q-card-section><div :class="`text-${item.color} text-h4`">{{ item.value }}</div><div class="fuse-text-muted">{{ item.label }}</div></q-card-section>
       </q-card>
     </div>
 
-    <q-card flat bordered>
+    <q-card v-if="overview" flat bordered>
       <q-card-section class="filters">
         <q-input v-model="search" dense outlined clearable placeholder="Search applications or instances" debounce="200"><template #prepend><q-icon name="search" /></template></q-input>
         <q-select v-model="status" dense outlined clearable emit-value map-options :options="statusOptions" label="Status" />
@@ -26,7 +42,7 @@
       </q-card-section>
       <q-separator />
 
-      <q-list v-if="filtered.length" separator>
+      <div v-if="filtered.length" class="q-list q-list--separator">
         <q-expansion-item v-for="result in filtered" :key="result.instanceId" @show="loadHistory(result.instanceId!)">
           <template #header>
             <q-item-section avatar><q-icon :name="stateIcon(result.state)" :color="stateColor(result.state)" size="28px" /></q-item-section>
@@ -36,7 +52,7 @@
             </q-item-section>
             <q-item-section side class="health-meta">
               <q-chip dense :color="stateColor(result.state)" text-color="white">{{ result.state }}</q-chip>
-              <span class="text-caption text-grey-7">{{ formatDate(result.checkedAt) }}</span>
+              <span class="text-caption fuse-text-muted">{{ formatDate(result.checkedAt) }}</span>
               <span v-if="result.durationMs != null" class="text-caption">{{ result.durationMs }} ms</span>
             </q-item-section>
           </template>
@@ -50,41 +66,72 @@
               <pre v-if="result.responseSummary" class="response">{{ result.responseSummary }}{{ result.responseTruncated ? '\n[truncated]' : '' }}</pre>
               <div class="text-subtitle2 q-mt-md q-mb-sm">State changes</div>
               <q-spinner v-if="historyLoading[result.instanceId!]" size="24px" />
+              <q-banner v-else-if="historyFailed[result.instanceId!]" role="alert" rounded class="unavailable">
+                State history is unavailable.
+                <template #action>
+                  <q-btn flat label="Retry" color="primary" @click="loadHistory(result.instanceId!)" />
+                </template>
+              </q-banner>
               <q-timeline v-else-if="histories[result.instanceId!]?.length" color="primary" layout="dense">
                 <q-timeline-entry v-for="event in histories[result.instanceId!]" :key="event.id" :title="`${event.previousState} → ${event.state}`" :subtitle="formatDate(event.checkedAt)" :color="stateColor(event.state)">
                   <div v-if="event.failureCategory || event.httpStatusCode">{{ event.failureCategory || `HTTP ${event.httpStatusCode}` }}</div>
                   <pre v-if="event.responseSummary" class="response">{{ event.responseSummary }}</pre>
                 </q-timeline-entry>
               </q-timeline>
-              <div v-else class="text-grey-7">No state changes recorded.</div>
+              <div v-else-if="histories[result.instanceId!]" class="fuse-text-muted">No state changes recorded.</div>
             </q-card-section>
           </q-card>
         </q-expansion-item>
-      </q-list>
-      <q-card-section v-else class="empty-state"><q-icon name="monitor_heart" size="40px" color="grey-5" /><div>No health results match these filters.</div></q-card-section>
+      </div>
+      <q-card-section v-else class="empty-state"><q-icon name="monitor_heart" size="40px" color="grey-5" /><div>{{ overview.results?.length ? 'No health results match these filters.' : 'No monitored instances.' }}</div></q-card-section>
     </q-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { InstanceHealthState, type InstanceHealthTransition } from 'api/client'
+import { Permission } from 'permissions'
+import { useFuseStore } from '../stores/FuseStore'
+import { HealthCheckProvider, InstanceHealthState, type InstanceHealthTransition } from 'api/client'
 import { useHealthMonitoring } from '../composables/useHealthMonitoring'
 import { useFuseClient } from '../composables/useFuseClient'
 
 const client = useFuseClient()
 const query = useHealthMonitoring()
-const overview = computed(() => query.data.value)
+const store = useFuseStore()
+const canRead = computed(() => store.hasPermission(Permission.ApplicationsRead))
+const provider = computed(() => store.appSettings?.healthCheckProvider)
+const overview = query.current
+const retrying = ref(false)
+const unavailableReason = computed(() => query.isSuccess.value && !query.data.value?.providerAvailable
+  ? query.data.value?.unavailableReason : undefined)
+
+async function retryOverview() {
+  if (query.isEnabled.value) {
+    await query.refetch()
+    return
+  }
+  retrying.value = true
+  try {
+    await store.fetchStatus()
+  } catch {
+    // Keep the existing unavailable state and allow another attempt.
+  } finally {
+    retrying.value = false
+  }
+}
+
 const search = ref('')
 const status = ref<InstanceHealthState | null>(null)
 const environment = ref<string | null>(null)
 const histories = reactive<Record<string, InstanceHealthTransition[]>>({})
 const historyLoading = reactive<Record<string, boolean>>({})
+const historyFailed = reactive<Record<string, boolean>>({})
 
 const summaries = computed(() => [
-  { label: 'Healthy', value: overview.value?.healthy ?? 0, color: 'positive' },
-  { label: 'Unhealthy', value: overview.value?.unhealthy ?? 0, color: 'negative' },
-  { label: 'Unknown', value: overview.value?.unknown ?? 0, color: 'warning' },
+  { label: 'Healthy', value: overview.value?.healthy ?? '—', color: 'positive' },
+  { label: 'Unhealthy', value: overview.value?.unhealthy ?? '—', color: 'negative' },
+  { label: 'Unknown', value: overview.value?.unknown ?? '—', color: 'warning' },
   { label: 'Configured', value: overview.value?.results?.length ?? 0, color: 'primary' }
 ])
 const statusOptions = Object.values(InstanceHealthState).map(value => ({ label: value, value }))
@@ -99,9 +146,16 @@ function stateColor(state?: InstanceHealthState) { return state === InstanceHeal
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
 function formatDate(value?: Date) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(value) : 'Pending' }
 async function loadHistory(id: string) {
-  if (histories[id] || historyLoading[id]) return
+  if (historyLoading[id]) return
   historyLoading[id] = true
-  try { histories[id] = await client.healthMonitoringHistory(id) } finally { historyLoading[id] = false }
+  historyFailed[id] = false
+  try {
+    histories[id] = await client.healthMonitoringHistory(id)
+  } catch {
+    historyFailed[id] = true
+  } finally {
+    historyLoading[id] = false
+  }
 }
 </script>
 
@@ -109,6 +163,8 @@ async function loadHistory(id: string) {
 @import '../styles/pages.css';
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
 .summary-card { text-align: center; }
+.unavailable { background: var(--fuse-status-error-bg); color: var(--fuse-text); }
+.unavailable a { color: inherit; }
 .filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: .75rem; }
 .health-meta { flex-direction: row; align-items: center; gap: .75rem; }
 .details-panel { background: var(--fuse-panel-bg); color: inherit; border-top: 1px solid var(--fuse-panel-border); }
