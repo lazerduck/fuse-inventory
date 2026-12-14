@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Fuse.Core.Areas.Audit;
 using Fuse.Core.Areas.Logging;
 using Fuse.Core.Helpers;
@@ -40,11 +41,19 @@ public class ConfigService : IConfigService
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(info =>
+        {
+            // Revisions belong to the live inventory. Do not restore concurrency
+            // tokens from a backup or include them in exported configuration.
+            if (info.Type == typeof(Models.Application))
+                info.Properties.Single(p => p.Name == "revision").ShouldSerialize = static (_, _) => false;
+        }),
         Converters = { new JsonStringEnumConverter() }
     };
 
     private static readonly ISerializer YamlSerializer = new SerializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithAttributeOverride<Models.Application>(app => app.Revision, new YamlIgnoreAttribute())
         .WithTypeConverter(new UriConverter())
         .DisableAliases()
         .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
@@ -271,7 +280,13 @@ public class ConfigService : IConfigService
             // Merge imported data - update existing or add new
             foreach (var app in imported.Applications)
             {
-                existingApps[app.Id] = app;
+                // Records contain collections with reference equality. Compare their
+                // persisted values so identical replays keep a valid draft open.
+                if (existingApps.TryGetValue(app.Id, out var existing) &&
+                    JsonSerializer.Serialize(existing, JsonOptions) == JsonSerializer.Serialize(app, JsonOptions))
+                    continue;
+
+                existingApps[app.Id] = app with { Revision = Guid.NewGuid() };
             }
 
             foreach (var ds in imported.DataStores)

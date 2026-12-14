@@ -384,6 +384,63 @@ tags:
         Assert.Equal("https://example.test/Repo", Assert.Single(store.Current!.Applications).RepositoryUri?.OriginalString);
     }
 
+    [Theory]
+    [InlineData(ConfigFormat.Json)]
+    [InlineData(ConfigFormat.Yaml)]
+    public async Task Import_ChangedApplicationInvalidatesDraftWithoutVersioningIdenticalReplays(ConfigFormat format)
+    {
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Billing", "1", null, "Finance", null, null, null,
+            null, [], [], [], now, now, Guid.NewGuid());
+        var store = NewStoreWith(applications: [app]);
+        var service = CreateService(store);
+        var original = await service.ExportAsync(format);
+        var changed = original.Replace("Finance", "Operations", StringComparison.Ordinal);
+        Assert.NotEqual(original, changed);
+
+        await service.ImportAsync(changed, format);
+        var updated = Assert.Single(store.Current!.Applications);
+        Assert.Equal("Operations", updated.Owner);
+        Assert.NotEqual(app.Revision, updated.Revision);
+        Assert.NotEqual(Guid.Empty, updated.Revision);
+        Assert.DoesNotContain("revision", original, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(changed, await service.ExportAsync(format));
+
+        await service.ImportAsync(changed, format);
+        Assert.Equal(updated.Revision, Assert.Single(store.Current!.Applications).Revision);
+        await service.ImportAsync(original, format);
+        var restored = Assert.Single(store.Current!.Applications);
+        Assert.Equal("Finance", restored.Owner);
+        Assert.NotEqual(updated.Revision, restored.Revision);
+        Assert.NotEqual(app.Revision, restored.Revision);
+        Assert.Equal(original, await service.ExportAsync(format));
+    }
+
+    [Theory]
+    [InlineData(ConfigFormat.Json)]
+    [InlineData(ConfigFormat.Yaml)]
+    public async Task Import_OldFileCannotSetTheLiveEditRevision(ConfigFormat format)
+    {
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Billing", "1", null, "Finance", null, null, null,
+            null, [], [], [], now, now, Guid.NewGuid());
+        var source = CreateService(NewStoreWith(applications: [app]));
+        var backup = await source.ExportAsync(format);
+        if (!backup.Contains("revision", StringComparison.OrdinalIgnoreCase))
+        {
+            backup = format == ConfigFormat.Json
+                ? backup.Replace("\"owner\":", $"\"revision\": \"{app.Revision}\", \"owner\":")
+                : backup.Replace("owner: Finance", $"revision: {app.Revision}\n  owner: Finance");
+        }
+        Assert.Contains(app.Revision.ToString(), backup);
+        var destination = NewStoreWith();
+        await CreateService(destination).ImportAsync(backup, format);
+        var imported = Assert.Single(destination.Current!.Applications);
+        Assert.Equal("Finance", imported.Owner);
+        Assert.NotEqual(Guid.Empty, imported.Revision);
+        Assert.NotEqual(app.Revision, imported.Revision);
+    }
+
     [Fact]
     public async Task ImportAsync_ReconstructsSelfReferencingUrlsInLegacyYaml()
     {
