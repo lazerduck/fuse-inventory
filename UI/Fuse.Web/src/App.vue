@@ -946,7 +946,8 @@ h1 {
 .nav-list .nav-active .q-item__section--avatar { color: var(--q-primary); }
 @media (max-width: 600px) {
   .app-header .q-toolbar { padding: 0 8px; gap: 2px; }
-  .app-brand img { width: 104px; height: 52px; }
+  /* Reserve room for the five toolbar buttons and license chip on narrow phones. */
+  .app-brand img { width: clamp(72px, 100vw - 248px, 104px); height: 52px; }
   .app-header .q-toolbar { flex-wrap: wrap; }
   .app-header .license-status-label { display: none; }
   .app-header .license-chip { padding: 0 6px; margin: 0 2px; }

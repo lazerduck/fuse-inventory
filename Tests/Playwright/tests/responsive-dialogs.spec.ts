@@ -30,6 +30,63 @@ for (const [path, action] of [
   });
 }
 
+test('phone toolbar stays aligned and a tag draft survives width changes', async ({ authenticatedPage: page, adminApi }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/api\/tag$/i.test(request.url())) writes.push(request.url());
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/tags');
+  const create = page.getByRole('button', { name: 'Create Tag', exact: true });
+  await expect(create).toBeVisible();
+  await expect(page.getByTestId('auth-button')).toHaveAccessibleName('Log out');
+  const aligned = () => expect.poll(() => page.locator('.app-header .q-toolbar').evaluate(toolbar => {
+    const centres = Array.from(toolbar.querySelectorAll('button')).map(button => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.y + bounds.height / 2;
+    });
+    return Math.max(...centres) - Math.min(...centres);
+  })).toBeLessThan(1);
+  await aligned();
+  const name = 'Resize ' + randomUUID().slice(0, 8);
+  const form = page.getByRole('dialog').first();
+  const field = form.getByLabel('Name', { exact: true });
+  await create.click();
+  await field.fill(name);
+  for (const width of [360, 768, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectInsideScreen(form);
+    await aligned();
+    await expect(field).toHaveValue(name);
+  }
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(field).toHaveValue(name);
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(form).toBeHidden();
+  expect(writes).toHaveLength(0);
+
+  await create.click();
+  await field.fill(name);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/tag$/i.test(r.url())),
+    form.getByRole('button', { name: 'Create', exact: true }).click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  const tag = await response.json();
+  try {
+    await expect(form).toBeHidden();
+    expect(tag.name).toBe(name);
+    expect(writes).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally {
+    expect((await adminApi.delete('/api/tag/' + tag.id)).ok()).toBe(true);
+  }
+});
+
 test('a dialog does not leave a desktop gutter after resizing to a phone', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1024, height: 710 });
   await page.goto('/platforms');
