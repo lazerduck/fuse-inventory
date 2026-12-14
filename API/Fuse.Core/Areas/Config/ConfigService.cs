@@ -259,6 +259,8 @@ public class ConfigService : IConfigService
             throw new InvalidOperationException($"Failed to parse {format} content: {ex.Message}", ex);
         }
 
+        ValidateImport(imported);
+
         if (_store is IBackupCapableFuseStore backupCapableStore)
         {
             await backupCapableStore.CreateBackupAsync(ct);
@@ -398,6 +400,61 @@ public class ConfigService : IConfigService
         }, ct);
     }
 
+    private static void ValidateImport(ConfigSnapshot config)
+    {
+        // A merge replaces a whole record by ID. Validate the input before
+        // building dictionaries, which would otherwise hide repeated IDs.
+        static void CheckRows<T>(IReadOnlyList<T>? rows, string path, Func<T, Guid> key) where T : class
+        {
+            if (rows is null)
+                throw new InvalidOperationException($"Missing {path}. Provide a list, using [] for an empty list.");
+
+            var seen = new HashSet<Guid>();
+            foreach (var row in rows)
+            {
+                var id = row is null ? Guid.Empty : key(row);
+                if (id == Guid.Empty)
+                    throw new InvalidOperationException($"A record in {path} is missing its ID.");
+                if (!seen.Add(id))
+                    throw new InvalidOperationException($"Duplicate ID {id} in {path}. Include each record only once.");
+            }
+        }
+
+        CheckRows(config.Applications, "applications", app => app.Id);
+        CheckRows(config.DataStores, "dataStores", store => store.Id);
+        CheckRows(config.Platforms, "platforms", platform => platform.Id);
+        CheckRows(config.ExternalResources, "externalResources", resource => resource.Id);
+        CheckRows(config.Accounts, "accounts", account => account.Id);
+        CheckRows(config.Identities, "identities", identity => identity.Id);
+        CheckRows(config.Tags, "tags", tag => tag.Id);
+        CheckRows(config.Environments, "environments", env => env.Id);
+        CheckRows(config.KumaIntegrations, "kumaIntegrations", integration => integration.Id);
+
+        foreach (var app in config.Applications)
+        {
+            CheckRows(app.Instances, $"application {app.Id} instances", instance => instance.Id);
+            CheckRows(app.Pipelines, $"application {app.Id} pipelines", pipeline => pipeline.Id);
+            foreach (var instance in app.Instances)
+                CheckRows(instance.Dependencies, $"instance {instance.Id} dependencies", dependency => dependency.Id);
+        }
+        foreach (var account in config.Accounts)
+            CheckRows(account.Grants, $"account {account.Id} grants", grant => grant.Id);
+        foreach (var identity in config.Identities)
+            CheckRows(identity.Assignments, $"identity {identity.Id} assignments", assignment => assignment.Id);
+        foreach (var integration in config.KumaIntegrations)
+            if (integration.EnvironmentIds is null)
+                throw new InvalidOperationException($"Missing environmentIds for Kuma integration {integration.Id}.");
+        foreach (var platform in config.Platforms)
+        {
+            if (platform.IpAddresses is null)
+                throw new InvalidOperationException($"Missing ipAddresses for platform {platform.Id}.");
+            if (platform.Nodes is null) continue;
+            CheckRows(platform.Nodes, $"platform {platform.Id} nodes", node => node.Id);
+            if (platform.Nodes.Any(node => node.IpAddresses is null))
+                throw new InvalidOperationException($"Missing node ipAddresses for platform {platform.Id}.");
+        }
+    }
+
     public class ConfigSnapshot
     {
         public List<Models.Application> Applications { get; set; } = new();
@@ -521,11 +578,8 @@ public class ConfigService : IConfigService
             {
                 return Activator.CreateInstance(type);
             }
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
-            {
-                var listType = typeof(List<>).MakeGenericType(type.GetGenericArguments());
-                return Activator.CreateInstance(listType);
-            }
+            // Only an explicit YAML sequence should yield a list. Keep missing
+            // child records distinguishable from a deliberate empty sequence.
             return null;
         }
     }

@@ -364,6 +364,102 @@ tags:
         Assert.Equal(expected, await destination.ExportAsync(ConfigFormat.Json));
     }
 
+    [Theory]
+    [InlineData(ConfigFormat.Json, "instances")]
+    [InlineData(ConfigFormat.Json, "pipelines")]
+    [InlineData(ConfigFormat.Yaml, "instances")]
+    [InlineData(ConfigFormat.Yaml, "pipelines")]
+    public async Task Import_RejectsAnIncompleteApplicationWithoutErasingChildren(ConfigFormat format, string missing)
+    {
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Freight", null, null, null, null, null, null, null, [],
+            [new ApplicationInstance(Guid.NewGuid(), Guid.NewGuid(), null, null, null, null, null, [], [], now, now)],
+            [new ApplicationPipeline(Guid.NewGuid(), "Deploy", null)], now, now);
+        var store = NewStoreWith(applications: [app]);
+        var service = CreateService(store);
+        var present = missing == "instances" ? "pipelines" : "instances";
+        var content = format == ConfigFormat.Yaml
+            ? $"applications:\n- id: {app.Id}\n  name: Edited\n  {present}: []\n  tagIds: []"
+            : $$"""{"applications":[{"id":"{{app.Id}}","name":"Edited","{{present}}":[],"tagIds":[]}]}""";
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(content, format));
+        Assert.Contains(missing, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Same(app, Assert.Single(store.Current!.Applications));
+    }
+
+    [Theory]
+    [InlineData(ConfigFormat.Json)]
+    [InlineData(ConfigFormat.Yaml)]
+    public async Task Import_RejectsRepeatedIdsBeforeMergingAnyRecords(ConfigFormat format)
+    {
+        var store = NewStoreWith();
+        var service = CreateService(store);
+        var tagId = Guid.NewGuid();
+        var file = format == ConfigFormat.Yaml
+            ? $"tags:\n- id: {tagId}\n  name: Operations\n- id: {tagId}\n  name: Logistics\n"
+            : $$"""{"tags":[{"id":"{{tagId}}","name":"Operations"},{"id":"{{tagId}}","name":"Logistics"}]}""";
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(file, format));
+        Assert.Contains("duplicate", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(tagId.ToString(), error.Message);
+        Assert.Empty(store.Current!.Tags);
+    }
+
+    [Fact]
+    public async Task Import_RejectsAmbiguousNestedIdsAndIncompleteDependencies()
+    {
+        var store = NewStoreWith();
+        var service = CreateService(store);
+        var id = Guid.NewGuid();
+        var file = $$"""
+            applications:
+            - id: {{Guid.NewGuid()}}
+              name: Dispatch
+              tagIds: []
+              instances:
+              - id: {{Guid.NewGuid()}}
+                tagIds: []
+              pipelines:
+              - id: {{id}}
+                name: Build
+              - id: {{id}}
+                name: Deploy
+            """;
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ImportAsync(file, ConfigFormat.Yaml));
+        Assert.Contains("pipelines", duplicate.Message, StringComparison.OrdinalIgnoreCase);
+        var missing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ImportAsync(file[..file.IndexOf("  pipelines:", StringComparison.Ordinal)] + "  pipelines: []", ConfigFormat.Yaml));
+        Assert.Contains("dependencies", missing.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(store.Current!.Applications);
+    }
+
+    [Theory]
+    [InlineData("applications: [null]", "applications")]
+    [InlineData("tags: [{name: Unkeyed}]", "tags")]
+    [InlineData("platforms: [{id: 00000000-0000-0000-0000-000000000001}]", "ipAddresses")]
+    [InlineData("kumaIntegrations: [{id: 00000000-0000-0000-0000-000000000001}]", "environmentIds")]
+    public async Task Import_MalformedRecordReportsTheAffectedField(string yaml, string field)
+    {
+        var store = NewStoreWith();
+        var initial = store.Current;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(store).ImportAsync(yaml, ConfigFormat.Yaml));
+        Assert.Contains(field, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Same(initial, store.Current);
+    }
+
+    [Fact]
+    public async Task Import_ExplicitlyEmptyChildListRemainsAnIntentionalReplacement()
+    {
+        var now = DateTime.UtcNow;
+        var app = new Application(Guid.NewGuid(), "Freight", null, null, null, null, null, null, null, [],
+            [], [new ApplicationPipeline(Guid.NewGuid(), "Deploy", null)], now, now);
+        var store = NewStoreWith(applications: [app], tags: [new Tag(Guid.NewGuid(), "Operations", null, null)]);
+        var service = CreateService(store);
+        await service.ImportAsync($"applications:\n- id: {app.Id}\n  name: Freight\n  instances: []\n  pipelines: []\n  tagIds: []", ConfigFormat.Yaml);
+        Assert.Empty(Assert.Single(store.Current!.Applications).Pipelines);
+        Assert.Single(store.Current.Tags);
+    }
+
     [Fact]
     public async Task ImportAsync_AcceptsLegacyYamlWithUriObjectAndNestedSegments()
     {
