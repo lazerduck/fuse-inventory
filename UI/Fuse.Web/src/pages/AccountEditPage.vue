@@ -72,7 +72,7 @@
       <template v-if="isEditMode && accountId">
         <q-separator />
         <q-card-section>
-          <EntityHistoryTab :entity-type="EntityType.Account" :entity-id="accountId" />
+          <EntityHistoryTab :entity-type="EntityType.Account" :entity-id="accountId" @removed="handleCancel" />
         </q-card-section>
       </template>
     </q-card>

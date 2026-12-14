@@ -21,7 +21,7 @@
           label="Save and close"
           v-if="isEditMode"
           :loading="isSaving"
-          :disable="isEditMode ? !fuseStore.hasPermission(Permission.IdentitiesUpdate) : !fuseStore.hasPermission(Permission.IdentitiesCreate)"
+          :disable="!canSave"
           @click="handleSave(true)"
         />
         <q-btn
@@ -30,7 +30,7 @@
           aria-keyshortcuts="Control+s Meta+s"
           title="Save (Ctrl/Cmd+S)"
           :loading="isSaving"
-          :disable="isEditMode ? !fuseStore.hasPermission(Permission.IdentitiesUpdate) : !fuseStore.hasPermission(Permission.IdentitiesCreate)"
+          :disable="!canSave"
           @click="handleSave"
         />
       </div>
@@ -83,7 +83,7 @@
       <template v-if="isEditMode && identityId">
         <q-separator />
         <q-card-section>
-          <EntityHistoryTab :entity-type="EntityType.Identity" :entity-id="identityId" />
+          <EntityHistoryTab :entity-type="EntityType.Identity" :entity-id="identityId" @removed="returnToList" />
         </q-card-section>
       </template>
     </q-card>

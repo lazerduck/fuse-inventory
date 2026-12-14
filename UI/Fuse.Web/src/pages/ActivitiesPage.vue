@@ -72,7 +72,7 @@
           :columns="columns"
           row-key="versionId"
           :loading="loading"
-          :pagination="pagination"
+          v-model:pagination="pagination"
           :rows-per-page-options="[10, 20, 50]"
           @request="onRequest"
         >
@@ -102,7 +102,7 @@
                 color="warning"
                 icon="undo"
                 label="Undo"
-                @click="confirmUndo(props.row.versionId)"
+                @click="confirmUndo(props.row)"
               />
             </q-td>
           </template>
@@ -120,17 +120,15 @@
 <script setup lang="ts">
 import { usePersistedFilter } from '../composables/usePersistedTableState'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Dialog, Notify, type QTableColumn, type QTableProps } from 'quasar'
+import { Notify, type QTableColumn, type QTableProps } from 'quasar'
 import ApplicationChangesDialog from '../components/activity/ApplicationChangesDialog.vue'
 import { type ActivityFeedItem, EntityType, SecurityPosture } from 'api/client'
 import { Permission } from 'permissions'
 import { useActivityFeed } from '../composables/useActivityFeed'
-import { useFuseClient } from '../composables/useFuseClient'
+import { useUndoChange } from '../composables/useUndoChange'
 import { useFuseStore } from '../stores/FuseStore'
-import { getErrorMessage } from '../utils/error'
 
 const fuseStore = useFuseStore()
-const client = useFuseClient()
 const canReadActivity = computed(() => {
   if (fuseStore.securityPosture === SecurityPosture.Unrestricted) return true
   return fuseStore.isLoggedIn && fuseStore.hasPermission(Permission.ActivityRead)
@@ -169,6 +167,7 @@ const {
   queryActivity
 } = useActivityFeed()
 
+const { canUndo, confirmUndo } = useUndoChange(refreshCurrentPage)
 const pagination = ref({ page: 1, rowsPerPage: 20, rowsNumber: 0 })
 
 const columns: QTableColumn[] = [
@@ -310,43 +309,6 @@ function stopPolling() {
     window.clearInterval(pollTimer)
     pollTimer = null
   }
-}
-
-function canUndo(entityType?: EntityType) {
-  if (!entityType) {
-    return false
-  }
-
-  const permissionByType: Partial<Record<EntityType, Permission>> = {
-    [EntityType.Application]: Permission.ApplicationsUndo,
-    [EntityType.Account]: Permission.AccountsUndo,
-    [EntityType.Identity]: Permission.IdentitiesUndo,
-    [EntityType.DataStore]: Permission.DataStoresUndo
-  }
-
-  const permission = permissionByType[entityType]
-  return !!permission && fuseStore.hasPermission(permission)
-}
-
-function confirmUndo(versionId?: string) {
-  if (!versionId) {
-    return
-  }
-
-  Dialog.create({
-    title: 'Confirm undo',
-    message: 'This will revert the selected change. Continue?',
-    cancel: true,
-    persistent: true
-  }).onOk(async () => {
-    try {
-      await client.undoChange(versionId)
-      Notify.create({ type: 'positive', message: 'Change reverted successfully' })
-      await refreshCurrentPage()
-    } catch (err) {
-      Notify.create({ type: 'negative', message: getErrorMessage(err, 'Failed to revert change') })
-    }
-  })
 }
 
 function formatTimestamp(timestamp: string | Date): string {

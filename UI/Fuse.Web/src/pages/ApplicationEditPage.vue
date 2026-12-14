@@ -53,7 +53,7 @@
           ref="detailsForm"
           :initial-value="application"
           :loading="updateApplicationMutation.isPending.value"
-          :disabled="!fuseStore.hasPermission(Permission.ApplicationsUpdate)"
+          :disabled="!!applicationError || !fuseStore.hasPermission(Permission.ApplicationsUpdate)"
           @cancel="navigateBack"
           @delete="confirmApplicationDelete"
           @submit="handleSubmitApplication"
@@ -219,7 +219,7 @@
       </q-tab-panel>
 
       <q-tab-panel name="history" class="q-pa-none">
-        <EntityHistoryTab :entity-type="EntityType.Application" :entity-id="applicationId" />
+        <EntityHistoryTab :entity-type="EntityType.Application" :entity-id="applicationId" @removed="navigateBack" />
       </q-tab-panel>
     </q-tab-panels>
 

@@ -54,3 +54,68 @@ test('application history requires both activity and application read access', a
     expect((await request.get(route, { headers })).status()).toBe(permissions.length === 2 ? 404 : 403);
   }
 });
+
+test('undo warns about later changes and refreshes the open record before saving', async ({ authenticatedPage: page, adminApi }) => {
+  const data = { name: 'Undo ' + randomUUID().slice(0, 8), owner: 'Support', version: '1.0' };
+  const app = await (await adminApi.post('/api/application', { data })).json();
+  const path = '/api/application/' + app.id;
+  const details = page.getByRole('tab', { name: 'Details', exact: true });
+  const history = page.getByRole('tab', { name: 'History', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true }).first();
+  const version = page.getByLabel('Version', { exact: true });
+  try {
+    for (let n = 0; n < 20; n++) {
+      expect((await adminApi.put(path, { data: { ...data, version: '1.' + (n + 1) } })).ok()).toBeTruthy();
+    }
+    expect((await adminApi.put(path, { data: { ...data, owner: 'Logistics', version: '1.20' } })).ok()).toBeTruthy();
+    await page.goto('/applications/' + app.id);
+    await expect(version).toHaveValue('1.20');
+    await version.fill('Draft only');
+    await history.click();
+    await undo.click();
+    await expect(page.getByText(/Save or discard your unsaved changes/)).toBeVisible();
+    await details.click();
+    await expect(version).toHaveValue('Draft only');
+    await version.fill('1.20');
+
+    await history.click();
+    const footer = page.locator('.q-table__bottom');
+    await expect(footer).toContainText('of 22');
+    await footer.getByRole('button', { name: 'Next page' }).click();
+    await expect(footer).toContainText(/21\s*[–-]\s*22/);
+    await undo.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('All later changes');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await footer.getByRole('button', { name: 'Previous page' }).click();
+    await expect(footer).toContainText(/1\s*[–-]\s*20/);
+    await undo.click();
+    await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+    await expect(page.getByText('Change reverted successfully')).toBeVisible();
+    await details.click();
+    await expect(page.getByLabel('Owner', { exact: true })).toHaveValue('Support');
+    await version.fill('1.21');
+    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(app.id));
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await saved).ok()).toBeTruthy();
+    expect(await (await adminApi.get(path)).json()).toMatchObject({ owner: 'Support', version: '1.21' });
+  } finally {
+    await adminApi.delete(path);
+  }
+});
+
+test('undoing creation closes the editor for the removed record', async ({ authenticatedPage: page, adminApi }) => {
+  const data = { name: 'New identity ' + randomUUID().slice(0, 8), kind: 'Custom', assignments: [] };
+  const identity = await (await adminApi.post('/api/identity', { data })).json();
+  try {
+    await page.goto('/identities/' + identity.id + '/edit');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('removes the entire record');
+    await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+    await expect(page).toHaveURL(/\/identities$/);
+    expect((await adminApi.get('/api/identity/' + identity.id)).status()).toBe(404);
+  } finally {
+    await adminApi.delete('/api/identity/' + identity.id);
+  }
+});

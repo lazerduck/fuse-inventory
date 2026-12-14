@@ -23,7 +23,7 @@
       :columns="columns"
       row-key="versionId"
       :loading="loading"
-      :pagination="pagination"
+      v-model:pagination="pagination"
       :rows-per-page-options="[10, 20, 50]"
       @request="onRequest"
     >
@@ -48,7 +48,7 @@
             color="warning"
             icon="undo"
             label="Undo"
-            @click="confirmUndo(props.row.versionId)"
+            @click="confirmUndo(props.row)"
           />
           <span v-else class="text-grey-6">-</span>
         </q-td>
@@ -61,14 +61,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Dialog, Notify, type QTableColumn, type QTableProps } from 'quasar'
+import { computed, ref, watch } from 'vue'
+import type { QTableColumn, QTableProps } from 'quasar'
 import { EntityType } from 'api/client'
 import { Permission } from 'permissions'
 import { useActivityFeed } from '../../composables/useActivityFeed'
-import { useFuseClient } from '../../composables/useFuseClient'
+import { useUndoChange } from '../../composables/useUndoChange'
 import { useFuseStore } from '../../stores/FuseStore'
-import { getErrorMessage } from '../../utils/error'
 
 const props = defineProps<{
   entityType: EntityType
@@ -76,7 +75,6 @@ const props = defineProps<{
 }>()
 
 const fuseStore = useFuseStore()
-const client = useFuseClient()
 const canReadActivity = computed(() => fuseStore.hasPermission(Permission.ActivityRead))
 
 const { items, totalCount, currentPage, pageSize, loading, error, queryByEntity } = useActivityFeed()
@@ -103,20 +101,15 @@ watch([totalCount, currentPage, pageSize], () => {
   }
 })
 
-watch(
-  () => props.entityId,
-  () => {
-    if (props.entityId) {
-      loadPage(1, pageSize.value)
-    }
-  }
+const emit = defineEmits<{ removed: [] }>()
+const { canUndo, confirmUndo } = useUndoChange(
+  () => loadPage(currentPage.value, pageSize.value),
+  () => emit('removed')
 )
 
-onMounted(() => {
-  if (props.entityId) {
-    loadPage(1, pageSize.value)
-  }
-})
+watch([() => props.entityId, () => props.entityType, canReadActivity], () => {
+  void loadPage(1, pageSize.value)
+}, { immediate: true })
 
 async function loadPage(page: number, rowsPerPage: number) {
   if (!canReadActivity.value || !props.entityId) {
@@ -128,43 +121,6 @@ async function loadPage(page: number, rowsPerPage: number) {
 
 async function onRequest(propsArg: Parameters<NonNullable<QTableProps['onRequest']>>[0]) {
   await loadPage(propsArg.pagination.page, propsArg.pagination.rowsPerPage)
-}
-
-function canUndo(entityType?: EntityType) {
-  if (!entityType) {
-    return false
-  }
-
-  const permissionByType: Partial<Record<EntityType, Permission>> = {
-    [EntityType.Application]: Permission.ApplicationsUndo,
-    [EntityType.Account]: Permission.AccountsUndo,
-    [EntityType.Identity]: Permission.IdentitiesUndo,
-    [EntityType.DataStore]: Permission.DataStoresUndo
-  }
-
-  const permission = permissionByType[entityType]
-  return !!permission && fuseStore.hasPermission(permission)
-}
-
-function confirmUndo(versionId?: string) {
-  if (!versionId) {
-    return
-  }
-
-  Dialog.create({
-    title: 'Confirm undo',
-    message: 'This will revert the selected change. Continue?',
-    cancel: true,
-    persistent: true
-  }).onOk(async () => {
-    try {
-      await client.undoChange(versionId)
-      Notify.create({ type: 'positive', message: 'Change reverted successfully' })
-      await loadPage(currentPage.value, pageSize.value)
-    } catch (err) {
-      Notify.create({ type: 'negative', message: getErrorMessage(err, 'Failed to revert change') })
-    }
-  })
 }
 
 function formatTimestamp(timestamp: string | Date): string {
