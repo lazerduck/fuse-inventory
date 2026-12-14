@@ -73,7 +73,8 @@
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :behavior="drawerBehavior" bordered class="app-nav">
+    <q-drawer v-model="leftDrawerOpen" show-if-above :width="250" :behavior="drawerBehavior"
+      :persistent="firstPagePending" bordered class="app-nav">
       <q-scroll-area class="fit">
         <nav id="primary-navigation" ref="primaryNavigation" aria-label="Primary" class="nav-list"
           :inert="!leftDrawerOpen" @keydown.tab="keepDrawerFocus" @keydown.esc="dismissNavigation">
@@ -511,6 +512,17 @@ function dismissNavigation(event: KeyboardEvent) {
 const fuseStore = useFuseStore()
 const router = useRouter()
 const route = useRoute()
+// QDrawer treats the lazy initial route resolving as a navigation. Keep an
+// already open menu in place unless the user chose a different destination.
+const firstPagePending = ref(!route.name)
+if (firstPagePending.value) {
+  const entry = router.options.history.location
+  watch(() => route.name, () => {
+    if (navigationOverlay.value && route.fullPath !== entry) leftDrawerOpen.value = false
+    firstPagePending.value = false
+  }, { once: true, flush: 'post' })
+}
+
 const editorRoutes = new Set(['applicationEdit', 'instanceEdit', 'accountEdit', 'accountCreate',
   'identityEdit', 'identityCreate', 'riskEdit', 'riskCreate'])
 const pageKey = computed(() => {
