@@ -48,10 +48,6 @@ public class ApplicationService : IApplicationService
                 return Result<ApplicationModel>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        var store = await _fuseStore.GetAsync();
-        if (store.Applications.Any(a => string.Equals(a.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<ApplicationModel>.Failure($"Application with name '{command.Name}' already exists.", ErrorType.Conflict);
-
         var now = DateTime.UtcNow;
         var app = new ApplicationModel(
             Id: Guid.NewGuid(),
@@ -71,8 +67,15 @@ public class ApplicationService : IApplicationService
             Revision: Guid.NewGuid()
         );
 
-        await _fuseStore.UpdateAsync(s => s with { Applications = s.Applications.Append(app).ToList() });
-        
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (store.Applications.Any(a => string.Equals(a.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<ApplicationModel>.Failure($"Application with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<ApplicationModel>.Success(app);
+        }, (s, created) => s with { Applications = s.Applications.Append(created).ToList() });
+        if (!result.IsSuccess) return result;
+
         // Audit log
         var auditLog = AuditHelper.CreateLog(
             AuditAction.ApplicationCreated,
@@ -83,10 +86,10 @@ public class ApplicationService : IApplicationService
             new { app.Id, app.Name, app.Version, app.Owner }
         );
         await _auditService.LogAsync(auditLog);
-        
+
         // Apply environment automation to create instances for environments with AutoCreateInstances enabled
         await _environmentService.ApplyEnvironmentAutomationAsync(new ApplyEnvironmentAutomation(ApplicationId: app.Id));
-        
+
         // Return the updated application with any auto-created instances
         // This should always succeed since we just created the app, but we fetch it to get the latest state
         var updatedApp = await GetApplicationByIdAsync(app.Id);
@@ -451,50 +454,52 @@ public class ApplicationService : IApplicationService
 
     public async Task<Result<ApplicationPipeline>> CreatePipelineAsync(CreateApplicationPipeline command)
     {
-        var store = await _fuseStore.GetAsync();
-        var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
-        if (app is null)
-            return Result<ApplicationPipeline>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
-
-        if (string.IsNullOrWhiteSpace(command.Name))
-            return Result<ApplicationPipeline>.Failure("Pipeline name cannot be empty.", ErrorType.Validation);
-        if (app.Pipelines.Any(p => string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<ApplicationPipeline>.Failure($"Pipeline with name '{command.Name}' already exists for the application.", ErrorType.Conflict);
-
-        var pipe = new ApplicationPipeline(Guid.NewGuid(), command.Name, command.PipelineUri);
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            Applications = s.Applications.Select(current => current.Id == app.Id
-                ? current with { Pipelines = current.Pipelines.Append(pipe).ToList(), UpdatedAt = DateTime.UtcNow }
+            var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
+            if (app is null)
+                return Result<ApplicationPipeline>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
+
+            if (string.IsNullOrWhiteSpace(command.Name))
+                return Result<ApplicationPipeline>.Failure("Pipeline name cannot be empty.", ErrorType.Validation);
+            if (app.Pipelines.Any(p => string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<ApplicationPipeline>.Failure($"Pipeline with name '{command.Name}' already exists for the application.", ErrorType.Conflict);
+
+            var pipe = new ApplicationPipeline(Guid.NewGuid(), command.Name, command.PipelineUri);
+            return Result<ApplicationPipeline>.Success(pipe);
+        }, (s, saved) => s with
+        {
+            Applications = s.Applications.Select(current => current.Id == command.ApplicationId
+                ? current with { Pipelines = current.Pipelines.Append(saved).ToList(), UpdatedAt = DateTime.UtcNow }
                 : current).ToList()
         });
-        return Result<ApplicationPipeline>.Success(pipe);
     }
 
     public async Task<Result<ApplicationPipeline>> UpdatePipelineAsync(UpdateApplicationPipeline command)
     {
-        var store = await _fuseStore.GetAsync();
-        var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
-        if (app is null)
-            return Result<ApplicationPipeline>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
-
-        var pipe = app.Pipelines.FirstOrDefault(p => p.Id == command.PipelineId);
-        if (pipe is null)
-            return Result<ApplicationPipeline>.Failure($"Pipeline with ID '{command.PipelineId}' not found.", ErrorType.NotFound);
-
-        if (string.IsNullOrWhiteSpace(command.Name))
-            return Result<ApplicationPipeline>.Failure("Pipeline name cannot be empty.", ErrorType.Validation);
-        if (app.Pipelines.Any(p => p.Id != command.PipelineId && string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<ApplicationPipeline>.Failure($"Pipeline with name '{command.Name}' already exists for the application.", ErrorType.Conflict);
-
-        var updatedPipe = new ApplicationPipeline(command.PipelineId, command.Name, command.PipelineUri);
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            Applications = s.Applications.Select(current => current.Id == app.Id
-                ? current with { Pipelines = current.Pipelines.Select(p => p.Id == pipe.Id ? updatedPipe : p).ToList(), UpdatedAt = DateTime.UtcNow }
+            var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
+            if (app is null)
+                return Result<ApplicationPipeline>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
+
+            var pipe = app.Pipelines.FirstOrDefault(p => p.Id == command.PipelineId);
+            if (pipe is null)
+                return Result<ApplicationPipeline>.Failure($"Pipeline with ID '{command.PipelineId}' not found.", ErrorType.NotFound);
+
+            if (string.IsNullOrWhiteSpace(command.Name))
+                return Result<ApplicationPipeline>.Failure("Pipeline name cannot be empty.", ErrorType.Validation);
+            if (app.Pipelines.Any(p => p.Id != command.PipelineId && string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<ApplicationPipeline>.Failure($"Pipeline with name '{command.Name}' already exists for the application.", ErrorType.Conflict);
+
+            var updatedPipe = new ApplicationPipeline(command.PipelineId, command.Name, command.PipelineUri);
+            return Result<ApplicationPipeline>.Success(updatedPipe);
+        }, (s, saved) => s with
+        {
+            Applications = s.Applications.Select(current => current.Id == command.ApplicationId
+                ? current with { Pipelines = current.Pipelines.Select(p => p.Id == saved.Id ? saved : p).ToList(), UpdatedAt = DateTime.UtcNow }
                 : current).ToList()
         });
-        return Result<ApplicationPipeline>.Success(updatedPipe);
     }
 
     public async Task<Result> DeletePipelineAsync(DeleteApplicationPipeline command)

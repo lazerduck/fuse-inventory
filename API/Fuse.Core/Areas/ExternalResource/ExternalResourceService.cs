@@ -28,16 +28,12 @@ public class ExternalResourceService : IExternalResourceService
         if (string.IsNullOrWhiteSpace(command.Name))
             return Result<Models.ExternalResource>.Failure("Resource name cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
             if (await _tagService.GetTagByIdAsync(tagId) is null)
                 return Result<Models.ExternalResource>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
-
-        if (store.ExternalResources.Any(r => string.Equals(r.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.ExternalResource>.Failure($"External resource with name '{command.Name}' already exists.", ErrorType.Conflict);
 
         var now = DateTime.UtcNow;
         var res = new Models.ExternalResource(
@@ -50,19 +46,19 @@ public class ExternalResourceService : IExternalResourceService
             UpdatedAt: now
         );
 
-        await _fuseStore.UpdateAsync(s => s with { ExternalResources = s.ExternalResources.Append(res).ToList() });
-        return Result<Models.ExternalResource>.Success(res);
+        return await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (store.ExternalResources.Any(r => string.Equals(r.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.ExternalResource>.Failure($"External resource with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.ExternalResource>.Success(res);
+        }, (s, created) => s with { ExternalResources = s.ExternalResources.Append(created).ToList() });
     }
 
     public async Task<Result<Models.ExternalResource>> UpdateExternalResourceAsync(UpdateExternalResource command)
     {
         if (string.IsNullOrWhiteSpace(command.Name))
             return Result<Models.ExternalResource>.Failure("Resource name cannot be empty.", ErrorType.Validation);
-
-        var store = await _fuseStore.GetAsync();
-        var existing = store.ExternalResources.FirstOrDefault(r => r.Id == command.Id);
-        if (existing is null)
-            return Result<Models.ExternalResource>.Failure($"External resource with ID '{command.Id}' not found.", ErrorType.NotFound);
 
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
@@ -71,28 +67,27 @@ public class ExternalResourceService : IExternalResourceService
                 return Result<Models.ExternalResource>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        if (store.ExternalResources.Any(r => r.Id != command.Id && string.Equals(r.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.ExternalResource>.Failure($"External resource with name '{command.Name}' already exists.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            ExternalResources = s.ExternalResources.Select(x =>
+            var existing = store.ExternalResources.FirstOrDefault(r => r.Id == command.Id);
+            if (existing is null)
+                return Result<Models.ExternalResource>.Failure($"External resource with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            if (store.ExternalResources.Any(r => r.Id != command.Id && string.Equals(r.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.ExternalResource>.Failure($"External resource with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.ExternalResource>.Success(existing with
             {
-                if (x.Id != command.Id) return x;
-                updated = x with
-                {
-                    Name = command.Name,
-                    Description = command.Description,
-                    ResourceUri = command.ResourceUri,
-                    TagIds = tagIds,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                return updated;
-            }).ToList()
+                Name = command.Name,
+                Description = command.Description,
+                ResourceUri = command.ResourceUri,
+                TagIds = tagIds,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }, (s, saved) => s with
+        {
+            ExternalResources = s.ExternalResources.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-        return Result<Models.ExternalResource>.Success(updated);
     }
 
     public async Task<Result> DeleteExternalResourceAsync(DeleteExternalResource command)

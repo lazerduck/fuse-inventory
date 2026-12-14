@@ -33,10 +33,6 @@ public class ResponsibilityTypeService : IResponsibilityTypeService
         if (string.IsNullOrWhiteSpace(command.Name))
             return Result<ResponsibilityType>.Failure("Responsibility type name cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-        if (store.ResponsibilityTypes.Any(rt => string.Equals(rt.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<ResponsibilityType>.Failure($"Responsibility type with name '{command.Name}' already exists.", ErrorType.Conflict);
-
         var now = DateTime.UtcNow;
         var responsibilityType = new ResponsibilityType(
             Id: Guid.NewGuid(),
@@ -46,7 +42,14 @@ public class ResponsibilityTypeService : IResponsibilityTypeService
             UpdatedAt: now
         );
 
-        await _fuseStore.UpdateAsync(s => s with { ResponsibilityTypes = s.ResponsibilityTypes.Append(responsibilityType).ToList() });
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (store.ResponsibilityTypes.Any(rt => string.Equals(rt.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<ResponsibilityType>.Failure($"Responsibility type with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<ResponsibilityType>.Success(responsibilityType);
+        }, (s, created) => s with { ResponsibilityTypes = s.ResponsibilityTypes.Append(created).ToList() });
+        if (!result.IsSuccess) return result;
 
         // Audit log
         var auditLog = AuditHelper.CreateLog(
@@ -59,7 +62,7 @@ public class ResponsibilityTypeService : IResponsibilityTypeService
         );
         await _auditService.LogAsync(auditLog);
 
-        return Result<ResponsibilityType>.Success(responsibilityType);
+        return result;
     }
 
     public async Task<Result<ResponsibilityType>> UpdateResponsibilityTypeAsync(UpdateResponsibilityType command)
@@ -67,31 +70,28 @@ public class ResponsibilityTypeService : IResponsibilityTypeService
         if (string.IsNullOrWhiteSpace(command.Name))
             return Result<ResponsibilityType>.Failure("Responsibility type name cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-        var existing = store.ResponsibilityTypes.FirstOrDefault(rt => rt.Id == command.Id);
-        if (existing is null)
-            return Result<ResponsibilityType>.Failure($"Responsibility type with ID '{command.Id}' not found.", ErrorType.NotFound);
-
-        // Check for name conflicts (excluding current responsibility type)
-        if (store.ResponsibilityTypes.Any(rt => rt.Id != command.Id && string.Equals(rt.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<ResponsibilityType>.Failure($"Responsibility type with name '{command.Name}' already exists.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
         {
-            ResponsibilityTypes = s.ResponsibilityTypes.Select(rt =>
+            var existing = store.ResponsibilityTypes.FirstOrDefault(rt => rt.Id == command.Id);
+            if (existing is null)
+                return Result<ResponsibilityType>.Failure($"Responsibility type with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            // Check for name conflicts (excluding current responsibility type)
+            if (store.ResponsibilityTypes.Any(rt => rt.Id != command.Id && string.Equals(rt.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<ResponsibilityType>.Failure($"Responsibility type with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<ResponsibilityType>.Success(existing with
             {
-                if (rt.Id != command.Id) return rt;
-                updated = rt with
-                {
-                    Name = command.Name,
-                    Description = command.Description,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                return updated;
-            }).ToList()
+                Name = command.Name,
+                Description = command.Description,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }, (s, saved) => s with
+        {
+            ResponsibilityTypes = s.ResponsibilityTypes.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
+        if (!result.IsSuccess) return result;
+        var updated = result.Value!;
 
         // Audit log
         var auditLog = AuditHelper.CreateLog(
@@ -104,7 +104,7 @@ public class ResponsibilityTypeService : IResponsibilityTypeService
         );
         await _auditService.LogAsync(auditLog);
 
-        return Result<ResponsibilityType>.Success(updated);
+        return result;
     }
 
     public async Task<Result> DeleteResponsibilityTypeAsync(DeleteResponsibilityType command)

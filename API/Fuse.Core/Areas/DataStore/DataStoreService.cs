@@ -30,26 +30,12 @@ public class DataStoreService : IDataStoreService
         if (string.IsNullOrWhiteSpace(command.Kind))
             return Result<Models.DataStore>.Failure("Data store kind cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-        if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
-            return Result<Models.DataStore>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
-
-        if (command.PlatformId is Guid pid)
-        {
-            var platform = store.Platforms.FirstOrDefault(s => s.Id == pid);
-            if (platform is null)
-                return Result<Models.DataStore>.Failure($"Platform with ID '{pid}' not found.", ErrorType.Validation);
-        }
-
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
             if (await _tagService.GetTagByIdAsync(tagId) is null)
                 return Result<Models.DataStore>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
-
-        if (store.DataStores.Any(d => d.EnvironmentId == command.EnvironmentId && string.Equals(d.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.DataStore>.Failure($"Data store with name '{command.Name}' already exists in this environment.", ErrorType.Conflict);
 
         var now = DateTime.UtcNow;
         var ds = new Models.DataStore(
@@ -65,8 +51,23 @@ public class DataStoreService : IDataStoreService
             UpdatedAt: now
         );
 
-        await _fuseStore.UpdateAsync(s => s with { DataStores = s.DataStores.Append(ds).ToList() });
-        return Result<Models.DataStore>.Success(ds);
+        return await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
+                return Result<Models.DataStore>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
+
+            if (command.PlatformId is Guid pid)
+            {
+                var platform = store.Platforms.FirstOrDefault(s => s.Id == pid);
+                if (platform is null)
+                    return Result<Models.DataStore>.Failure($"Platform with ID '{pid}' not found.", ErrorType.Validation);
+            }
+
+            if (store.DataStores.Any(d => d.EnvironmentId == command.EnvironmentId && string.Equals(d.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.DataStore>.Failure($"Data store with name '{command.Name}' already exists in this environment.", ErrorType.Conflict);
+
+            return Result<Models.DataStore>.Success(ds);
+        }, (s, created) => s with { DataStores = s.DataStores.Append(created).ToList() });
     }
 
     public async Task<Result<Models.DataStore>> UpdateDataStoreAsync(UpdateDataStore command)
@@ -76,34 +77,6 @@ public class DataStoreService : IDataStoreService
         if (string.IsNullOrWhiteSpace(command.Kind))
             return Result<Models.DataStore>.Failure("Data store kind cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-        var existing = store.DataStores.FirstOrDefault(d => d.Id == command.Id);
-        if (existing is null)
-            return Result<Models.DataStore>.Failure($"Data store with ID '{command.Id}' not found.", ErrorType.NotFound);
-
-        if (!string.Equals(command.Kind, "redis", StringComparison.OrdinalIgnoreCase)
-            && store.RedisIntegrations.Any(i => i.DataStoreId == command.Id))
-            return Result<Models.DataStore>.Failure("Remove the Redis integrations before changing this data store's kind.", ErrorType.Conflict);
-        if (!string.Equals(command.Kind, "postgresql", StringComparison.OrdinalIgnoreCase)
-            && store.PostgreSqlIntegrations.Any(i => i.DataStoreId == command.Id))
-            return Result<Models.DataStore>.Failure("Remove the PostgreSql integrations before changing this data store's kind.", ErrorType.Conflict);
-        if (!string.Equals(command.Kind, "mongodb", StringComparison.OrdinalIgnoreCase)
-            && store.MongoDbIntegrations.Any(i => i.DataStoreId == command.Id))
-            return Result<Models.DataStore>.Failure("Remove the MongoDb integrations before changing this data store's kind.", ErrorType.Conflict);
-        if (!string.Equals(command.Kind, "Azure Cosmos DB", StringComparison.OrdinalIgnoreCase)
-            && store.CosmosDbIntegrations.Any(i => i.DataStoreId == command.Id))
-            return Result<Models.DataStore>.Failure("Remove the CosmosDb integrations before changing this data store's kind.", ErrorType.Conflict);
-
-        if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
-            return Result<Models.DataStore>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
-
-        if (command.PlatformId is Guid pid)
-        {
-            var platform = store.Platforms.FirstOrDefault(s => s.Id == pid);
-            if (platform is null)
-                return Result<Models.DataStore>.Failure($"Platform with ID '{pid}' not found.", ErrorType.Validation);
-        }
-
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
@@ -111,30 +84,52 @@ public class DataStoreService : IDataStoreService
                 return Result<Models.DataStore>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        if (store.DataStores.Any(d => d.Id != command.Id && d.EnvironmentId == command.EnvironmentId && string.Equals(d.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.DataStore>.Failure($"Data store with name '{command.Name}' already exists in this environment.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            DataStores = s.DataStores.Select(x =>
+            var existing = store.DataStores.FirstOrDefault(d => d.Id == command.Id);
+            if (existing is null)
+                return Result<Models.DataStore>.Failure($"Data store with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            if (!string.Equals(command.Kind, "redis", StringComparison.OrdinalIgnoreCase)
+                && store.RedisIntegrations.Any(i => i.DataStoreId == command.Id))
+                return Result<Models.DataStore>.Failure("Remove the Redis integrations before changing this data store's kind.", ErrorType.Conflict);
+            if (!string.Equals(command.Kind, "postgresql", StringComparison.OrdinalIgnoreCase)
+                && store.PostgreSqlIntegrations.Any(i => i.DataStoreId == command.Id))
+                return Result<Models.DataStore>.Failure("Remove the PostgreSql integrations before changing this data store's kind.", ErrorType.Conflict);
+            if (!string.Equals(command.Kind, "mongodb", StringComparison.OrdinalIgnoreCase)
+                && store.MongoDbIntegrations.Any(i => i.DataStoreId == command.Id))
+                return Result<Models.DataStore>.Failure("Remove the MongoDb integrations before changing this data store's kind.", ErrorType.Conflict);
+            if (!string.Equals(command.Kind, "Azure Cosmos DB", StringComparison.OrdinalIgnoreCase)
+                && store.CosmosDbIntegrations.Any(i => i.DataStoreId == command.Id))
+                return Result<Models.DataStore>.Failure("Remove the CosmosDb integrations before changing this data store's kind.", ErrorType.Conflict);
+
+            if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
+                return Result<Models.DataStore>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
+
+            if (command.PlatformId is Guid pid)
             {
-                if (x.Id != command.Id) return x;
-                updated = x with
-                {
-                    Name = command.Name,
-                    Kind = command.Kind,
-                    EnvironmentId = command.EnvironmentId,
-                    PlatformId = command.PlatformId,
-                    ConnectionUri = command.ConnectionUri,
-                    TagIds = tagIds,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                return updated;
-            }).ToList()
+                var platform = store.Platforms.FirstOrDefault(s => s.Id == pid);
+                if (platform is null)
+                    return Result<Models.DataStore>.Failure($"Platform with ID '{pid}' not found.", ErrorType.Validation);
+            }
+
+            if (store.DataStores.Any(d => d.Id != command.Id && d.EnvironmentId == command.EnvironmentId && string.Equals(d.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.DataStore>.Failure($"Data store with name '{command.Name}' already exists in this environment.", ErrorType.Conflict);
+
+            return Result<Models.DataStore>.Success(existing with
+            {
+                Name = command.Name,
+                Kind = command.Kind,
+                EnvironmentId = command.EnvironmentId,
+                PlatformId = command.PlatformId,
+                ConnectionUri = command.ConnectionUri,
+                TagIds = tagIds,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }, (s, saved) => s with
+        {
+            DataStores = s.DataStores.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-        return Result<Models.DataStore>.Success(updated);
     }
 
     public async Task<Result> DeleteDataStoreAsync(DeleteDataStore command)
