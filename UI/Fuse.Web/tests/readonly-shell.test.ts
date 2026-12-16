@@ -40,7 +40,9 @@ describe('documentation return destinations', () => {
   it('restores catalogue filters, puts details before context, and links instances to their graph node', async () => {
     const origin = '/view?q=payments&type=app'
     const router = await makeRouter({ name: 'viewInstance', params: { id: 'one' }, query: { from: origin } })
-    wrapper = mount(ReadOnlyShell, { props: { title: 'Instance: Payments' }, slots: { default: '<article>Resource details</article>' }, global: { plugins: [quasar, router] } })
+    wrapper = mount(ReadOnlyShell, { props: { title: 'Instance: Payments', higher: [
+      { id: 'app', type: 'app', name: 'Payments', route: '/view/app/app' }
+    ] }, slots: { default: '<article>Resource details</article>' }, global: { plugins: [quasar, router] } })
     const catalogue = wrapper.findAll('a').find(link => link.text().includes('Back to catalogue'))!
     expect(catalogue.attributes('href')).toBe(origin)
     expect(wrapper.findAll('a').find(link => link.text().includes('View in graph'))!.attributes('href')).toBe('/graph?node=appi-one')
@@ -63,6 +65,7 @@ describe('documentation return destinations', () => {
     wrapper = mount(ReadOnlyShell, { props: { title: 'Application: Payments' }, global: { plugins: [quasar, router] } })
     expect(wrapper.findAll('a').find(link => link.text().includes('Back to catalogue'))!.attributes('href')).toBe('/view')
     expect(wrapper.text()).not.toContain('View in graph')
+    expect(wrapper.findAll('aside')).toHaveLength(0)
   })
 
   it('does not offer graph navigation without application relationship read access', async () => {
