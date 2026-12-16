@@ -7,6 +7,7 @@ export const InventoryPermissions = {
   ApplicationsCreate: 'application:create',
   ApplicationsUpdate: 'application:update',
   ApplicationInstancesCreate: 'application:instance:create',
+  ApplicationInstanceApiKeyRead: 'application:instance:api:read',
   ApplicationInstancesUpdate: 'application:instance:update',
   ApplicationInstancesDelete: 'application:instance:delete',
   ApplicationsDelete: 'application:delete',
