@@ -123,7 +123,7 @@ test('a vault-backed key uses the referenced provider and pinned version, only a
     expect(reads).toBe(0);
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('recorded in the audit log');
-    await page.screenshot({ path: testInfo.outputPath('credentials-reveal.png') });
+    await page.screenshot({ path: testInfo.outputPath('credentials-reveal.png'), animations: 'disabled' });
     await dialog.getByRole('button', { name: 'Reveal API key' }).click();
     await expect(dialog.getByLabel('API key', { exact: true })).toHaveValue(dummyKey);
     expect(reads).toBe(1);
