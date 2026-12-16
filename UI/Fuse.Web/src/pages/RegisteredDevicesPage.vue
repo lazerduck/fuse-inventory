@@ -179,7 +179,7 @@ function detailLocation(device: AgentFleetDevice) {
 function closeDevice() {
   const { platformId, nodeId, ...query } = route.query
   const list = { name: 'registeredDevices', query }
-  if (router.options.history.state.back === router.resolve(list).fullPath) router.back()
+  if (window.history.state?.back === router.resolve(list).fullPath) router.back()
   else void router.replace(list)
   void refetch()
 }
