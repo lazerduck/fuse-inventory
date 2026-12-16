@@ -2,7 +2,8 @@
   <ReadOnlyShell
     :title="pageTitle"
     :description="application?.description"
-    resource-label="Instance"
+    :resource-label="environment?.name || 'Instance'"
+    :parent-link="parentLink"
     layout="stacked"
     :higher="higherContext"
     :lower="lowerContext"
@@ -379,6 +380,9 @@ const instanceDisplayName = computed(() => {
 
 // Page title
 const pageTitle = computed(() => instance.value ? instanceDisplayName.value : 'Instance')
+const parentLink = computed(() => application.value?.id
+  ? { path: `/view/app/${application.value.id}`, label: application.value.name ?? 'Application' }
+  : undefined)
 
 // Check if any URLs are present
 const hasUrls = computed(() => 

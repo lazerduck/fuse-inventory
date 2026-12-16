@@ -3,7 +3,20 @@
     <header class="shell-header">
       <div class="header-content">
         <div class="header-heading">
-          <div class="shell-eyebrow">Documentation<span v-if="resourceLabel"> / {{ resourceLabel }}</span></div>
+          <nav v-if="parentLink" class="shell-breadcrumb" aria-label="Breadcrumb">
+            <ol>
+              <li><router-link :to="cataloguePath">Documentation</router-link></li>
+              <li>
+                <q-icon name="chevron_right" aria-hidden="true" />
+                <router-link :to="{ path: parentLink.path, query: { from: cataloguePath } }">{{ parentLink.label }}</router-link>
+              </li>
+              <li aria-current="page">
+                <q-icon name="chevron_right" aria-hidden="true" />
+                <span>{{ resourceLabel || 'Current page' }}</span>
+              </li>
+            </ol>
+          </nav>
+          <div v-else class="shell-eyebrow">Documentation<span v-if="resourceLabel"> / {{ resourceLabel }}</span></div>
           <h1 class="shell-title">{{ title }}</h1>
           <p v-if="description" class="shell-description">{{ description }}</p>
         </div>
@@ -43,6 +56,7 @@ withDefaults(defineProps<{
   title: string
   description?: string
   resourceLabel?: string
+  parentLink?: { path: string; label: string }
   layout?: 'standard' | 'stacked'
 }>(), {
   higher: () => [], lower: () => [], layout: 'standard'
@@ -65,6 +79,10 @@ const graphNodeId = computed(() => {
 .header-content { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; max-width: 1600px; margin: 0 auto; padding: 1.5rem clamp(1rem, 2vw, 2rem); }
 .header-heading { min-width: 0; flex: 1 1 260px; }
 .shell-eyebrow { color: var(--fuse-text-muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 0.35rem; }
+.shell-breadcrumb ol { list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0 0 0.4rem; padding: 0; font-size: 0.85rem; }
+.shell-breadcrumb li { display: inline-flex; align-items: baseline; gap: 0.25rem; min-width: 0; color: var(--fuse-text-muted); overflow-wrap: anywhere; }
+.shell-breadcrumb .q-icon { align-self: center; }
+.shell-breadcrumb a { color: var(--q-primary); text-decoration: underline; text-underline-offset: 2px; }
 .shell-title { margin: 0; font-size: clamp(1.3rem, 2vw, 1.8rem); line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
 .shell-description { margin: 0.5rem 0 0; max-width: 70ch; color: var(--fuse-text-muted); overflow-wrap: anywhere; }
 .header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }

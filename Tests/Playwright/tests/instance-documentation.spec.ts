@@ -66,6 +66,15 @@ test('instance documentation puts operating details first and keeps the catalogu
     await expect(header).toHaveCount(1);
     await expect(header).toHaveJSProperty('tagName', 'H1');
     await expect(header.locator('..')).toContainText(app.description);
+    const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(trail.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', origin);
+    await expect(trail.locator('[aria-current="page"]').getByText('Production', { exact: true })).toBeVisible();
+    await trail.getByRole('link', { name: 'Payments API' }).click();
+    await expect(page).toHaveURL(url => url.pathname === `/view/app/${app.id}` && url.searchParams.get('from') === origin);
+    await expect(page.getByRole('link', { name: 'Back to catalogue' })).toHaveAttribute('href', origin);
+    await page.getByRole('complementary', { name: 'Related resources' })
+      .locator(`a[href^="/view/instance/${instance.id}"]`).click();
+    await expect(header).toBeVisible();
 
     const main = page.getByRole('main', { name: 'Resource details' });
     const essentials = main.getByRole('region', { name: 'Instance essentials' });
