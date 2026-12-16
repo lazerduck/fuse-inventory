@@ -1,6 +1,7 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Platform"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,14 +21,6 @@
 
     <!-- Platform details -->
     <div v-else class="platform-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="computer" size="24px" color="primary" />
-          {{ platform.displayName ?? platform.dnsName ?? 'Unnamed Platform' }}
-        </h2>
-      </section>
-
       <!-- Kind / Type -->
       <section v-if="platform.kind" class="detail-section">
         <h3 class="section-subtitle">
@@ -120,6 +113,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -245,7 +239,7 @@ const lowerContext = computed<LowerItem[]>(() => {
 })
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -294,14 +288,6 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
 .section-subtitle {
   display: flex;

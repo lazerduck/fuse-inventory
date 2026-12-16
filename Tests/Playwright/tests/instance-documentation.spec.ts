@@ -72,7 +72,7 @@ test('instance documentation puts operating details first and keeps the catalogu
     await trail.getByRole('link', { name: 'Payments API' }).click();
     await expect(page).toHaveURL(url => url.pathname === `/view/app/${app.id}` && url.searchParams.get('from') === origin);
     await expect(page.getByRole('link', { name: 'Back to catalogue' })).toHaveAttribute('href', origin);
-    await page.getByRole('complementary', { name: 'Related resources' })
+    await page.getByRole('region', { name: 'Deployments' })
       .locator(`a[href^="/view/instance/${instance.id}"]`).click();
     await expect(header).toBeVisible();
 

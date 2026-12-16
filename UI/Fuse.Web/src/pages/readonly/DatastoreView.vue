@@ -1,6 +1,8 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Data store"
+    :description="datastore?.description"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,17 +22,6 @@
 
     <!-- Datastore details -->
     <div v-else class="datastore-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="storage" size="24px" color="primary" />
-          {{ datastore.name ?? 'Unnamed Datastore' }}
-        </h2>
-        <p v-if="datastore.description" class="section-description">
-          {{ datastore.description }}
-        </p>
-      </section>
-
       <!-- Datastore Type / Kind -->
       <section v-if="datastore.kind" class="detail-section">
         <h3 class="section-subtitle">
@@ -101,6 +92,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -276,7 +268,7 @@ const lowerContext = computed<LowerItem[]>(() => {
 })
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -325,20 +317,7 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
-.section-description {
-  margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
-}
 
 .section-subtitle {
   display: flex;

@@ -1,6 +1,8 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Tag"
+    :description="tag?.description"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,17 +22,6 @@
 
     <!-- Tag details -->
     <div v-else class="tag-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="label" size="24px" :color="getTagColorName(tag.color)" />
-          {{ tag.name ?? 'Unnamed Tag' }}
-        </h2>
-        <p v-if="tag.description" class="section-description">
-          {{ tag.description }}
-        </p>
-      </section>
-
       <!-- Color -->
       <section v-if="tag.color" class="detail-section">
         <h3 class="section-subtitle">
@@ -85,6 +76,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -285,7 +277,7 @@ function getTagColorName(color: TagColor | undefined): string {
 }
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -334,20 +326,7 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
-.section-description {
-  margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
-}
 
 .section-subtitle {
   display: flex;

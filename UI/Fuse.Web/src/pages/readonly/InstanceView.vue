@@ -3,7 +3,7 @@
     :title="pageTitle"
     :description="application?.description"
     :resource-label="environment?.name || 'Instance'"
-    :parent-link="parentLink"
+    :parent-links="parentLinks"
     layout="stacked"
     :higher="higherContext"
     :lower="lowerContext"
@@ -260,6 +260,7 @@ import InstanceAccess from '../../components/applications/InstanceAccess.vue'
 import { useInstanceAccess } from '../../composables/useInstanceAccess'
 import SecretReferenceButton from "../../components/secretProvider/SecretReferenceButton.vue"
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed, ref, watch } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -380,9 +381,9 @@ const instanceDisplayName = computed(() => {
 
 // Page title
 const pageTitle = computed(() => instance.value ? instanceDisplayName.value : 'Instance')
-const parentLink = computed(() => application.value?.id
-  ? { path: `/view/app/${application.value.id}`, label: application.value.name ?? 'Application' }
-  : undefined)
+const parentLinks = computed(() => application.value?.id
+  ? [{ path: `/view/app/${application.value.id}`, label: application.value.name ?? 'Application' }]
+  : [])
 
 // Check if any URLs are present
 const hasUrls = computed(() => 
@@ -544,7 +545,7 @@ function resolveAuthInfo(
 }
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 
 function navigateToIdentity(identityId: string) {

@@ -3,20 +3,20 @@
     <header class="shell-header">
       <div class="header-content">
         <div class="header-heading">
-          <nav v-if="parentLink" class="shell-breadcrumb" aria-label="Breadcrumb">
+          <nav v-if="resourceLabel" class="shell-breadcrumb" aria-label="Breadcrumb">
             <ol>
               <li><router-link :to="cataloguePath">Documentation</router-link></li>
-              <li>
+              <li v-for="parent in parentLinks" :key="parent.path">
                 <q-icon name="chevron_right" aria-hidden="true" />
-                <router-link :to="{ path: parentLink.path, query: { from: cataloguePath } }">{{ parentLink.label }}</router-link>
+                <router-link :to="{ path: parent.path, query: { from: cataloguePath } }">{{ parent.label }}</router-link>
               </li>
               <li aria-current="page">
                 <q-icon name="chevron_right" aria-hidden="true" />
-                <span>{{ resourceLabel || 'Current page' }}</span>
+                <span>{{ resourceLabel }}</span>
               </li>
             </ol>
           </nav>
-          <div v-else class="shell-eyebrow">Documentation<span v-if="resourceLabel"> / {{ resourceLabel }}</span></div>
+          <div v-else class="shell-eyebrow">Documentation</div>
           <h1 class="shell-title">{{ title }}</h1>
           <p v-if="description" class="shell-description">{{ description }}</p>
         </div>
@@ -27,15 +27,15 @@
       </div>
     </header>
 
-    <div class="shell-columns">
+    <div class="shell-columns" :class="columnLayout">
       <!-- Details come first for keyboard users and on narrow screens. -->
       <main class="column-center" aria-label="Resource details">
         <div class="center-content"><slot /></div>
       </main>
-      <aside class="context-column column-left" aria-label="Resource context">
+      <aside v-if="higher.length" class="context-column column-left" aria-label="Resource context">
         <ReadOnlyContextList :items="higher" title="Context" header-icon="layers" empty-message="No additional context recorded." />
       </aside>
-      <aside class="context-column column-right" aria-label="Related resources">
+      <aside v-if="lower.length" class="context-column column-right" aria-label="Related resources">
         <ReadOnlyContextList :items="lower" title="Related resources" header-icon="hub" empty-message="No related resources recorded." />
       </aside>
     </div>
@@ -50,16 +50,22 @@ import type { HigherItem, LowerItem } from '../../types/readonly'
 import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { useFuseStore } from '../../stores/FuseStore'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   higher?: HigherItem[]
   lower?: LowerItem[]
   title: string
   description?: string
   resourceLabel?: string
-  parentLink?: { path: string; label: string }
+  parentLinks?: { path: string; label: string }[]
   layout?: 'standard' | 'stacked'
 }>(), {
-  higher: () => [], lower: () => [], layout: 'standard'
+  higher: () => [], lower: () => [], parentLinks: () => [], layout: 'standard'
+})
+const columnLayout = computed(() => {
+  if (props.higher.length && props.lower.length) return 'both-rails'
+  if (props.higher.length) return 'context-only'
+  if (props.lower.length) return 'related-only'
+  return 'details-only'
 })
 const route = useRoute()
 const store = useFuseStore()
@@ -100,6 +106,12 @@ const graphNodeId = computed(() => {
   grid-template-areas: 'details details' 'context related';
 }
 .stacked-shell .context-column { position: static; max-height: none; }
+@media (min-width: 1101px) {
+  .shell-columns.context-only { grid-template-columns: minmax(180px, 230px) minmax(0, 1fr); grid-template-areas: 'context details'; }
+  .shell-columns.related-only { grid-template-columns: minmax(0, 1fr) minmax(200px, 270px); grid-template-areas: 'details related'; }
+  .stacked-shell .shell-columns.context-only { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details' 'context'; }
+  .stacked-shell .shell-columns.related-only { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details' 'related'; }
+}
 @media (max-width: 1100px) {
   .shell-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'details details' 'context related'; }
   .context-column { position: static; max-height: 440px; }
@@ -109,5 +121,11 @@ const graphNodeId = computed(() => {
   .header-actions { width: 100%; }
   .shell-columns, .stacked-shell .shell-columns { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details' 'context' 'related'; gap: 1rem; padding: 1rem; }
   .context-column { position: static; max-height: 380px; }
+}
+/* Single-rail and empty pages should not reserve space for an empty card. */
+.shell-columns.details-only { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details'; }
+@media (max-width: 1100px) {
+  .shell-columns.context-only { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details' 'context'; }
+  .shell-columns.related-only { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'details' 'related'; }
 }
 </style>
