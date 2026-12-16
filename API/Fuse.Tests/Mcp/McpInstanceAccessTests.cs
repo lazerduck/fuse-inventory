@@ -60,6 +60,7 @@ public sealed partial class McpEndpointTests
             var onlySql = Assert.Single((await ReadAndCompareAsync(reader, app.Id, instanceId)).EnumerateArray());
             Assert.Equal("sql", onlySql.GetProperty("provider").GetString());
             Assert.Equal("Unknown", onlySql.GetProperty("status").GetString());
+            Assert.Equal(JsonValueKind.Null, onlySql.GetProperty("reviewId").ValueKind);
             Assert.Contains("Select", onlySql.GetProperty("expected")[0].GetString());
             Assert.Contains("unavailable with your permissions", onlySql.GetProperty("observed")[0].GetString());
             Assert.DoesNotContain("SQL grant missing", onlySql.GetRawText());
@@ -110,11 +111,7 @@ public sealed partial class McpEndpointTests
     {
         var rest = await client.GetFromJsonAsync<JsonElement>($"/api/application/{applicationId}/instances/{instanceId}/access");
         var mcpRows = AccessRows(await CallAccessAsync(client, applicationId, instanceId));
-        // MCP omits absent optional fields; the REST serializer emits them as null.
-        var presentFields = rest.GetProperty("rows").EnumerateArray()
-            .Select(row => row.EnumerateObject().Where(p => p.Value.ValueKind != JsonValueKind.Null)
-                .ToDictionary(p => p.Name, p => p.Value));
-        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(presentFields), mcpRows), mcpRows.GetRawText());
+        Assert.True(JsonElement.DeepEquals(rest.GetProperty("rows"), mcpRows), mcpRows.GetRawText());
         return mcpRows;
     }
 
