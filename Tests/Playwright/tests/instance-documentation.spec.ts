@@ -1,0 +1,115 @@
+import { randomUUID } from 'node:crypto';
+import type { APIRequestContext } from '@playwright/test';
+import { test, expect } from '../fixtures/auth';
+
+async function create(api: APIRequestContext, path: string, data: object) {
+  const response = await api.post(`/api/${path}`, { data });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json();
+}
+
+test('instance documentation puts operating details first and keeps the catalogue and relationship links', async ({ authenticatedPage: page, adminApi }, testInfo) => {
+  const app = await create(adminApi, 'application', {
+    name: 'Payments API',
+    description: 'Processes customer payments and records their settlement status.',
+  });
+  const environment = await create(adminApi, 'environment', { name: 'Production', description: 'Live payments environment' });
+  const vaultId = randomUUID();
+  const configId = randomUUID();
+  const instance = await create(adminApi, `application/${app.id}/instances`, {
+    environmentId: environment.id,
+    version: '2.4.1',
+    baseUri: 'https://payments.example.test',
+    apiKey: { kind: 'AzureKeyVault', azureKeyVault: { providerId: vaultId, secretName: 'payments-api-key' } },
+  });
+  const datastore = await create(adminApi, 'dataStore', {
+    name: 'Payments database', kind: 'SQL Server', environmentId: environment.id,
+  });
+  const account = await create(adminApi, 'account', {
+    targetKind: 'DataStore', targetId: datastore.id, authKind: 'UserPassword',
+    userName: 'payments_app', secretBinding: { kind: 'None' }, grants: [],
+  });
+  const dependency = await create(adminApi, `application/${app.id}/instances/${instance.id}/dependencies`, {
+    targetKind: 'DataStore', targetId: datastore.id, port: 1433,
+    authKind: 'Account', accountId: account.id, severity: 'Partial',
+  });
+  // Azure is not available in the disposable server. The other inventory records are real.
+  await page.route(/\/api\/Application\/?$/i, async route => {
+    const response = await route.fetch();
+    const applications: { id: string; instances?: { id: string; appConfigurationProviderId?: string; appConfigurationKeySuffix?: string }[] }[] = await response.json();
+    const fixture = applications.find(item => item.id === app.id)?.instances?.find(item => item.id === instance.id);
+    expect(fixture).toBeDefined();
+    Object.assign(fixture!, { appConfigurationProviderId: configId, appConfigurationKeySuffix: 'Payments:' });
+    await route.fulfill({ response, json: applications });
+  });
+  let configReads = 0;
+  await page.route('**/api/SecretProvider', route => route.fulfill({ json: [
+    { id: vaultId, name: 'Payments Key Vault', integrationKind: 'KeyVault', capabilities: 'Check, Read' },
+    { id: configId, name: 'Production App Configuration', integrationKind: 'AppConfiguration', capabilities: 'Check' },
+  ] }));
+  await page.route(/\/api\/Application\/[^/]+\/instances\/[^/]+\/access$/i, route => route.fulfill({ json: { rows: [{
+    dependencyId: dependency.id, provider: 'sql', targetName: 'Payments database',
+    principalId: account.id, principalName: 'payments_app', status: 'Matched',
+    expected: ['SELECT on ledger'], observed: ['SELECT on ledger'], checkedAt: '2026-12-16T16:30:00Z',
+  }] } }));
+  await page.route(new RegExp(`/api/SecretProvider/${configId}/app-configuration(?:\\?|$)`, 'i'), route => {
+    configReads++;
+    return route.fulfill({ json: [
+      { key: 'Payments:RetryLimit', value: '3', label: 'Production', lastModified: '2026-12-16T15:10:00Z' },
+      { key: 'Unrelated:Example', value: 'Not for this instance' },
+    ] });
+  });
+  try {
+    const origin = '/view?q=Payments&type=app';
+    await page.goto(`/view/instance/${instance.id}?from=${encodeURIComponent(origin)}`);
+    const header = page.getByRole('heading', { name: 'Payments API — Production', exact: true });
+    await expect(header).toHaveCount(1);
+    await expect(header).toHaveJSProperty('tagName', 'H1');
+    await expect(header.locator('..')).toContainText(app.description);
+
+    const main = page.getByRole('main', { name: 'Resource details' });
+    const essentials = main.getByRole('region', { name: 'Instance essentials' });
+    await expect(essentials.getByRole('region', { name: 'Credentials' })).toContainText('payments-api-key');
+    await expect(essentials.getByRole('button', { name: 'View API key' })).toBeVisible();
+    const configuration = essentials.getByRole('region', { name: 'App Configuration' });
+    await expect(configuration).toContainText('Production App Configuration');
+    const access = essentials.getByRole('region', { name: 'Instance access' });
+    await expect(access.getByRole('link', { name: 'payments_app' })).toHaveAttribute('href', `/view/account/${account.id}`);
+    await expect(access.getByText('Matches expectation')).toBeVisible();
+    await expect(access.getByRole('button', { name: 'Check now' })).toHaveCount(0);
+    expect(configReads).toBe(0);
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const related = page.getByRole('complementary', { name: 'Related resources' });
+    const detailsBox = await main.boundingBox();
+    const relatedBox = await related.boundingBox();
+    expect(detailsBox!.width).toBeGreaterThan(900);
+    expect(relatedBox!.y).toBeGreaterThanOrEqual(detailsBox!.y + detailsBox!.height);
+    await expect(related.locator(`a[href^="/view/dependency/${dependency.id}"]`)).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'View in graph' })).toHaveAttribute('href', `/graph?node=appi-${instance.id}`);
+    await expect(page.getByRole('link', { name: 'Back to catalogue' })).toHaveAttribute('href', origin);
+    await page.screenshot({ path: testInfo.outputPath('instance-documentation-desktop.png'), animations: 'disabled' });
+
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const credentialsBox = await essentials.getByRole('region', { name: 'Credentials' }).boundingBox();
+    const configurationBox = await configuration.boundingBox();
+    expect(configurationBox!.y).toBeGreaterThanOrEqual(credentialsBox!.y + credentialsBox!.height);
+    await page.screenshot({ path: testInfo.outputPath('instance-documentation-mobile.png'), animations: 'disabled' });
+
+    await configuration.getByRole('button', { name: 'Show Configuration' }).click();
+    await expect(configuration.getByText('Payments:RetryLimit', { exact: true })).toBeVisible();
+    await expect(configuration.getByText('Not for this instance')).toHaveCount(0);
+    await expect(configuration.getByText(/^Updated /)).toBeVisible();
+    expect(configReads).toBe(1);
+    await configuration.getByRole('button', { name: 'Hide Configuration' }).click();
+
+    await related.locator(`a[href^="/view/dependency/${dependency.id}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/view/dependency/${dependency.id}`));
+  } finally {
+    await adminApi.delete('/api/application/' + app.id);
+    await adminApi.delete('/api/account/' + account.id);
+    await adminApi.delete('/api/dataStore/' + datastore.id);
+    await adminApi.delete('/api/environment/' + environment.id);
+  }
+});
