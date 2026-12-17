@@ -247,6 +247,7 @@ namespace Fuse.API.Controllers
 
         [HttpGet("{appId}/instances/{instanceId}/api-key")]
         [SwaggerOperation(OperationId = "instanceApiKey")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [RequirePermissionKey(ApplicationPermissions.ReadInstanceAPIKey)]
         [ProducesResponseType(200, Type = typeof(string))]
         [ProducesResponseType(403)]

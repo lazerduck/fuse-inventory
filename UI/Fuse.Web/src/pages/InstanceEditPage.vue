@@ -29,6 +29,9 @@
       {{ errorMessage }}
     </q-banner>
 
+    <InstanceCredentials v-if="instance" :application-id="applicationId" :instance-id="instanceId"
+      :instance-name="pageTitle" :binding="instance.apiKey" :providers="secretProvidersQuery.data.value" />
+
     <q-tabs v-model="activeTab" align="left" narrow-indicator class="text-primary">
       <q-tab name="details" label="Details" />
       <q-tab v-if="showAccess" name="access" label="Access" />
@@ -98,7 +101,7 @@
                   @update:model-value="onApiKeyKindChange"
                 />
                 <q-input
-                  v-if="form.apiKeyKind === 'PlainReference'"
+                  v-if="form.apiKeyKind === 'PlainReference' && canUpdateInstance"
                   :readonly="!canUpdateInstance"
                   v-model="form.apiKeyValue"
                   label="API Key Value"
@@ -274,6 +277,7 @@ import TagSelect from '../components/tags/TagSelect.vue'
 import { useEnvironments } from '../composables/useEnvironments'
 import { usePlatforms } from '../composables/usePlatforms'
 import { getErrorMessage } from '../utils/error'
+import InstanceCredentials from '../components/applications/InstanceCredentials.vue'
 import DependencyInlineTable from '../components/applications/DependencyInlineTable.vue'
 import { useSecretProviders } from '../composables/useSecretProviders'
 import { isAppConfiguration } from '../utils/secretProviders'

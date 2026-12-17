@@ -11,6 +11,7 @@ export const IntegrationPermissions = {
   RedisIntegrationsUpdate: 'redisintegrations:update',
   RedisIntegrationsDelete: 'redisintegrations:delete',
   RedisIntegrationsValidate: 'redisintegrations:validate',
+  AzureKeyVaultRead: 'secretproviders:read',
   AzureKeyVaultConnectionsCreate: 'secretproviders:create',
   AzureKeyVaultConnectionsUpdate: 'secretproviders:update',
   AzureKeyVaultConnectionsDelete: 'secretproviders:delete',
