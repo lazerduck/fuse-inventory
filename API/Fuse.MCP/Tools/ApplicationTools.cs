@@ -25,17 +25,34 @@ public sealed class ApplicationTools(
 {
     [McpServerTool(Name = "inventory_list_applications", ReadOnly = true)]
     [Authorize(Policy = ApplicationPermissions.ReadKey)]
-    [Description("List safe application and instance summaries in the Fuse inventory.")]
+    [Description("List safe application and instance summaries in the Fuse inventory. Use inventory_list_applications_page for filtered totals and bounded results.")]
     public async Task<object> ListApplications(
         Guid? applicationId = null, string? query = null, string? name = null,
         Guid? environmentId = null, Guid? platformId = null, Guid? tagId = null,
         bool incompleteOnly = false, CancellationToken cancellationToken = default)
     {
+        var matches = await FindApplications(applicationId, query, name, environmentId, platformId, tagId, incompleteOnly, cancellationToken);
+        return matches.Select(ApplicationSummary);
+    }
+
+    [McpServerTool(Name = "inventory_list_applications_page", ReadOnly = true, UseStructuredContent = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Description("Page through matching application and instance summaries ordered by application ID. Returns items, total matching applications, and nextOffset (null at the end). Limit is 1–200. Each call reads the current inventory; use the same filters for subsequent pages.")]
+    public async Task<ReportPage<object>> ListApplicationsPage(
+        Guid? applicationId = null, string? query = null, string? name = null,
+        Guid? environmentId = null, Guid? platformId = null, Guid? tagId = null,
+        bool incompleteOnly = false, int offset = 0, int limit = 50, CancellationToken cancellationToken = default)
+    {
+        var matches = await FindApplications(applicationId, query, name, environmentId, platformId, tagId, incompleteOnly, cancellationToken);
+        return ReportPage<ApplicationModel>.From(matches.OrderBy(a => a.Id), offset, limit).Select(ApplicationSummary);
+    }
+
+    private async Task<IEnumerable<ApplicationModel>> FindApplications(
+        Guid? applicationId, string? query, string? name, Guid? environmentId, Guid? platformId, Guid? tagId,
+        bool incompleteOnly, CancellationToken cancellationToken)
+    {
         await authorization.RequireAsync(ApplicationPermissions.ReadKey, cancellationToken);
         var all = await applications.GetApplicationsAsync();
-        var healthById = incompleteOnly
-            ? (await health.GetAllApplicationHealths()).ToDictionary(x => x.ApplicationId)
-            : [];
 
         return all
             .Where(a => applicationId is null || a.Id == applicationId)
@@ -47,13 +64,7 @@ public sealed class ApplicationTools(
             .Where(a => environmentId is null || a.Instances.Any(i => i.EnvironmentId == environmentId))
             .Where(a => platformId is null || a.Instances.Any(i => i.PlatformId == platformId))
             .Where(a => tagId is null || a.TagIds.Contains(tagId.Value) || a.Instances.Any(i => i.TagIds.Contains(tagId.Value)))
-            .Where(a => !incompleteOnly || healthById.TryGetValue(a.Id, out var h) && h.DocumentationGaps.Count > 0)
-            .Select(a => new
-            {
-                a.Id, a.Name, a.Version, a.Description, a.Owner, a.Framework, a.RepositoryUri,
-                a.TagIds, a.UpdatedAt,
-                Instances = a.Instances.Select(SafeInstance)
-            });
+            .Where(a => !incompleteOnly || ApplicationHealth.FromApplication(a).DocumentationGaps.Count > 0);
     }
 
     [McpServerTool(Name = "inventory_get_application", ReadOnly = true)]
@@ -279,6 +290,13 @@ public sealed class ApplicationTools(
     private async Task<ApplicationModel> GetRequiredApplication(Guid id) =>
         await applications.GetApplicationByIdAsync(id)
         ?? throw new McpException($"Application '{id}' was not found.");
+
+    private static object ApplicationSummary(ApplicationModel a) => new
+    {
+        a.Id, a.Name, a.Version, a.Description, a.Owner, a.Framework, a.RepositoryUri,
+        a.TagIds, a.UpdatedAt,
+        Instances = a.Instances.Select(SafeInstance)
+    };
 
     private static object SafeApplication(ApplicationModel a) => new
     {

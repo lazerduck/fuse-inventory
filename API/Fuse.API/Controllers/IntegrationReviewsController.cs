@@ -1,9 +1,5 @@
 using Fuse.Core.Areas.Account;
 using Fuse.Core.Areas.Application;
-using Fuse.Core.Areas.Environment;
-using Fuse.Core.Areas.Identity;
-using Fuse.Core.Areas.Position;
-using Fuse.Core.Areas.Responsibility;
 using Fuse.API.CurrentUser;
 using Fuse.Core.Areas.IntegrationReviews;
 using Fuse.Core.Helpers;
@@ -19,13 +15,10 @@ namespace Fuse.API.Controllers;
 public sealed class IntegrationReviewsController(IFuseStore store, IntegrationReviewService service, RequestPermissions permissions) : ControllerBase
 {
     private bool Can(Snapshot snapshot, string key) => permissions.Allows(User, snapshot, key);
-    private bool CanRead(Snapshot s, ReviewInput input) => Can(s, ReadKey) && Can(s, input.Provider + "integrations:read")
-        && (input.AccountId is null || Can(s, AccountPermissions.ReadKey))
-        && (input.Fields?.ContainsKey("identityId") != true || Can(s, IdentityPermissions.ReadKey));
+    private bool CanRead(Snapshot s, ReviewInput input) => ReviewView.CanRead(input, key => Can(s, key));
     private ReviewDefinition Public(Snapshot s, ReviewDefinition row) => Can(s, ApplicationPermissions.ReadKey) ? row : row with { ApplicationInstanceIds = [] };
     private IReadOnlyList<ReviewApplication> Applications(Snapshot s, ReviewDefinition row) =>
-        Can(s, ApplicationPermissions.ReadKey) ? ReviewSources.Applications(s, row, Can(s, EnvironmentPermissions.ReadKey),
-            Can(s, ResponsibilityPermissions.ReadKey) && Can(s, PositionPermissions.ReadKey)) : [];
+        ReviewView.VisibleApplications(s, row, key => Can(s, key));
     private ObjectResult Failed(Fuse.Core.Helpers.IResult result) => StatusCode(result.ErrorType switch
     {
         ErrorType.NotFound => 404, ErrorType.Conflict => 409, ErrorType.Unauthorized => 403, _ => 400
