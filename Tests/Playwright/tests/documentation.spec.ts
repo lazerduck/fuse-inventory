@@ -33,7 +33,7 @@ test('documentation catalogue supports browsing, metadata search and returning t
   const catalogueUrl = page.url();
   await page.locator('.search-results').getByRole('link').click();
   await expect(page.getByRole('heading', { name: `Application: ${app.name}`, exact: true })).toBeVisible();
-  await page.getByRole('complementary', { name: 'Related resources', exact: true }).locator(`a[href^="/view/instance/${instance.id}"]`).click();
+  await page.getByRole('region', { name: 'Deployments', exact: true }).locator(`a[href^="/view/instance/${instance.id}"]`).click();
   await expect(page.getByText('docs-v1', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'View in graph', exact: true })).toHaveAttribute('href', `/graph?node=appi-${instance.id}`);
   await page.getByRole('complementary', { name: 'Related resources', exact: true }).locator(`a[href^="/view/dependency/${dependency.id}"]`).click();
@@ -58,9 +58,8 @@ test('documentation catalogue supports browsing, metadata search and returning t
   await search.fill(app.name);
   await page.locator('.search-results').getByRole('link').first().click();
   await page.screenshot({ path: testInfo.outputPath('documentation-detail-narrow.png'), fullPage: true, animations: 'disabled' });
-  const detailTop = await page.getByRole('main', { name: 'Resource details' }).evaluate(element => element.getBoundingClientRect().top);
-  const contextTop = await page.getByRole('complementary', { name: 'Resource context' }).evaluate(element => element.getBoundingClientRect().top);
-  expect(detailTop).toBeLessThan(contextTop);
+  await expect(page.getByRole('main', { name: 'Resource details' }).getByRole('region', { name: 'Deployments' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Resource context' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

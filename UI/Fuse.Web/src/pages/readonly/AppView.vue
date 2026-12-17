@@ -1,8 +1,9 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
-    :higher="higherContext"
-    :lower="lowerContext"
+    resource-label="Application"
+    :description="application?.description"
+    layout="stacked"
   >
     <!-- Loading state -->
     <div v-if="isLoading" class="app-loading">
@@ -25,16 +26,8 @@
 
     <!-- Application details -->
     <div v-else class="app-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="apps" size="24px" color="primary" />
-          {{ application.name ?? 'Unnamed Application' }}
-        </h2>
-        <p v-if="application.description" class="section-description">
-          {{ application.description }}
-        </p>
-      </section>
+      <ReadOnlyContextList class="deployments" :items="deployments" title="Deployments"
+        header-icon="layers" empty-message="No deployments documented for this application." />
 
       <!-- Repository URL -->
       <section v-if="application.repositoryUri" class="detail-section">
@@ -168,10 +161,12 @@
 <script setup lang="ts">
 import IntegrationFindings from '../../components/integrations/IntegrationFindings.vue'
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import { getErrorMessage } from '../../utils/error'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
-import type { HigherItem, LowerItem } from '../../types/readonly'
+import ReadOnlyContextList from '../../components/readonly/ReadOnlyContextList.vue'
+import type { LowerItem } from '../../types/readonly'
 import { useApplications } from '../../composables/useApplications'
 import { useEnvironments } from '../../composables/useEnvironments'
 import { useTags } from '../../composables/useTags'
@@ -247,11 +242,8 @@ function getRiskImpactColor(impact: string | undefined): string {
   }
 }
 
-// Higher context: Empty for applications (no parent entities)
-const higherContext = computed<HigherItem[]>(() => [])
-
-// Lower context: Instances sorted by environment
-const lowerContext = computed<LowerItem[]>(() => {
+// Put deployments first so the parent page can be used to switch environments.
+const deployments = computed<LowerItem[]>(() => {
   const instances = application.value?.instances ?? []
   
   if (instances.length === 0) return []
@@ -273,21 +265,20 @@ const lowerContext = computed<LowerItem[]>(() => {
     return orderA - orderB
   })
   
-  const appName = application.value?.name ?? 'App'
-  return sortedInstances.map((instance) => {
-    const envName = environmentLookup.value[instance.environmentId ?? ''] ?? 'Unknown'
+  return sortedInstances.filter(instance => instance.id).map((instance) => {
+    const envName = environmentLookup.value[instance.environmentId ?? ''] ?? 'Unknown environment'
     return {
       id: instance.id ?? '',
       type: 'instance',
-      name: `${appName} — ${envName}`,
+      name: envName,
       route: `/view/instance/${instance.id}`,
-      subtitle: envName
+      subtitle: instance.version ? `Version ${instance.version}` : undefined
     } as LowerItem
   })
 })
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -327,6 +318,8 @@ function goBack() {
   gap: 1.5rem;
 }
 
+.deployments { border: 1px solid var(--fuse-panel-border); border-radius: 8px; overflow: hidden; }
+
 .detail-section {
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--fuse-panel-border);
@@ -336,20 +329,7 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
-.section-description {
-  margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
-}
 
 .section-subtitle {
   display: flex;

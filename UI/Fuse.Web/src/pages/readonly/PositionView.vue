@@ -1,6 +1,8 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Position"
+    :description="position?.description"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,17 +22,6 @@
 
     <!-- Position details -->
     <div v-else class="position-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="work" size="24px" color="primary" />
-          {{ position.name ?? 'Unnamed Position' }}
-        </h2>
-        <p v-if="position.description" class="section-description">
-          {{ position.description }}
-        </p>
-      </section>
-
       <!-- Tags -->
       <section v-if="resolvedTags.length > 0" class="detail-section">
         <h3 class="section-subtitle">
@@ -109,6 +100,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
@@ -242,7 +234,7 @@ function getTagColor(color: TagColor | undefined): string {
 }
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -291,20 +283,7 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
-.section-description {
-  margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
-}
 
 .section-subtitle {
   display: flex;

@@ -1,6 +1,8 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Identity"
+    :parent-links="breadcrumbParents"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,14 +22,6 @@
 
     <!-- Identity details -->
     <div v-else class="identity-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="badge" size="24px" color="primary" />
-          {{ identityDisplayName }}
-        </h2>
-      </section>
-
       <!-- Identity Kind -->
       <section class="detail-section">
         <h3 class="section-subtitle">
@@ -140,6 +134,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -367,6 +362,9 @@ const higherContext = computed<HigherItem[]>(() => {
   return items
 })
 
+const breadcrumbParents = computed(() => higherContext.value.flatMap(item =>
+  item.route?.startsWith('/view/') ? [{ path: item.route, label: item.subtitle && item.type === 'instance' ? item.subtitle : item.name }] : []))
+
 // Lower context: Dependencies that use this identity + Assignment targets
 const lowerContext = computed<LowerItem[]>(() => {
   const items: LowerItem[] = []
@@ -434,7 +432,7 @@ const lowerContext = computed<LowerItem[]>(() => {
 })
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -483,14 +481,6 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
 .section-subtitle {
   display: flex;

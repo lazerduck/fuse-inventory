@@ -1,6 +1,10 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    :description="application?.description"
+    :resource-label="environment?.name || 'Instance'"
+    :parent-links="parentLinks"
+    layout="stacked"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -27,19 +31,76 @@
 
     <!-- Instance details -->
     <div v-else class="instance-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="layers" size="24px" color="primary" />
-          {{ instanceDisplayName }}
-        </h2>
-        <p v-if="application?.description" class="section-description">
-          {{ application.description }}
-        </p>
-      </section>
+      <section class="essentials" aria-labelledby="instance-essentials">
+        <h2 id="instance-essentials" class="group-heading">Instance essentials</h2>
+        <div class="essential-cards">
+          <InstanceCredentials v-if="application?.id && hasConfiguredApiKey"
+            class="essential-credentials" :application-id="application.id" :instance-id="id"
+            :instance-name="instanceDisplayName" :binding="instance.apiKey" :providers="secretProvidersData" />
+          <section v-else class="essential-card" aria-label="Credentials">
+            <h3 class="section-subtitle"><q-icon name="vpn_key" color="primary" size="20px" />Credentials</h3>
+            <p class="empty-value q-ma-none">No API key configured.</p>
+          </section>
+          <section class="essential-card configuration-card" aria-label="App Configuration">
+            <h3 class="section-subtitle">
+              <q-icon name="settings_suggest" color="primary" size="20px" />
+              App Configuration
+            </h3>
+            <div v-if="!instance.appConfigurationProviderId" class="empty-value">
+              No App Configuration association configured for this instance.
+            </div>
+            <div v-else class="url-list">
+              <div class="url-item">
+                <span class="url-label">Integration</span>
+                <span class="url-value">{{ appConfigurationProviderName }}</span>
+              </div>
+              <div class="url-item">
+                <span class="url-label">Key filter</span>
+                <span class="url-value">{{ appConfigurationKeySuffixDisplay }}</span>
+              </div>
 
-      <InstanceCredentials v-if="application?.id" :application-id="application.id" :instance-id="id"
-        :instance-name="instanceDisplayName" :binding="instance.apiKey" :providers="secretProvidersData" />
+              <p v-if="!canReadAppConfiguration" class="empty-value q-mb-none">App Configuration values are unavailable with your permissions.</p>
+              <q-btn
+                v-else
+                outline
+                no-caps
+                dense
+                color="primary"
+                :icon="isAppConfigurationExpanded ? 'expand_less' : 'expand_more'"
+                :label="isAppConfigurationExpanded ? 'Hide Configuration' : 'Show Configuration'"
+                :aria-expanded="isAppConfigurationExpanded"
+                @click="isAppConfigurationExpanded = !isAppConfigurationExpanded"
+              />
+
+              <div v-if="isAppConfigurationExpanded && canReadAppConfiguration" class="q-mt-sm">
+                <div v-if="isAppConfigurationLoading" class="empty-value">Loading configuration…</div>
+                <div v-else-if="appConfigurationError" class="empty-value text-negative">{{ appConfigurationError }}</div>
+                <div v-else-if="filteredAppConfigurationEntries.length === 0" class="empty-value">
+                  No matching App Configuration entries found.
+                </div>
+                <q-list v-else bordered separator class="identity-list config-entries">
+                  <q-item v-for="entry in filteredAppConfigurationEntries" :key="`${entry.key}:${entry.label ?? ''}`">
+                    <q-item-section>
+                      <q-item-label>{{ entry.key }}</q-item-label>
+                      <q-item-label caption>
+                        {{ entry.label || 'No label' }}
+                        <span v-if="entry.isKeyVaultReference"> · Key Vault reference</span>
+                      </q-item-label>
+                    </q-item-section>
+                    <q-item-section side top>
+                      <SecretReferenceButton v-if="entry.isKeyVaultReference && entry.key && appConfigurationProviderId && store.hasPermission('secretproviders:read')"
+                        :provider="appConfigurationProviderId" :name="entry.key" :label="entry.label ?? undefined" from-config />
+                      <q-item-label caption>{{ formatAppConfigurationEntryValue(entry.value) }}</q-item-label>
+                      <q-item-label v-if="entry.lastModified" caption>Updated {{ formatDate(entry.lastModified) }}</q-item-label>
+                    </q-item-section>
+                  </q-item>
+                </q-list>
+              </div>
+            </div>
+          </section>
+        </div>
+        <InstanceAccess v-if="application?.id && showAccess" :access="access" :application-id="application.id" :instance-id="id" readonly />
+      </section>
 
       <!-- URLs -->
       <section v-if="hasUrls" class="detail-section">
@@ -159,62 +220,6 @@
         <p class="section-notes">{{ application.notes }}</p>
       </section>
 
-      <section class="detail-section">
-        <h3 class="section-subtitle">
-          <q-icon name="settings_suggest" size="20px" />
-          App Configuration
-        </h3>
-        <div v-if="!instance.appConfigurationProviderId" class="empty-value">
-          No App Configuration association configured for this instance.
-        </div>
-        <div v-else class="url-list">
-          <div class="url-item">
-            <span class="url-label">Integration</span>
-            <span class="url-value">{{ appConfigurationProviderName }}</span>
-          </div>
-          <div class="url-item">
-            <span class="url-label">Key filter</span>
-            <span class="url-value">{{ appConfigurationKeySuffixDisplay }}</span>
-          </div>
-
-          <p v-if="!canReadAppConfiguration" class="empty-value q-mb-none">App Configuration values are unavailable with your permissions.</p>
-          <q-btn
-            v-else
-            flat
-            dense
-            color="primary"
-            :icon="isAppConfigurationExpanded ? 'expand_less' : 'expand_more'"
-            :label="isAppConfigurationExpanded ? 'Hide Configuration' : 'Show Configuration'"
-            @click="isAppConfigurationExpanded = !isAppConfigurationExpanded"
-          />
-
-          <div v-if="isAppConfigurationExpanded && canReadAppConfiguration" class="q-mt-sm">
-            <div v-if="isAppConfigurationLoading" class="empty-value">Loading configuration…</div>
-            <div v-else-if="appConfigurationError" class="empty-value text-negative">{{ appConfigurationError }}</div>
-            <div v-else-if="filteredAppConfigurationEntries.length === 0" class="empty-value">
-              No matching App Configuration entries found.
-            </div>
-            <q-list v-else bordered separator class="identity-list">
-              <q-item v-for="entry in filteredAppConfigurationEntries" :key="`${entry.key}:${entry.label ?? ''}`">
-                <q-item-section>
-                  <q-item-label>{{ entry.key }}</q-item-label>
-                  <q-item-label caption>
-                    {{ entry.label || 'No label' }}
-                    <span v-if="entry.isKeyVaultReference"> · Key Vault reference</span>
-                  </q-item-label>
-                </q-item-section>
-                <q-item-section side top>
-                  <SecretReferenceButton v-if="entry.isKeyVaultReference && entry.key && appConfigurationProviderId && store.hasPermission('secretproviders:read')"
-                    :provider="appConfigurationProviderId" :name="entry.key" :label="entry.label ?? undefined" from-config />
-                  <q-item-label caption>{{ formatAppConfigurationEntryValue(entry.value) }}</q-item-label>
-                  <q-item-label caption>{{ formatDate(entry.lastModified) }}</q-item-label>
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </div>
-        </div>
-      </section>
-
       <!-- Dependents (reverse dependencies) -->
       <section class="detail-section">
         <h3 class="section-subtitle">
@@ -243,9 +248,6 @@
           </q-item>
         </q-list>
       </section>
-      <section v-if="application?.id && showAccess" class="detail-section">
-        <InstanceAccess :access="access" :application-id="application.id" :instance-id="id" readonly />
-      </section>
       <IntegrationFindings :instance-id="id" />
     </div>
   </ReadOnlyShell>
@@ -258,6 +260,7 @@ import InstanceAccess from '../../components/applications/InstanceAccess.vue'
 import { useInstanceAccess } from '../../composables/useInstanceAccess'
 import SecretReferenceButton from "../../components/secretProvider/SecretReferenceButton.vue"
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed, ref, watch } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -273,7 +276,7 @@ import { useSecretProviders } from '../../composables/useSecretProviders'
 import { useAppConfigurationEntries } from '../../composables/useAppConfigurationEntries'
 import { useTags } from '../../composables/useTags'
 import { useFuseStore } from '../../stores/FuseStore'
-import { DependencyAuthKind, DependencySeverity, TargetKind, type TagColor } from 'api/client'
+import { DependencyAuthKind, DependencySeverity, SecretBindingKind, TargetKind, type TagColor } from 'api/client'
 import { getErrorMessage } from '../../utils/error'
 import { resolveReadonlyDependencyTarget } from '../../utils/readonlyDependencyTarget'
 
@@ -314,6 +317,8 @@ const applicationAndInstance = computed(() => {
 
 const application = computed(() => applicationAndInstance.value?.application)
 const instance = computed(() => applicationAndInstance.value?.instance)
+const hasConfiguredApiKey = computed(() => instance.value?.apiKey?.kind === SecretBindingKind.AzureKeyVault ||
+  instance.value?.apiKey?.kind === SecretBindingKind.PlainReference)
 const access = useInstanceAccess(() => application.value?.id, () => instance.value?.id, () => !!instance.value?.dependencies?.length)
 const { visible: showAccess } = access
 const appConfigurationProviderId = computed(() => instance.value?.appConfigurationProviderId ?? null)
@@ -375,7 +380,10 @@ const instanceDisplayName = computed(() => {
 })
 
 // Page title
-const pageTitle = computed(() => `Instance: ${instanceDisplayName.value}`)
+const pageTitle = computed(() => instance.value ? instanceDisplayName.value : 'Instance')
+const parentLinks = computed(() => application.value?.id
+  ? [{ path: `/view/app/${application.value.id}`, label: application.value.name ?? 'Application' }]
+  : [])
 
 // Check if any URLs are present
 const hasUrls = computed(() => 
@@ -485,7 +493,7 @@ const lowerContext = computed<LowerItem[]>(() => {
     const targetName = resolveTargetName(dep.targetKind, dep.targetId)
     const authInfo = resolveAuthInfo(dep.authKind, dep.accountId, dep.identityId)
     const severityInfo = dep.severity === DependencySeverity.Partial ? 'partial' : 'full'
-    
+
     return {
       id: dep.id ?? '',
       type: 'dependency',
@@ -537,7 +545,7 @@ function resolveAuthInfo(
 }
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 
 function navigateToIdentity(identityId: string) {
@@ -601,19 +609,56 @@ function formatDate(value?: string | null): string {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
+.essentials {
+  display: grid;
+  gap: 0.85rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--fuse-panel-border);
 }
 
-.section-description {
+.group-heading {
   margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  font-weight: 650;
+}
+
+.essential-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.essential-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--fuse-panel-border);
+  border-radius: 8px;
+}
+
+.essential-card .section-subtitle {
+  color: var(--fuse-text);
+  line-height: 1.5;
+}
+
+.essential-credentials { margin: 0; }
+.configuration-card .q-btn { align-self: flex-start; }
+.configuration-card .url-label { min-width: 5rem; }
+.configuration-card .url-value {
+  display: block;
+  min-width: 0;
+  color: var(--fuse-text);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.config-entries :deep(.q-item) { flex-wrap: wrap; gap: 0.5rem; }
+.config-entries :deep(.q-item__section) { min-width: 0; }
+.config-entries :deep(.q-item__section--side) {
+  max-width: 100%;
+  white-space: normal;
+  padding-left: 0;
 }
 
 .section-subtitle {
