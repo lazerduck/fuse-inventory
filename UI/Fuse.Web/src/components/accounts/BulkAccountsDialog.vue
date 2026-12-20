@@ -1,187 +1,374 @@
 <template>
-  <q-dialog :model-value="modelValue" persistent maximized>
-    <q-card class="q-pa-lg">
-      <div class="row items-center justify-between q-mb-md">
-        <h2 class="text-h5 q-ma-none">{{ grantsOnly ? 'Assign grants' : source ? 'Clone accounts' : 'Create multiple accounts' }}</h2>
-        <q-btn flat icon="close" aria-label="Close bulk editor" :disable="busy" @click="close" />
-      </div>
-      <p>Save account records and documented grants in Fuse. SQL provisioning is a separate action.</p>
-      <q-banner v-if="error" class="bg-red-1 text-negative q-mb-md">{{ error }}</q-banner>
-      <div :inert="busy || undefined">
-      <template v-if="!review">
-        <template v-if="!grantsOnly">
-          <p v-if="source">Starts from the saved account. Review every target and secret reference; copied references point to the same secret.</p>
-          <p v-if="source && !targets.length">{{ cloneTargets.isLoading.value ? 'Loading compatible targets…' : cloneTargets.error.value ? 'Unable to load clone targets. Close and try again.' : 'No compatible targets are available for this account.' }}</p>
-          <q-select v-model="targetIds" :options="targets" label="Targets and environments" multiple use-chips emit-value map-options outlined class="q-mb-md" />
-          <q-input v-if="!source" v-model="names" type="textarea" rows="3" outlined label="Usernames — one per line" hint="Paste usernames, or two spreadsheet columns: username and secret reference. One account will be added for each selected target." />
-          <div class="row q-gutter-md q-my-md">
-            <q-select v-model="auth" :options="Object.values(AuthKind)" label="Default authentication" outlined />
-            <q-select v-model="tagIds" :options="tagOptions" label="Tags for new rows" multiple use-chips emit-value map-options outlined />
-            <q-btn label="Add rows" color="primary" :disable="!targetIds.length || (!source && !names.trim())" @click="addRows" />
-          </div>
-          <div v-for="(row, index) in rows" :key="row.id" class="q-pa-md q-mb-md rounded-borders bulk-row">
-          <div class="row q-gutter-sm items-start">
-            <q-input v-model="row.account.userName" outlined label="Username" class="col" />
-            <q-select v-model="row.account.targetId" :options="targets" emit-value map-options outlined label="Target" class="col" @update:model-value="setKind(row)" />
-            <q-select v-model="row.account.authKind" :options="Object.values(AuthKind)" outlined label="Authentication" class="col" />
-            <q-select v-model="row.account.secretBinding!.kind" :options="Object.values(SecretBindingKind)" outlined label="Secret type" class="col" />
-            <q-input v-if="row.account.secretBinding!.kind === SecretBindingKind.PlainReference" v-model="row.account.secretBinding!.plainReference" outlined label="Secret reference" class="col" />
-            <template v-if="row.account.secretBinding!.kind === SecretBindingKind.AzureKeyVault">
-              <q-select v-model="row.account.secretBinding!.azureKeyVault!.providerId" :options="providerOptions" emit-value map-options outlined label="Secret provider" class="col" />
-              <q-input v-model="row.account.secretBinding!.azureKeyVault!.secretName" outlined label="Secret name" class="col" />
-              <q-input v-model="row.account.secretBinding!.azureKeyVault!.version" outlined label="Secret version (optional)" class="col" />
-            </template>
-            <q-btn flat icon="delete" :aria-label="`Remove row ${index + 1}`" @click="rows.splice(index, 1)" />
-          </div>
-          <q-expansion-item label="Row tags and grants" dense class="q-mt-sm">
-            <q-select v-model="row.account.tagIds" :options="tagOptions" label="Row tags" multiple use-chips emit-value map-options outlined />
-            <div v-for="(grant, grantIndex) in row.account.grants" :key="grantIndex" class="row q-gutter-sm q-mt-sm">
-              <q-input v-model="grant.database" outlined label="Grant database" class="col" />
-              <q-input v-model="grant.schema" outlined label="Grant schema" class="col" />
-              <q-select v-model="grant.privileges" :options="Object.values(Privilege)" multiple use-chips outlined label="Row privileges" class="col" />
-              <q-btn flat icon="delete" :aria-label="`Remove grant ${grantIndex + 1} from row ${index + 1}`" @click="row.account.grants.splice(grantIndex, 1)" />
+  <q-dialog :model-value="true" persistent aria-labelledby="batch-title" @escape-key="close">
+    <q-card class="batch-card">
+      <header class="batch-header">
+        <div class="row items-center no-wrap">
+          <h2 id="batch-title" ref="heading" class="col" tabindex="-1">{{ title }}</h2>
+          <q-btn flat round dense icon="close" aria-label="Close dialog" :disable="busy" @click="close" />
+        </div>
+        <ol v-if="!saved" class="steps" aria-label="Progress">
+          <li v-for="(label, i) in steps" :key="label" :aria-current="i === step ? 'step' : undefined" :class="{ reached: i <= step }">
+            <span><q-icon v-if="i < step" name="check" size="15px" /><template v-else>{{ i + 1 }}</template></span>
+            {{ label }}
+          </li>
+        </ol>
+      </header>
+
+      <div ref="body" class="batch-body" :inert="busy || undefined">
+        <div v-if="error || !canSubmit" class="alert" role="alert">{{ error || 'You no longer have permission to do this.' }}</div>
+
+        <div v-show="step === 0" class="stack">
+          <template v-if="mode === 'clone' && source">
+            <div class="summary">
+              <q-icon name="content_copy" color="primary" size="21px" />
+              <div>
+                <strong>{{ accountLabel(source) }}</strong> on {{ resolveTargetName(source) }}
+                <div class="muted">{{ authLabel(source.authKind) }} · {{ countLabel(source.grants?.length ?? 0, 'grant') }}
+                  <template v-if="source.tagIds?.length"> · {{ countLabel(source.tagIds.length, 'tag') }}</template>
+                  <template v-if="source.parameters"> · {{ countLabel(Object.keys(source.parameters).length, 'parameter') }}</template></div>
+                <div v-if="unsavedSource">Only the saved settings will be copied. Your unsaved edits stay on the original.</div>
+              </div>
             </div>
-            <q-btn flat label="Add row grant" @click="row.account.grants.push({ database: '', privileges: [] })" />
-          </q-expansion-item>
+            <div>
+              <h3>Where should the copies go?</h3>
+              <CloneTargetPicker v-model="clones" kind="account" :id="source.id!" />
+            </div>
+            <div v-if="source.secretBinding?.kind !== SecretBindingKind.None">
+              <q-checkbox v-model="reuse" label="Reuse the original secret reference" class="reuse-secret" />
+              <div class="muted">
+                {{ reuse ? 'Each copy will point to the same secret.' : 'Copies start without a secret reference. You can set one for each copy in review.' }}
+                <div v-if="reuse">{{ secretLabel(source.secretBinding, providers) }}</div>
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="grantsOnly">
+            <div>
+              <h3>Which accounts need grants?</h3>
+              <p>Choose one target to see its accounts. Existing privileges will be kept.</p>
+            </div>
+            <AccountTargetPicker v-model="destinations" :targets="options" single />
+            <GrantAccountPicker v-if="chosen.length" :key="chosen[0]?.id"
+              v-model="selected" :accounts="accountsOnTarget" />
+          </template>
+
+          <template v-else>
+            <div>
+              <h3>Which accounts do you need?</h3>
+              <p>Enter one username per line. Each username gets an account on every selected target.</p>
+            </div>
+            <q-input v-model="names" label="Usernames" type="textarea" rows="4" outlined autocomplete="off"
+              placeholder="orders_reader&#10;orders_writer" spellcheck="false" />
+            <div class="paste-note muted">You can paste secret references in a second column. Never paste passwords.</div>
+            <AccountTargetPicker v-model="destinations" :targets="options" />
+            <q-expansion-item class="settings" icon="tune" label="Authentication, tags and grants"
+              :caption="settingsCaption" v-model="settingsOpen">
+              <div class="stack settings-body">
+                <q-select v-model="auth" outlined dense emit-value map-options label="Authentication" :options="authOptions" />
+                <q-select v-model="tagIds" outlined dense multiple use-chips emit-value map-options label="Tags" :options="tagOptions" />
+                <q-toggle v-model="withGrants" label="Add grants to every new account" />
+                <BulkGrantFields v-if="withGrants" v-model="fields" :sql="sql" />
+              </div>
+            </q-expansion-item>
+          </template>
+          <div v-if="custom.size" class="muted">
+            Individually edited accounts keep their own settings.
+            <q-btn flat dense no-caps color="primary" label="Reset individual edits" @click="custom.clear()" />
           </div>
-          <q-checkbox v-model="skipExisting" label="Skip usernames already present on the target (never overwrite)" />
+          <div v-if="issue" class="alert" role="alert">{{ issue }}</div>
+          <div v-else-if="mode === 'create' && !grantReady" class="muted">
+            Enter a database and choose privileges, or turn off grants under account settings.
+          </div>
+          <div v-else-if="count && mode === 'create'" class="summary" role="status">
+            <q-icon name="group_add" color="primary" size="22px" />
+            <div>
+              <strong>{{ countLabel(count, 'account') }} to review</strong>
+              <div class="muted">{{ countLabel(parsed.entries.length, 'username') }} × {{ countLabel(chosen.length, 'target') }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="grantsOnly && step === 1" class="stack">
+          <div>
+            <h3>{{ countLabel(count, 'account') }} on {{ chosen[0]?.label }}</h3>
+            <p>{{ selectedNames }}</p>
+          </div>
+          <BulkGrantFields v-model="fields" :sql="sql" />
+          <div v-if="issue" class="alert" role="alert">{{ issue }}</div>
+        </div>
+
+        <template v-if="step === last">
+          <div v-if="editing" class="stack">
+            <div>
+              <h3>Edit account on {{ editing.target.label }}</h3>
+              <p>These settings apply only to this account.</p>
+            </div>
+            <BulkAccountEditor v-model="editing.account" :sql="isSql(editing.target)"
+              :mongo="editing.target.storeKind?.toLowerCase() === 'mongodb'" :tags="tagOptions" :providers="providers" />
+            <div v-if="editIssue" class="alert" role="alert">{{ editIssue }}</div>
+            <div v-if="review.length > 1 && changes.some(r => r.id === editing?.id)">
+              <q-btn flat no-caps icon="remove_circle_outline" label="Skip this account" @click="omitAccount" />
+            </div>
+          </div>
+          <div v-else class="stack">
+            <div aria-live="polite">
+              <h3 class="review-heading">
+                <q-icon v-if="saved" name="check_circle" color="positive" size="24px" />
+                {{ summary }}
+              </h3>
+              <p v-if="grantsOnly">{{ review[0]?.target.label }} · Existing privileges are preserved.</p>
+              <p v-else-if="!saved && !duplicates.length">Use Edit to change the settings for an individual account.</p>
+              <p v-else-if="saved">Saved in Fuse. Existing accounts were left unchanged.</p>
+            </div>
+            <div v-if="!saved && duplicates.length" class="duplicates">
+              <q-checkbox v-model="skipDuplicates" :label="'Skip ' + countLabel(duplicates.length, 'duplicate')" />
+              <div class="muted">{{ skipDuplicates ? 'Skipped accounts will stay unchanged.' : 'Skip or edit the highlighted accounts. Existing accounts stay unchanged.' }}</div>
+            </div>
+            <div v-if="blocked" class="alert" role="alert">
+              Nothing was saved. Resolve the issues below and review again.
+              <q-btn v-if="grantsOnly" flat dense no-caps color="primary" label="Refresh accounts" @click="refreshSelection" />
+            </div>
+            <BulkAccountReview :rows="review" :saved="saved" :grants-only="grantsOnly" :cloning="mode === 'clone'" :skip-duplicates="skipDuplicates"
+              :tags="tagLookup" :providers="providers" :omitted="omitted" @restore="omitted.delete($event)" @edit="edit" />
+          </div>
         </template>
-        <template v-else>
-          <p>{{ selected.length }} selected accounts. Choose accounts on one target at a time so database names are unambiguous.</p>
-          <ul><li v-for="a in selected" :key="a.id">{{ a.userName }} — {{ targetLabel(a.targetId) }}</li></ul>
-        </template>
-        <q-separator class="q-my-md" />
-        <h3 class="text-subtitle1">{{ grantsOnly ? 'Add permissions' : 'Additional grants for every new account' }}</h3>
-        <p>Existing privileges are preserved. Database and schema names describe intended permissions; this does not check or change the live database.</p>
-        <div class="row q-gutter-md">
-          <q-input v-model="databases" outlined label="Databases (one per line)" type="textarea" rows="2" class="col" />
-          <q-input v-model="schema" outlined label="Schema (optional)" class="col" />
-          <q-select v-model="privileges" :options="Object.values(Privilege)" multiple use-chips outlined label="Privileges" class="col" />
-        </div>
-        <div class="q-mt-lg row q-gutter-sm">
-          <q-btn flat label="Cancel" :disable="busy" @click="close" />
-          <q-btn color="primary" label="Review changes" :disable="!canSubmit" :loading="busy" @click="submit(true)" />
-        </div>
-      </template>
-      <template v-else>
-        <h3 class="text-subtitle1">{{ result?.applied ? 'Results — saved in Fuse' : 'Review changes' }}</h3>
-        <q-markup-table flat bordered wrap-cells>
-          <thead><tr><th>Account / target</th><th>Details</th><th>Status</th></tr></thead>
-          <tbody><tr v-for="item in result?.results" :key="item.id">
-            <td>{{ rowLabel(item.id) }}</td><td class="text-left" style="white-space: pre-wrap">{{ detail(item.id) }}</td>
-            <td>{{ item.status }}<div class="text-negative">{{ item.error }}</div></td>
-          </tr></tbody>
-        </q-markup-table>
-        <p v-if="blocked">Nothing has been saved. Correct the blocked rows and review again.</p>
-        <p v-else-if="!result?.applied">Only the changes shown above will be saved. No SQL operations will run.</p>
-        <div class="row q-gutter-sm q-mt-lg">
-          <q-btn v-if="!result?.applied" flat label="Back to editing" :disable="busy" @click="review = false" />
-          <q-btn v-if="!result?.applied" color="primary" :label="grantsOnly ? 'Assign grants' : 'Create accounts'" :disable="blocked || !canSubmit" :loading="busy" @click="submit(false)" />
-          <q-btn v-else color="primary" label="Done" @click="close" />
-        </div>
-      </template>
       </div>
-      <q-inner-loading :showing="busy" label="Checking and saving the batch…" />
+
+      <footer class="batch-footer">
+        <div class="inventory-note">
+          <q-icon name="info_outline" size="17px" />
+          <span>Only Fuse inventory is updated. Live access stays the same.</span>
+        </div>
+        <div class="controls">
+          <q-btn v-if="!saved" flat no-caps :label="backLabel" :disable="busy" @click="back" />
+          <q-btn no-caps color="primary" unelevated :label="actionLabel" :disable="!enabled" :loading="busy" @click="next" />
+        </div>
+      </footer>
     </q-card>
   </q-dialog>
 </template>
+
 <script setup lang="ts">
-import { uid } from 'quasar'
-import { computed, ref, watch } from 'vue'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { AuthKind, SecretBindingKind, Privilege, TargetKind, type Account, type IGrant } from 'api/client'
-import { useFuseClient } from '../../composables/useFuseClient'
-import { useApplications } from '../../composables/useApplications'
-import { useDataStores } from '../../composables/useDataStores'
-import { useMessageBrokers } from '../../composables/useMessageBrokers'
-import { useExternalResources } from '../../composables/useExternalResources'
-import { useEnvironments } from '../../composables/useEnvironments'
-import { useSecretProviders } from '../../composables/useSecretProviders'
+import { computed, nextTick, ref } from 'vue'
+import { AuthKind, CreateAccount, SecretBindingKind, type Account } from 'api/client'
 import { useTags } from '../../composables/useTags'
-import { useDialogDraft } from '../../composables/useDialogDraft'
-import { useBulkAccounts, type BulkRow, type BulkResponse } from '../../composables/useBulkAccounts'
-const props = withDefaults(defineProps<{ modelValue: boolean; source?: Account | null; selected?: Account[]; grantsOnly?: boolean; canSubmit?: boolean }>(), { selected: () => [], canSubmit: true })
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
-const apps = useApplications(), stores = useDataStores(), brokers = useMessageBrokers(), externals = useExternalResources(), envs = useEnvironments(), providers = useSecretProviders(), tags = useTags()
-const api = useBulkAccounts(), cache = useQueryClient()
-const client = useFuseClient()
-const cloneTargets = useQuery({
-  queryKey: computed(() => ['account-clone-targets', props.source?.id]),
-  enabled: computed(() => props.modelValue && !!props.source?.id),
-  queryFn: () => client.accountCloneTargets(props.source!.id!)
+import { useSecretProviders } from '../../composables/useSecretProviders'
+import { useBulkAccounts } from '../../composables/useBulkAccounts'
+import CloneTargetPicker from '../CloneTargetPicker.vue'
+import AccountTargetPicker from './AccountTargetPicker.vue'
+import GrantAccountPicker from './GrantAccountPicker.vue'
+import BulkGrantFields from './BulkGrantFields.vue'
+import BulkAccountEditor from './BulkAccountEditor.vue'
+import BulkAccountReview from './BulkAccountReview.vue'
+import { useAccountBatchDraft } from './useAccountBatchDraft'
+import {
+  accountLabel, authLabel, authOptions, countLabel, secretLabel, type DraftRow, type Mode, type ReviewRow
+} from './bulkAccounts'
+
+const props = defineProps<{
+  mode: Mode
+  source?: Account
+  unsavedSource?: boolean
+  accounts?: Account[]
+  canSubmit: boolean
+}>()
+const emit = defineEmits<{ close: [] }>()
+const grantsOnly = props.mode === 'grants'
+const title = { create: 'Create multiple accounts', clone: 'Clone account', grants: 'Add grants' }[props.mode]
+const steps = grantsOnly ? ['Accounts', 'Grants', 'Review'] : [props.source ? 'Environments' : 'Accounts', 'Review']
+const step = ref(0)
+const last = steps.length - 1
+const heading = ref<HTMLElement>()
+const body = ref<HTMLElement>()
+const settingsOpen = ref(false)
+const editing = ref<DraftRow>()
+const { options: tagOptions, lookup: tagLookup } = useTags()
+const providerQuery = useSecretProviders()
+const providers = computed(() => providerQuery.data.value ?? [])
+const {
+  names, parsed, auth, tagIds, reuse, destinations, clones, selected, fields, draft, custom,
+  chosen, options, accountsOnTarget, isSql, sql, count, grants, issue, grantReady, canContinue,
+  buildRows, resolveTargetName, withGrants
+} = useAccountBatchDraft(props)
+const {
+  busy, error, saved, review, duplicates, skipDuplicates, blocked, changes, ready, preview, confirm, omitted, refreshAccounts
+} = useBulkAccounts(() => props.canSubmit, props.source)
+
+const selectedNames = computed(() => {
+  const accounts = accountsOnTarget.value.filter(a => selected.value.includes(a.id!))
+  return accounts.slice(0, 4).map(accountLabel).join(', ') + (accounts.length > 4 ? ' and ' + (accounts.length - 4) + ' more' : '')
 })
-const rows = ref<BulkRow[]>([]), names = ref(''), targetIds = ref<string[]>([]), tagIds = ref<string[]>([])
-const auth = ref(AuthKind.UserPassword), skipExisting = ref(false), databases = ref(''), schema = ref(''), privileges = ref<Privilege[]>([])
-const review = ref(false), busy = ref(false), error = ref(''), result = ref<BulkResponse>()
-const targets = computed(() => {
-  const env = (id?: string) => id ? envs.lookup.value[id] ?? id : 'No environment'
-  const all = [
-    ...(apps.data.value ?? []).flatMap(a => (a.instances ?? []).map(i => ({ value: i.id!, label: `${a.name} — ${env(i.environmentId)}`, kind: TargetKind.Application }))),
-    ...(stores.data.value ?? []).map(a => ({ value: a.id!, label: `${a.name} — ${env(a.environmentId)}`, kind: TargetKind.DataStore })),
-    ...(brokers.data.value ?? []).map(a => ({ value: a.id!, label: `${a.name} — ${env(a.environmentId)}`, kind: TargetKind.MessageBroker })),
-    ...(externals.data.value ?? []).map(a => ({ value: a.id!, label: a.name ?? a.id!, kind: TargetKind.External }))
-  ]
-  return props.source ? all.filter(t => (cloneTargets.data.value ?? []).some(c => c.id === t.value)) : all
+const settingsCaption = computed(() => [
+  authLabel(auth.value), tagIds.value.length ? countLabel(tagIds.value.length, 'tag') : '',
+  grants.value.length ? countLabel(grants.value.length, 'grant') : ''
+].filter(Boolean).join(' · '))
+const editIssue = computed(() => {
+  const a = editing.value?.account
+  if (!a) return ''
+  if (a.authKind === AuthKind.UserPassword && !a.userName?.trim()) return 'Enter a username.'
+  const binding = a.secretBinding
+  if (binding?.kind === SecretBindingKind.PlainReference && !binding.plainReference?.trim()) return 'Enter a secret reference.'
+  if (binding?.kind === SecretBindingKind.AzureKeyVault && (!binding.azureKeyVault?.providerId || !binding.azureKeyVault.secretName?.trim()))
+    return 'Choose a provider and enter the secret name.'
+  if (a.grants?.some(g => !g.privileges?.length)) return 'Choose privileges for each grant.'
+  return ''
 })
-const tagOptions = computed(() => Object.entries(tags.tagInfoLookup.value).map(([value, t]) => ({ value, label: t.name })))
-const providerOptions = computed(() => (providers.data.value ?? []).map(p => ({ value: p.id!, label: p.name })))
-function targetLabel(id?: string) { return targets.value.find(t => t.value === id)?.label ?? id ?? '' }
-function setKind(row: BulkRow) { row.account.targetKind = targets.value.find(t => t.value === row.account.targetId)?.kind }
-const draft = useDialogDraft(() => ({ rows: rows.value, names: names.value, targetIds: targetIds.value, tagIds: tagIds.value, auth: auth.value, skipExisting: skipExisting.value, databases: databases.value, schema: schema.value, privileges: privileges.value }), () => props.modelValue)
-watch(() => props.modelValue, open => {
-  if (!open) return
-  rows.value = []; names.value = ''; targetIds.value = []; tagIds.value = [...(props.source?.tagIds ?? [])]; auth.value = props.source?.authKind ?? AuthKind.UserPassword
-  skipExisting.value = false; databases.value = ''; schema.value = ''; privileges.value = []; review.value = false; result.value = undefined; error.value = ''
-})
-function close() { if (!busy.value) void draft.discard(() => emit('update:modelValue', false)) }
-function addRows() {
-  const entries = props.source ? [[props.source.userName ?? '', '']] : names.value.split(/\r?\n/).filter(x => x.trim()).map(x => x.split('\t'))
-  if (rows.value.length + entries.length * targetIds.value.length > 100) { error.value = 'A batch can contain at most 100 accounts.'; return }
-  for (const targetId of targetIds.value) for (const [userName, reference] of entries) {
-    const binding = props.source?.secretBinding ? JSON.parse(JSON.stringify(props.source.secretBinding)) : { kind: reference ? SecretBindingKind.PlainReference : SecretBindingKind.None, plainReference: reference ?? '' }
-    binding.azureKeyVault ??= { providerId: '', secretName: '' }
-    rows.value.push({ id: uid(), account: { targetId, targetKind: targets.value.find(t => t.value === targetId)!.kind, userName: userName?.trim(), authKind: auth.value, secretBinding: binding, tagIds: [...tagIds.value], parameters: props.source?.parameters ? { ...props.source.parameters } : undefined, grants: JSON.parse(JSON.stringify(props.source?.grants ?? [])) } })
+const nothingToSave = computed(() => step.value === last && !editing.value && !changes.value.length &&
+  !blocked.value && (!duplicates.value.length || skipDuplicates.value))
+const summary = computed(() => {
+  const n = changes.value.length
+  if (saved.value) {
+    const skipped = review.value.length - n
+    if (!n) return 'All accounts are up to date'
+    return countLabel(n, 'account') + (grantsOnly ? ' updated' : ' created') +
+      (skipped ? ' · ' + skipped + (grantsOnly ? ' unchanged' : ' skipped') : '')
   }
-  error.value = ''
+  if (!n && !blocked.value && !duplicates.value.length) return omitted.size ? 'All accounts skipped' : 'No changes needed'
+  if (!n) return skipDuplicates.value ? 'All duplicates skipped' : 'No accounts ready to save'
+  if (!grantsOnly) return countLabel(n, 'account') + ' to create'
+  const affected = n === review.value.length ? countLabel(n, 'account') : n + ' of ' + countLabel(review.value.length, 'account')
+  return affected + ' will gain privileges'
+})
+const backLabel = computed(() => editing.value ? 'Cancel edit' : step.value ? 'Back' : 'Cancel')
+const actionLabel = computed(() => {
+  if (saved.value || nothingToSave.value) return 'Done'
+  if (editing.value) return 'Update review'
+  if (step.value === last) {
+    if (!changes.value.length) return grantsOnly ? 'Add grants' : 'Create accounts'
+    return (grantsOnly ? 'Add grants to ' : 'Create ') + countLabel(changes.value.length, 'account')
+  }
+  if (step.value === 0 && grantsOnly) return 'Choose grants'
+  if (props.source) return count.value ? 'Review ' + (count.value === 1 ? '1 copy' : count.value + ' copies') : 'Review copies'
+  return grantsOnly ? 'Review grants' : 'Review accounts'
+})
+const enabled = computed(() => {
+  if (busy.value) return false
+  if (saved.value) return true
+  if (!props.canSubmit) return false
+  if (editing.value) return !editIssue.value
+  if (step.value === last) return ready.value || nothingToSave.value
+  return canContinue.value && ((grantsOnly && step.value === 0) || grantReady.value)
+})
+
+async function focusStep() {
+  await nextTick()
+  if (body.value) body.value.scrollTop = 0
+  heading.value?.focus({ preventScroll: true })
 }
-function grants(): IGrant[] { return [...new Set(databases.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))].map(database => ({ database, schema: schema.value.trim() || undefined, privileges: [...privileges.value] })) }
-function payloadRows() {
-  return rows.value.map(row => {
-    const merged: IGrant[] = JSON.parse(JSON.stringify(row.account.grants ?? []))
-    for (const g of grants()) {
-      const found = merged.find(x => (x.database ?? '').trim().toLowerCase() === g.database!.toLowerCase() && (x.schema ?? '').trim().toLowerCase() === (g.schema ?? '').toLowerCase())
-      if (found) found.privileges = [...new Set([...(found.privileges ?? []), ...g.privileges!])]; else merged.push(g)
+function close() {
+  if (!busy.value) void draft.discard(() => emit('close'))
+}
+function back() {
+  if (busy.value) return
+  error.value = ''
+  if (editing.value) editing.value = undefined
+  else if (step.value > 0) step.value--
+  else return close()
+  void focusStep()
+}
+async function refreshSelection() {
+  if (!await refreshAccounts()) return
+  step.value = 0
+  error.value = ''
+  await focusStep()
+}
+function omitAccount() {
+  if (!editing.value) return
+  omitted.add(editing.value.id)
+  back()
+}
+function edit(row: ReviewRow) {
+  editing.value = { ...row, account: CreateAccount.fromJS(row.account) }
+  error.value = ''
+  void focusStep()
+}
+async function next() {
+  if (!enabled.value) return
+  if (saved.value || nothingToSave.value) {
+    emit('close')
+    return
+  }
+  if (grantsOnly && step.value === 0) {
+    step.value++
+  } else if (step.value === last && !editing.value) {
+    await confirm()
+    if (saved.value) draft.markClean()
+  } else {
+    const rows = buildRows()
+    if (editing.value) {
+      const row = rows.find(r => r.id === editing.value!.id)
+      if (row) row.account = editing.value.account
     }
-    const b = row.account.secretBinding
-    const secretBinding = { kind: b.kind, plainReference: b.kind === SecretBindingKind.PlainReference ? b.plainReference : undefined, azureKeyVault: b.kind === SecretBindingKind.AzureKeyVault ? { ...b.azureKeyVault, providerId: b.azureKeyVault?.providerId || '00000000-0000-0000-0000-000000000000' } : undefined }
-    return { ...row, account: { ...row.account, grants: merged, secretBinding } }
-  })
-}
-const blocked = computed(() => result.value?.results.some(r => r.status === 'Blocked') ?? true)
-function rowLabel(id: string) { const a = props.grantsOnly ? props.selected.find(x => x.id === id) : rows.value.find(x => x.id === id)?.account; return a ? `${a.userName} — ${targetLabel(a.targetId)}` : 'Batch' }
-function detail(id: string) {
-  const row = payloadRows().find(r => r.id === id)?.account
-  const gs = props.grantsOnly ? grants() : row?.grants ?? []
-  const grantText = gs.map(g => `${g.database || '(all databases)'}${g.schema ? '.' + g.schema : ''}: ${(g.privileges ?? []).join(', ')}`).join('\n') || 'No grants'
-  if (!row) return grantText
-  const b = row.secretBinding
-  const secret = b?.kind === SecretBindingKind.AzureKeyVault ? `${providerOptions.value.find(p => p.value === b.azureKeyVault?.providerId)?.label ?? b.azureKeyVault?.providerId} / ${b.azureKeyVault?.secretName}${b.azureKeyVault?.version ? ' @ ' + b.azureKeyVault.version : ''}` : b?.plainReference ?? 'None'
-  return `${row.authKind}; secret: ${secret}\nTags: ${(row.tagIds ?? []).map(id => tags.tagInfoLookup.value[id]?.name ?? id).join(', ') || 'None'}\n${grantText}`
-}
-async function submit(preview: boolean) {
-  error.value = ''
-  if (!props.canSubmit) { error.value = 'You no longer have permission for this operation.'; return }
-  if (props.grantsOnly && new Set(props.selected.map(a => `${a.targetKind}:${a.targetId}`)).size !== 1) { error.value = 'Select accounts on one target for this grant batch.'; return }
-  busy.value = true
-  try {
-    result.value = props.grantsOnly ? await api.grants(props.selected.map(a => a.id!), grants(), preview) : await api.create(payloadRows(), preview, skipExisting.value)
-    review.value = true
-    if (result.value.applied) { draft.markClean(); await cache.invalidateQueries({ queryKey: ['accounts'] }); await cache.invalidateQueries({ queryKey: ['account'] }); await cache.invalidateQueries({ queryKey: ['account-sql-status'] }); await cache.invalidateQueries({ queryKey: ['sql-permissions-overview'] }) }
-  } catch (e) { error.value = e instanceof Error ? e.message : 'Unable to complete batch.' }
-  finally { busy.value = false }
+    if (await preview(rows, grantsOnly ? grants.value : undefined)) {
+      if (editing.value) custom.set(editing.value.id, editing.value.account)
+      editing.value = undefined
+      step.value = last
+    }
+  }
+  await focusStep()
 }
 </script>
 
 <style scoped>
-.bulk-row { border: 1px solid rgba(128, 128, 128, .35); }
+.batch-card {
+  display: flex;
+  flex-direction: column;
+  width: 730px;
+  max-width: calc(100vw - 32px);
+  max-height: min(92dvh, 960px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border-radius: 16px;
+  color: var(--fuse-text);
+}
+.batch-header, .batch-footer { flex-shrink: 0; }
+.batch-header { padding: 20px 26px 16px; border-bottom: 1px solid var(--fuse-panel-border); }
+h2, h3 { margin: 0; font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; }
+h2 { font-size: 22px; outline: none; }
+h3 { font-size: 17px; }
+h3 + .q-list { margin-top: 12px; }
+.steps, .steps li, .steps span, .summary, .batch-footer, .controls, .inventory-note, .review-heading {
+  display: flex;
+  align-items: center;
+}
+.steps { padding: 0; margin: 14px 0 0; list-style: none; }
+.steps li { color: var(--fuse-text-muted); font-size: 13px; gap: 8px; font-weight: 500; }
+.steps li + li::before { content: ''; width: 36px; height: 1px; background: var(--fuse-panel-border); margin: 0 4px 0 12px; }
+.steps span { border-radius: 50%; background: var(--fuse-panel-bg); width: 23px; height: 23px; justify-content: center; }
+.steps .reached { color: var(--q-primary); }
+.reached span { background: var(--fuse-accent-soft); }
+.steps [aria-current] span { background: var(--q-primary); color: var(--fuse-card-bg); }
+.batch-body { min-height: 0; padding: 22px 26px; overflow-y: auto; overscroll-behavior: contain; }
+.stack { display: flex; flex-direction: column; gap: 18px; }
+p { margin: 5px 0 0; color: var(--fuse-text-muted); }
+.muted { font-size: 13px; color: var(--fuse-text-muted); }
+.paste-note { margin-top: -10px; }
+.settings { border-radius: 10px; border: 1px solid var(--fuse-panel-border); }
+.settings :deep(.q-item__section--avatar) { min-width: 36px; }
+.settings-body { padding: 12px 16px 16px; }
+.summary { gap: 14px; padding: 12px 16px; border-radius: 10px; background: var(--fuse-accent-soft); }
+.alert, .duplicates { padding: 12px 16px; border-radius: 10px; }
+.alert { color: var(--q-negative); background: var(--fuse-status-error-bg); }
+.alert[role="alert"]:first-child { margin-bottom: 12px; }
+.duplicates { background: var(--fuse-status-drift-bg); }
+.reuse-secret { margin-left: -10px; }
+.duplicates .q-checkbox { margin: -8px 0 0 -10px; font-weight: 500; }
+.batch-footer { justify-content: space-between; gap: 20px; padding: 16px 26px; border-top: 1px solid var(--fuse-panel-border); }
+.inventory-note { color: var(--fuse-text-muted); align-items: flex-start; gap: 8px; max-width: 320px; font-size: 12px; line-height: 1.5; }
+.controls, .review-heading { gap: 8px; }
+.controls { flex-shrink: 0; }
+@media (max-width: 650px) {
+  .batch-card { max-width: 100%; border-radius: 12px; }
+  .controls .q-btn { padding-inline: 10px; }
+  .batch-header, .batch-body { padding: 16px; }
+  h2 { font-size: 19px; }
+  .steps li { gap: 4px; font-size: 12px; }
+  .steps li + li::before { width: 12px; margin: 0 2px 0 6px; }
+  .steps span { width: 20px; height: 20px; }
+  .batch-footer { padding: 12px 16px; flex-direction: column; gap: 10px; align-items: stretch; }
+  .inventory-note { max-width: none; }
+  .controls { justify-content: space-between; flex-wrap: wrap; }
+  .controls .q-btn:last-child { margin-left: auto; }
+  .stack { gap: 12px; }
+}
 </style>

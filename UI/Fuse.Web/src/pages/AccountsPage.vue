@@ -5,13 +5,14 @@
         <h1>Accounts</h1>
         <p class="subtitle">Manage credentials, authorisations, and grants for your targets.</p>
       </div>
-      <q-btn 
-        color="primary" 
-        label="Create Account" 
-        icon="add" 
-        :disable="!fuseStore.hasPermission(Permission.AccountsCreate)"
-        @click="router.push('/accounts/create')" 
-      />
+      <div class="account-actions">
+        <q-btn v-if="canAddGrants" flat color="primary" icon="key" label="Add grants"
+          :disable="!accounts.length" @click="action = 'grants'" />
+        <q-btn outline color="primary" icon="group_add" label="Create multiple"
+          :disable="!canCreate" @click="action = 'create'" />
+        <q-btn color="primary" label="Create Account" icon="add"
+          :disable="!canCreate" @click="router.push('/accounts/create')" />
+      </div>
     </div>
 
     <q-banner v-if="accountError" dense class="bg-red-1 text-negative q-mb-md">
@@ -22,15 +23,16 @@
       You do not have permission to view accounts. Please log in with appropriate credentials.
     </q-banner>
 
-    <q-btn class="q-mb-md" label="Create multiple accounts" color="primary" :disable="!fuseStore.hasPermission(Permission.AccountsCreate)" @click="bulkOpen = true" />
-    <q-btn class="q-mb-md q-ml-sm" label="Assign grants" :disable="!selected.length || !fuseStore.hasPermission(Permission.AccountsUpdate)" @click="grantsOpen = true" />
-    <BulkAccountsDialog v-model="bulkOpen" :can-submit="fuseStore.hasPermission(Permission.AccountsCreate)" />
-    <BulkAccountsDialog v-model="grantsOpen" grants-only :selected="selected" :can-submit="fuseStore.hasPermission(Permission.AccountsUpdate)" />
+    <BulkAccountsDialog
+      v-if="action"
+      :mode="action"
+      :accounts="accounts"
+      :can-submit="action === 'grants' ? canAddGrants : canCreate"
+      @close="action = null"
+    />
     <AccountsTable
       v-if="fuseStore.hasPermission(Permission.AccountsRead)"
       :accounts="accounts"
-      :selected="selected"
-      @update:selected="selected = $event"
       :loading="isLoading"
       :pagination="pagination"
       :tag-info-lookup="tagInfoLookup"
@@ -49,18 +51,14 @@ import { computed, ref } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
-import { Account, TargetKind } from 'api/client'
+import { Account } from 'api/client'
 import { Permission } from 'permissions'
 import BulkAccountsDialog from '../components/accounts/BulkAccountsDialog.vue'
 import AccountsTable from '../components/accounts/AccountsTable.vue'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
 import { useTags } from '../composables/useTags'
-import { useApplications } from '../composables/useApplications'
-import { useEnvironments } from '../composables/useEnvironments'
-import { useDataStores } from '../composables/useDataStores'
-import { useExternalResources } from '../composables/useExternalResources'
-import { useMessageBrokers } from '../composables/useMessageBrokers'
+import { useAccountTargets } from '../composables/useAccountTargets'
 import { getErrorMessage } from '../utils/error'
 
 const client = useFuseClient()
@@ -68,13 +66,10 @@ const queryClient = useQueryClient()
 const router = useRouter()
 const fuseStore = useFuseStore()
 const tagsStore = useTags()
-const applicationsQuery = useApplications()
-const environmentsQuery = useEnvironments()
-const dataStoresQuery = useDataStores()
-const externalResourcesQuery = useExternalResources()
-const messageBrokersQuery = useMessageBrokers()
-
-const bulkOpen = ref(false), grantsOpen = ref(false), selected = ref<Account[]>([])
+const { resolveTargetName } = useAccountTargets()
+const canCreate = computed(() => fuseStore.hasPermission(Permission.AccountsCreate))
+const canAddGrants = computed(() => fuseStore.hasPermission(Permission.AccountsRead) && fuseStore.hasPermission(Permission.AccountsUpdate))
+const action = ref<'create' | 'grants' | null>(null)
 const pagination = { rowsPerPage: 10 }
 
 const { data, isLoading, error } = useQuery({
@@ -107,45 +102,23 @@ function confirmDelete(account: Account) {
     persistent: true
   }).onOk(() => deleteMutation.mutate(account.id!))
 }
-
-function resolveTargetName(account: Account) {
-  const targetId = account.targetId
-  if (!targetId) return '—'
-  switch (account.targetKind) {
-    case TargetKind.Application: {
-      // Treat targetId as instance id; fallback to legacy application id
-      const apps = applicationsQuery.data.value ?? []
-      const envLookup = environmentsQuery.lookup.value
-      for (const app of apps) {
-        const inst = (app.instances ?? []).find((i) => i.id === targetId)
-        if (inst) {
-          const appName = app.name ?? app.id ?? 'Application'
-          const envName = inst.environmentId ? (envLookup[inst.environmentId] ?? inst.environmentId) : '—'
-          return `${appName} — ${envName}`
-        }
-      }
-      return apps.find((a) => a.id === targetId)?.name ?? targetId
-    }
-    case TargetKind.DataStore:
-      return dataStoresQuery.data.value?.find((item) => item.id === targetId)?.name ?? targetId
-    case TargetKind.External:
-      return externalResourcesQuery.data.value?.find((item) => item.id === targetId)?.name ?? targetId
-    case TargetKind.MessageBroker:
-      return messageBrokersQuery.data.value?.find((item) => item.id === targetId)?.name ?? targetId
-    default:
-      return targetId
-  }
-}
 </script>
 
 <style scoped>
 @import '../styles/pages.css';
 
-.form-dialog {
-  min-width: 540px;
+.page-header, .account-actions {
+  flex-wrap: wrap;
+  gap: 0.75rem;
 }
 
-.form-dialog.large {
-  min-width: 760px;
+.account-actions {
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 600px) {
+  .account-actions { gap: 0.5rem; }
+  .account-actions :deep(.q-btn) { flex: 1 0 auto; }
 }
 </style>

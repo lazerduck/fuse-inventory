@@ -8,7 +8,7 @@
       :dirty="draft.isDirty.value"
       :saved="draft.hasSaved.value"
       :can-modify="canModify && !isLoadingInitialData && !loadError"
-      :show-clone="isEditMode && account?.targetKind !== TargetKind.External"
+      :show-clone="!!account && canClone && account.targetKind !== TargetKind.External && !isSaving"
       @cancel="handleCancel"
       @save="handleSave"
       @save-close="handleSave(true)"
@@ -108,18 +108,19 @@
       @copy="copySecretToClipboard"
     />
 
-    <CloneAcrossEnvironmentsDialog v-if="accountId" v-model="isCloneDialogOpen"
-      kind="account" :id="accountId" :saving="isCloning" @clone="handleClone" />
+    <BulkAccountsDialog v-if="isCloneDialogOpen && account"
+      mode="clone" :source="account" :can-submit="canClone"
+      :unsaved-source="draft.isDirty.value" @close="isCloneDialogOpen = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import CloneAcrossEnvironmentsDialog from '../components/CloneAcrossEnvironmentsDialog.vue'
+import BulkAccountsDialog from '../components/accounts/BulkAccountsDialog.vue'
 import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
 import { useSaveShortcut } from '../composables/useSaveShortcut'
 import { computed, ref, watch } from 'vue'
 import { Notify, Dialog } from 'quasar'
-import { Grant, CloneAccount, TargetKind, EntityType } from 'api/client'
+import { Grant, TargetKind, EntityType } from 'api/client'
 import { Permission } from 'permissions'
 import AccountForm from '../components/accounts/AccountForm.vue'
 import AccountGrantsSection from '../components/accounts/AccountGrantsSection.vue'
@@ -133,10 +134,7 @@ import AccountSecretRevealDialog from './account-edit/components/AccountSecretRe
 import { useAccountEdit } from './account-edit/composables/useAccountEdit'
 import { useAccountGrants, type GrantFormInput } from './account-edit/composables/useAccountGrants'
 import { useAccountSecretOperations } from './account-edit/composables/useAccountSecretOperations'
-import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
-import { useMutation, useQueryClient } from '@tanstack/vue-query'
-import { getErrorMessage } from '../utils/error'
 
 const {
   draft,
@@ -264,33 +262,8 @@ function handleGrantDeleteRequest({ grant }: { grant: Grant }) {
   }).onOk(() => deleteGrant(grant.id!))
 }
 
-// Clone across environments
-const client2 = useFuseClient()
-const queryClient2 = useQueryClient()
+const canClone = computed(() => canRead.value && fuseStore.hasPermission(Permission.AccountsCreate))
 const isCloneDialogOpen = ref(false)
-
-const cloneMutation = useMutation({
-  mutationFn: ({ id, payload }: { id: string; payload: CloneAccount }) =>
-    client2.accountClone(id, payload),
-  onSuccess: (created) => {
-    queryClient2.invalidateQueries({ queryKey: ['accounts'] })
-    isCloneDialogOpen.value = false
-    Notify.create({ type: 'positive', message: `Cloned to ${created.length} environment${created.length !== 1 ? 's' : ''}` })
-  },
-  onError: (err) => {
-    Notify.create({ type: 'negative', message: getErrorMessage(err, 'Unable to clone account') })
-  }
-})
-
-const isCloning = computed(() => cloneMutation.isPending.value)
-
-function handleClone(targetIds: string[]) {
-  if (!accountId.value || targetIds.length === 0) return
-  const payload = Object.assign(new CloneAccount(), {
-    targetIds
-  })
-  cloneMutation.mutate({ id: accountId.value, payload })
-}
 </script>
 
 <style scoped>

@@ -129,13 +129,15 @@ for (const kind of ['account', 'identity']) {
       await page.getByRole('button', { name: 'Clone across environments', exact: true }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByRole('alert')).toContainText('Could not load');
-      const submit = dialog.getByRole('button', { name: 'Clone', exact: true });
+      const submit = dialog.getByRole('button', { name: kind === 'account' ? /^Review .*cop/ : 'Clone', exact: true });
       await expect(submit).toBeDisabled();
       await dialog.getByRole('button', { name: 'Retry' }).click();
       await dialog.getByRole('checkbox', { name: 'Test ' + suffix }).click();
       await expect(submit).toBeEnabled();
       await expectInsideScreen(dialog);
       await dialog.getByRole('button', { name: 'Cancel' }).click();
+      if (kind === 'account') await page.getByRole('button', { name: 'Discard changes' }).click();
+      await expect(dialog).toBeHidden();
     } finally {
       for (const path of cleanup.reverse()) expect((await adminApi.delete(path)).ok()).toBeTruthy();
     }

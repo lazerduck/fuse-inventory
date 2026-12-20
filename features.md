@@ -51,7 +51,10 @@ A comprehensive list of features and capabilities in Fuse-Inventory.
 - Apply database-level grants with schema and privilege detail:
   - Privileges: Select, Insert, Update, Delete, Execute, Connect, Alter, Control
 - Use secret bindings to store credentials via Azure Key Vault or a plain text reference
-- Clone accounts to different targets to quickly replicate configurations
+- Create up to 100 accounts at a time by pasting usernames and selecting targets. Review the proposed accounts, edit exceptions and skip duplicates before saving.
+- Clone a saved account into compatible environments and choose whether copies share its secret reference.
+- Add privileges to accounts on one target across several databases. Review only the new privileges and keep existing grants.
+- These actions update Fuse inventory only. Live provisioning is a separate operation.
 
 ### Identities
 - Track non-credential identity types used for access:
