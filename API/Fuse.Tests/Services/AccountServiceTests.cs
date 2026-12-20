@@ -14,17 +14,6 @@ namespace Fuse.Tests.Services;
 
 public partial class AccountServiceTests
 {
-    private sealed class TagLookupService : ITagService
-    {
-        private readonly IFuseStore _store;
-        public TagLookupService(IFuseStore store) => _store = store;
-        public Task<IReadOnlyList<Tag>> GetTagsAsync() => Task.FromResult((IReadOnlyList<Tag>)_store.Current!.Tags);
-        public Task<Tag?> GetTagByIdAsync(Guid id) => Task.FromResult(_store.Current!.Tags.FirstOrDefault(t => t.Id == id));
-        public Task<Result<Tag>> CreateTagAsync(CreateTag command) => throw new NotImplementedException();
-        public Task<Result<Tag>> UpdateTagAsync(UpdateTag command) => throw new NotImplementedException();
-        public Task<Result> DeleteTagAsync(DeleteTag command) => throw new NotImplementedException();
-    }
-
     private static InMemoryFuseStore NewStore(
         IEnumerable<Tag>? tags = null,
         IEnumerable<Account>? accounts = null,
@@ -61,7 +50,7 @@ public partial class AccountServiceTests
     {
         sqlInspector ??= Mock.Of<IAccountSqlInspector>();
         sqlCache ??= Mock.Of<ISqlPermissionsCache>();
-        return new AccountService(store, new TagLookupService(store), new SqlPermissionsInspector(sqlInspector), new FakeAuditService(), Mock.Of<ICurrentUser>());
+        return new AccountService(store, new SqlPermissionsInspector(sqlInspector), new FakeAuditService(), Mock.Of<ICurrentUser>());
     }
 
     [Fact]
@@ -72,7 +61,7 @@ public partial class AccountServiceTests
         var audit = new FakeAuditService();
         var actorId = Guid.NewGuid();
         var actor = Mock.Of<ICurrentUser>(u => u.UserName == "automation-key" && u.UserId == actorId);
-        var service = new AccountService(store, new TagLookupService(store), new SqlPermissionsInspector(Mock.Of<IAccountSqlInspector>()), audit, actor);
+        var service = new AccountService(store, new SqlPermissionsInspector(Mock.Of<IAccountSqlInspector>()), audit, actor);
         var command = new CreateAccount(target.Id, TargetKind.External, AuthKind.UserPassword,
             new SecretBinding(SecretBindingKind.PlainReference, "sensitive-reference", null), "test_acc_1",
             new Dictionary<string, string> { ["private"] = "do-not-log" }, []);

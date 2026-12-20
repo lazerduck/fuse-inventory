@@ -1,127 +1,208 @@
 using Fuse.Core.Commands;
+using Fuse.Core.Helpers;
 using Fuse.Core.Models;
+using static Fuse.Core.Commands.BulkAccountStatus;
+
 namespace Fuse.Core.Areas.Account;
 
 public partial class AccountService
 {
-    private static string Scope(Grant g) => $"{g.Database?.Trim().ToUpperInvariant()}\0{g.Schema?.Trim().ToUpperInvariant()}";
-    private static bool SameIdentity(Models.Account a, CreateAccount b) => a.TargetKind == b.TargetKind && a.TargetId == b.TargetId && string.Equals(a.UserName?.Trim(), b.UserName?.Trim(), StringComparison.OrdinalIgnoreCase);
-    private static bool SameRequest(Models.Account existing, CreateAccount incoming)
+    private const int BatchLimit = 100;
+
+    private sealed record BulkPlan(List<BulkAccountResult> Results, Dictionary<Guid, Models.Account> Changes)
     {
-        string Fingerprint(CreateAccount a) => System.Text.Json.JsonSerializer.Serialize(new
+        public static BulkPlan Invalid(string message) => new([new(Guid.Empty, Blocked, message)], []);
+        public bool CanApply => Results.All(r => r.Status is not (Blocked or Duplicate));
+    }
+
+    public Task<BulkAccountResponse> BulkCreateAsync(BulkCreateAccounts command) =>
+        RunBulkAsync(command.Preview, AuditAction.AccountCreated, s => PlanCreation(s, command));
+
+    public Task<BulkAccountResponse> BulkGrantsAsync(BulkAssignGrants command) =>
+        RunBulkAsync(command.Preview, AuditAction.AccountUpdated, s => PlanGrants(s, command));
+
+    private async Task<BulkAccountResponse> RunBulkAsync(bool preview, AuditAction action, Func<Snapshot, BulkPlan> plan)
+    {
+        if (preview) return new(false, plan(await _fuseStore.GetAsync()).Results);
+
+        // Recheck the entire batch under the write lock. Never mutate the cached account or grant collections.
+        BulkPlan batch = null!;
+        await _fuseStore.UpdateAsync(snapshot =>
         {
-            a.TargetId, a.TargetKind, a.AuthKind, a.SecretBinding,
-            UserName = a.UserName?.Trim(),
-            Parameters = (a.Parameters ?? []).OrderBy(x => x.Key),
-            Tags = (a.TagIds ?? []).Order(),
-            Grants = a.Grants.OrderBy(Scope).Select(g => new { Scope = Scope(g), Privileges = g.Privileges.Order() })
+            batch = plan(snapshot);
+            if (!batch.CanApply || batch.Changes.Count == 0) return snapshot;
+            var accounts = action == AuditAction.AccountCreated
+                ? snapshot.Accounts.Concat(batch.Changes.Values)
+                : snapshot.Accounts.Select(a => batch.Changes.GetValueOrDefault(a.Id, a));
+            return snapshot with { Accounts = accounts.ToList() };
         });
-        return Fingerprint(new(existing.TargetId, existing.TargetKind, existing.AuthKind, existing.SecretBinding,
-            existing.UserName, existing.Parameters, existing.Grants, existing.TagIds)) == Fingerprint(incoming);
+
+        if (batch.CanApply)
+            foreach (var account in batch.Changes.Values)
+                await AuditAccountAsync(action, account);
+        return new(batch.CanApply, batch.Results);
     }
-    private static string? ValidateBulkAccount(CreateAccount a, Snapshot s)
+
+    private static BulkPlan PlanCreation(Snapshot snapshot, BulkCreateAccounts command)
     {
-        var exists = a.TargetKind switch
+        if (command.Rows is null || command.Rows.Count is < 1 or > BatchLimit)
+            return BulkPlan.Invalid("Provide between 1 and 100 accounts.");
+        if (command.Rows.Any(r => r is null || r.Id == Guid.Empty || r.Account is null) ||
+            command.Rows.Select(r => r.Id).Distinct().Count() != command.Rows.Count)
+            return BulkPlan.Invalid("Each account needs a unique row ID.");
+
+        if (command.CloneSource is { } clone)
         {
-            TargetKind.Application => s.Applications.Any(x => x.Id == a.TargetId || x.Instances.Any(i => i.Id == a.TargetId)),
-            TargetKind.DataStore => s.DataStores.Any(x => x.Id == a.TargetId),
-            TargetKind.External => s.ExternalResources.Any(x => x.Id == a.TargetId),
-            TargetKind.MessageBroker => s.MessageBrokers.Any(x => x.Id == a.TargetId),
-            _ => false
-        };
-        if (!exists) return "Target no longer exists.";
-        if (!Enum.IsDefined(a.AuthKind) || string.IsNullOrWhiteSpace(a.UserName)) return "A valid authentication type and username are required.";
-        if ((a.TagIds ?? []).Any(id => !s.Tags.Any(t => t.Id == id))) return "A tag no longer exists.";
-        var b = a.SecretBinding;
-        if (b is null || !Enum.IsDefined(b.Kind)) return "Invalid secret binding.";
-        if (b.Kind == SecretBindingKind.PlainReference && string.IsNullOrWhiteSpace(b.PlainReference)) return "Secret reference is required.";
-        if (b.Kind == SecretBindingKind.AzureKeyVault && (b.AzureKeyVault is null || string.IsNullOrWhiteSpace(b.AzureKeyVault.SecretName) || !s.SecretProviders.Any(p => p.Id == b.AzureKeyVault.ProviderId))) return "A valid secret provider and secret name are required.";
-        return ValidateBulkGrants(a.Grants, requireDatabase: false);
-    }
-    private static string? ValidateBulkGrants(IReadOnlyList<Grant>? grants, bool requireDatabase = true)
-    {
-        if (grants is null || grants.Count > 100) return "Provide at most 100 grants.";
-        if (grants.Any(g => g is null || (requireDatabase && string.IsNullOrWhiteSpace(g.Database)) || g.Privileges is null || g.Privileges.Count == 0 || g.Privileges.Any(p => !Enum.IsDefined(p)))) return "Each grant needs a database and valid privileges.";
-        if (grants.Select(Scope).Distinct().Count() != grants.Count) return "Combine duplicate database/schema grants.";
-        return null;
-    }
-    public async Task<BulkAccountResponse> BulkCreateAsync(BulkCreateAccounts command)
-    {
-        BulkAccountResponse response = new(false, []);
-        Snapshot Process(Snapshot s)
-        {
-            if (command.Rows is null || command.Rows.Count is < 1 or > 100)
-            { response = new(false, [new(Guid.Empty, "Blocked", "Provide between 1 and 100 accounts.")]); return s; }
-            var results = new List<BulkAccountResult>();
-            var accounts = s.Accounts.ToList();
-            foreach (var row in command.Rows)
-            {
-                var a = row.Account;
-                var error = a is null ? "Account is required." : ValidateBulkAccount(a, s);
-                if (row.Id == Guid.Empty || command.Rows.Count(x => x.Id == row.Id) != 1) error = "Each row needs a unique operation ID.";
-                if (error is not null) { results.Add(new(row.Id, "Blocked", error)); continue; }
-                // Stable row IDs make a repeated submission safe without storing credentials in a job ledger.
-                var previous = s.Accounts.FirstOrDefault(x => x.Id == row.Id);
-                if (previous is not null)
-                {
-                    results.Add(SameRequest(previous, a!) ? new(row.Id, "Unchanged") : new(row.Id, "Blocked", "This row was already saved with different values. Open the existing account to edit it."));
-                    continue;
-                }
-                if (accounts.Any(x => SameIdentity(x, a!)))
-                {
-                    results.Add(new(row.Id, command.SkipExisting ? "Skipped" : "Blocked", command.SkipExisting ? null : "Username already exists on this target (including earlier rows)."));
-                    continue;
-                }
-                var now = DateTime.UtcNow;
-                accounts.Add(new(row.Id, a!.TargetId, a.TargetKind, a.AuthKind, a.SecretBinding, a.UserName!.Trim(), a.Parameters,
-                    a.Grants.Select(g => g with { Id = Guid.NewGuid(), Database = g.Database?.Trim(), Schema = string.IsNullOrWhiteSpace(g.Schema) ? null : g.Schema.Trim() }).ToArray(), a.TagIds ?? [], now, now));
-                results.Add(new(row.Id, "Added"));
-            }
-            var apply = !command.Preview && results.All(r => r.Status != "Blocked");
-            response = new(apply, results);
-            return apply ? s with { Accounts = accounts } : s;
+            var source = snapshot.Accounts.FirstOrDefault(a => a.Id == clone.Id);
+            if (source is null || !SameVersion(source, clone.UpdatedAt))
+                return BulkPlan.Invalid("The original account changed. Reopen it before creating copies.");
+            var targets = AccountCloneTargets(snapshot, source).Select(t => t.Id).ToHashSet();
+            if (command.Rows.Any(r => r.Account.TargetKind != source.TargetKind || !targets.Contains(r.Account.TargetId)))
+                return BulkPlan.Invalid("A selected environment is no longer compatible. Choose the environments again.");
         }
-        if (command.Preview) Process(await _fuseStore.GetAsync());
-        else await _fuseStore.UpdateAsync(Process);
-        return response;
-    }
-    public async Task<BulkAccountResponse> BulkGrantsAsync(BulkAssignGrants command)
-    {
-        BulkAccountResponse response = new(false, []);
-        Snapshot Process(Snapshot s)
+
+        var batch = new BulkPlan([], []);
+        var accounts = snapshot.Accounts.ToList();
+        var working = snapshot with { Accounts = accounts };
+        foreach (var (id, account) in command.Rows)
         {
-            var error = ValidateBulkGrants(command.Grants);
-            if (command.AccountIds is null || command.AccountIds.Count is < 1 or > 100 || command.Grants is null || command.Grants.Count == 0 || error is not null)
-            { response = new(false, [new(Guid.Empty, "Blocked", error ?? "Select 1–100 accounts and at least one grant.")]); return s; }
-            var selected = s.Accounts.Where(a => command.AccountIds.Contains(a.Id)).ToList();
-            if (selected.Select(a => (a.TargetKind, a.TargetId)).Distinct().Count() > 1)
+            var error = ValidateAccountCommand(snapshot, account.TargetId, account.TargetKind, account.AuthKind,
+                account.SecretBinding, account.UserName, account.TagIds ?? []);
+            if (error is not null)
             {
-                response = new(false, [new(Guid.Empty, "Blocked", "Select accounts on one target for this grant batch.")]);
-                return s;
+                batch.Results.Add(new(id, Blocked, error.Error));
+                continue;
             }
-            var results = new List<BulkAccountResult>();
-            var updates = new Dictionary<Guid, Models.Account>();
-            foreach (var id in command.AccountIds.Distinct())
+
+            var grants = PrepareGrants(account.Grants, IsSqlTarget(snapshot, account.TargetId, account.TargetKind));
+            if (!grants.IsSuccess)
             {
-                var account = s.Accounts.FirstOrDefault(a => a.Id == id);
-                if (account is null) { results.Add(new(id, "Blocked", "Account no longer exists.")); continue; }
-                var grants = account.Grants.ToList();
-                var added = false; var extended = false;
-                foreach (var incoming in command.Grants)
-                {
-                    var index = grants.FindIndex(g => Scope(g) == Scope(incoming));
-                    if (index < 0) { grants.Add(incoming with { Id = Guid.NewGuid(), Database = incoming.Database?.Trim(), Schema = string.IsNullOrWhiteSpace(incoming.Schema) ? null : incoming.Schema.Trim() }); added = true; }
-                    else if (!incoming.Privileges.IsSubsetOf(grants[index].Privileges))
-                    { grants[index] = grants[index] with { Privileges = grants[index].Privileges.Union(incoming.Privileges).ToHashSet() }; extended = true; }
-                }
-                results.Add(new(id, added && extended ? "Added and extended" : added ? "Added" : extended ? "Extended" : "Unchanged"));
-                if (added || extended) updates[id] = account with { Grants = grants, UpdatedAt = DateTime.UtcNow };
+                batch.Results.Add(new(id, Blocked, grants.Error));
+                continue;
             }
-            var apply = !command.Preview && results.All(r => r.Status != "Blocked");
-            response = new(apply, results);
-            return apply ? s with { Accounts = s.Accounts.Select(a => updates.GetValueOrDefault(a.Id, a)).ToList() } : s;
+
+            // Keep the same ID on a retry, even when the first response was lost.
+            var previous = snapshot.Accounts.FirstOrDefault(a => a.Id == id);
+            if (previous is not null)
+            {
+                batch.Results.Add(SameRequest(previous, account) ? new(id, Unchanged)
+                    : new(id, Blocked, "This account was already saved with different settings. Edit it from Accounts."));
+                continue;
+            }
+
+            var duplicate = FindDuplicate(working, account.TargetId, account.TargetKind, account.AuthKind,
+                account.UserName, account.Parameters);
+            if (duplicate is not null)
+            {
+                var reason = batch.Changes.ContainsKey(duplicate.Id) ? "Repeated in this list." : "Already on this target.";
+                batch.Results.Add(command.SkipExisting ? new(id, Skipped) : new(id, Duplicate, reason));
+                continue;
+            }
+
+            var now = DateTime.UtcNow;
+            var created = new Models.Account(id, account.TargetId, account.TargetKind, account.AuthKind,
+                account.SecretBinding, account.UserName, account.Parameters, grants.Value!, account.TagIds ?? [], now, now);
+            accounts.Add(created);
+            batch.Changes.Add(id, created);
+            batch.Results.Add(new(id, Added));
         }
-        if (command.Preview) Process(await _fuseStore.GetAsync()); else await _fuseStore.UpdateAsync(Process);
-        return response;
+        return batch;
     }
+
+    private static BulkPlan PlanGrants(Snapshot snapshot, BulkAssignGrants command)
+    {
+        if (command.Accounts is null || command.Accounts.Count is < 1 or > BatchLimit ||
+            command.Accounts.Any(a => a is null) || command.Accounts.Select(a => a.Id).Distinct().Count() != command.Accounts.Count)
+            return BulkPlan.Invalid("Select 1 to 100 different accounts.");
+        if (!TargetExists(snapshot, command.TargetId, command.TargetKind))
+            return BulkPlan.Invalid("This target no longer exists. Select another target.");
+        if (command.Grants is null || command.Grants.Count == 0 || command.Grants.Any(g => string.IsNullOrWhiteSpace(g?.Database)))
+            return BulkPlan.Invalid("Enter a database for each grant.");
+
+        var sql = IsSqlTarget(snapshot, command.TargetId, command.TargetKind);
+        var requested = PrepareGrants(command.Grants, sql);
+        if (!requested.IsSuccess) return BulkPlan.Invalid(requested.Error!);
+
+        var batch = new BulkPlan([], []);
+        foreach (var (id, updatedAt) in command.Accounts)
+        {
+            var account = snapshot.Accounts.FirstOrDefault(a => a.Id == id);
+            if (account is null || account.TargetId != command.TargetId || account.TargetKind != command.TargetKind)
+            {
+                batch.Results.Add(new(id, Blocked, "This account is no longer on the selected target."));
+                continue;
+            }
+
+            var grants = account.Grants.ToList();
+            // Imported accounts can have more than one grant on the same database. Count
+            // all their privileges, and keep legacy SQL scopes separate and untouched.
+            var existing = grants.Where(g => !sql || SqlPermissionDiff.IsDatabaseScope(g.Database, g.Schema))
+                .ToLookup(Scope);
+            var additions = new List<BulkGrantAddition>();
+            var added = false;
+            var extended = false;
+            foreach (var grant in requested.Value!)
+            {
+                var matching = existing[Scope(grant)];
+                var missing = grant.Privileges.Except(matching.SelectMany(g => g.Privileges)).ToHashSet();
+                if (missing.Count == 0) continue;
+                additions.Add(new(grant.Database!, grant.Schema, missing.Order().ToList()));
+                if (!matching.Any())
+                {
+                    grants.Add(grant with { Id = Guid.NewGuid(), Privileges = [.. missing] });
+                    added = true;
+                }
+                else
+                {
+                    var index = grants.IndexOf(matching.First());
+                    grants[index] = grants[index] with { Privileges = [.. grants[index].Privileges, .. missing] };
+                    extended = true;
+                }
+            }
+
+            if (!added && !extended)
+            {
+                batch.Results.Add(new(id, Unchanged));
+                continue;
+            }
+
+            // A retry that already has all requested privileges is a no-op, even after the version changed.
+            if (!SameVersion(account, updatedAt))
+            {
+                batch.Results.Add(new(id, Blocked, "This account changed. Refresh the list and review it again."));
+                continue;
+            }
+            batch.Results.Add(new(id, added && extended ? AddedAndExtended : added ? Added : Extended, Additions: additions));
+            batch.Changes.Add(id, account with { Grants = grants, UpdatedAt = DateTime.UtcNow });
+        }
+        return batch;
+    }
+
+    // JavaScript dates round-trip timestamps at millisecond precision.
+    private static bool SameVersion(Models.Account account, DateTime updatedAt) =>
+        account.UpdatedAt.Ticks / TimeSpan.TicksPerMillisecond == updatedAt.Ticks / TimeSpan.TicksPerMillisecond;
+
+    private static Result<IReadOnlyList<Grant>> PrepareGrants(IReadOnlyList<Grant>? grants, bool sql)
+    {
+        if (grants is null || grants.Count > BatchLimit || grants.Any(g => g is null))
+            return Result<IReadOnlyList<Grant>>.Failure("Provide at most 100 grants.", ErrorType.Validation);
+        if (grants.Select(Scope).Distinct().Count() != grants.Count)
+            return Result<IReadOnlyList<Grant>>.Failure("Combine duplicate grants for the same database and schema.", ErrorType.Validation);
+
+        // Every created account, including a clone, owns new grant IDs.
+        return ValidateAndNormalizeGrants(grants.Select(g => g with { Id = Guid.Empty }).ToList(), sql);
+    }
+
+    // Match the single-grant editor. Catalog identifiers can be case-sensitive.
+    private static (string? Database, string? Schema) Scope(Grant g) =>
+        (string.IsNullOrWhiteSpace(g.Database) ? null : g.Database, string.IsNullOrWhiteSpace(g.Schema) ? null : g.Schema);
+
+    private static bool SameRequest(Models.Account saved, CreateAccount incoming) =>
+        saved.TargetId == incoming.TargetId && saved.TargetKind == incoming.TargetKind &&
+        saved.AuthKind == incoming.AuthKind && saved.UserName == incoming.UserName &&
+        saved.SecretBinding == incoming.SecretBinding && saved.TagIds.SetEquals(incoming.TagIds ?? []) &&
+        (saved.Parameters ?? []).OrderBy(p => p.Key, StringComparer.Ordinal)
+            .SequenceEqual((incoming.Parameters ?? []).OrderBy(p => p.Key, StringComparer.Ordinal)) &&
+        saved.Grants.Count == incoming.Grants.Count && incoming.Grants.All(grant =>
+            saved.Grants.Any(g => Scope(g) == Scope(grant) && g.Privileges.SetEquals(grant.Privileges)));
 }

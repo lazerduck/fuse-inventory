@@ -14,6 +14,24 @@ export interface IFuseApiClient {
   aboutGet(signal?: AbortSignal): Promise<AboutResponse>;
 
   /**
+   * @param body (optional)
+   * @return OK
+   */
+  accountBulkCreate(
+    body: BulkCreateAccounts | undefined,
+    signal?: AbortSignal,
+  ): Promise<BulkAccountResponse>;
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  accountBulkGrants(
+    body: BulkAssignGrants | undefined,
+    signal?: AbortSignal,
+  ): Promise<BulkAccountResponse>;
+
+  /**
    * @return OK
    */
   accountAll(signal?: AbortSignal): Promise<Account[]>;
@@ -2454,6 +2472,124 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<AboutResponse>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  accountBulkCreate(
+    body: BulkCreateAccounts | undefined,
+    signal?: AbortSignal,
+  ): Promise<BulkAccountResponse> {
+    let url_ = this.baseUrl + "/api/Account/bulk";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processAccountBulkCreate(_response);
+    });
+  }
+
+  protected processAccountBulkCreate(
+    response: Response,
+  ): Promise<BulkAccountResponse> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = BulkAccountResponse.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<BulkAccountResponse>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  accountBulkGrants(
+    body: BulkAssignGrants | undefined,
+    signal?: AbortSignal,
+  ): Promise<BulkAccountResponse> {
+    let url_ = this.baseUrl + "/api/Account/bulk-grants";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processAccountBulkGrants(_response);
+    });
+  }
+
+  protected processAccountBulkGrants(
+    response: Response,
+  ): Promise<BulkAccountResponse> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = BulkAccountResponse.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<BulkAccountResponse>(null as any);
   }
 
   /**
@@ -28981,6 +29117,383 @@ export interface IBrokerTopicInput {
   name?: string | undefined;
   description?: string | undefined;
   subscribers?: string[] | undefined;
+}
+
+export class BulkAccountResponse implements IBulkAccountResponse {
+  applied?: boolean;
+  results?: BulkAccountResult[] | undefined;
+
+  constructor(data?: IBulkAccountResponse) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.applied = _data["applied"];
+      if (Array.isArray(_data["results"])) {
+        this.results = [] as any;
+        for (let item of _data["results"])
+          this.results!.push(BulkAccountResult.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): BulkAccountResponse {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkAccountResponse();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["applied"] = this.applied;
+    if (Array.isArray(this.results)) {
+      data["results"] = [];
+      for (let item of this.results)
+        data["results"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IBulkAccountResponse {
+  applied?: boolean;
+  results?: BulkAccountResult[] | undefined;
+}
+
+export class BulkAccountResult implements IBulkAccountResult {
+  id?: string;
+  status?: BulkAccountStatus;
+  error?: string | undefined;
+  additions?: BulkGrantAddition[] | undefined;
+
+  constructor(data?: IBulkAccountResult) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.status = _data["status"];
+      this.error = _data["error"];
+      if (Array.isArray(_data["additions"])) {
+        this.additions = [] as any;
+        for (let item of _data["additions"])
+          this.additions!.push(BulkGrantAddition.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): BulkAccountResult {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkAccountResult();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["status"] = this.status;
+    data["error"] = this.error;
+    if (Array.isArray(this.additions)) {
+      data["additions"] = [];
+      for (let item of this.additions)
+        data["additions"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IBulkAccountResult {
+  id?: string;
+  status?: BulkAccountStatus;
+  error?: string | undefined;
+  additions?: BulkGrantAddition[] | undefined;
+}
+
+export class BulkAccountRow implements IBulkAccountRow {
+  id?: string;
+  account?: CreateAccount;
+
+  constructor(data?: IBulkAccountRow) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.account = _data["account"]
+        ? CreateAccount.fromJS(_data["account"])
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): BulkAccountRow {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkAccountRow();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["account"] = this.account ? this.account.toJSON() : (undefined as any);
+    return data;
+  }
+}
+
+export interface IBulkAccountRow {
+  id?: string;
+  account?: CreateAccount;
+}
+
+export enum BulkAccountStatus {
+  Added = "Added",
+  Extended = "Extended",
+  AddedAndExtended = "AddedAndExtended",
+  Unchanged = "Unchanged",
+  Duplicate = "Duplicate",
+  Skipped = "Skipped",
+  Blocked = "Blocked",
+}
+
+export class BulkAccountVersion implements IBulkAccountVersion {
+  id?: string;
+  updatedAt?: Date;
+
+  constructor(data?: IBulkAccountVersion) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.updatedAt = _data["updatedAt"]
+        ? new Date(_data["updatedAt"].toString())
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): BulkAccountVersion {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkAccountVersion();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["updatedAt"] = this.updatedAt
+      ? this.updatedAt.toISOString()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface IBulkAccountVersion {
+  id?: string;
+  updatedAt?: Date;
+}
+
+export class BulkAssignGrants implements IBulkAssignGrants {
+  targetId?: string;
+  targetKind?: TargetKind;
+  accounts?: BulkAccountVersion[] | undefined;
+  grants?: Grant[] | undefined;
+  preview?: boolean;
+
+  constructor(data?: IBulkAssignGrants) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.targetId = _data["targetId"];
+      this.targetKind = _data["targetKind"];
+      if (Array.isArray(_data["accounts"])) {
+        this.accounts = [] as any;
+        for (let item of _data["accounts"])
+          this.accounts!.push(BulkAccountVersion.fromJS(item));
+      }
+      if (Array.isArray(_data["grants"])) {
+        this.grants = [] as any;
+        for (let item of _data["grants"]) this.grants!.push(Grant.fromJS(item));
+      }
+      this.preview = _data["preview"];
+    }
+  }
+
+  static fromJS(data: any): BulkAssignGrants {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkAssignGrants();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["targetId"] = this.targetId;
+    data["targetKind"] = this.targetKind;
+    if (Array.isArray(this.accounts)) {
+      data["accounts"] = [];
+      for (let item of this.accounts)
+        data["accounts"].push(item ? item.toJSON() : (undefined as any));
+    }
+    if (Array.isArray(this.grants)) {
+      data["grants"] = [];
+      for (let item of this.grants)
+        data["grants"].push(item ? item.toJSON() : (undefined as any));
+    }
+    data["preview"] = this.preview;
+    return data;
+  }
+}
+
+export interface IBulkAssignGrants {
+  targetId?: string;
+  targetKind?: TargetKind;
+  accounts?: BulkAccountVersion[] | undefined;
+  grants?: Grant[] | undefined;
+  preview?: boolean;
+}
+
+export class BulkCreateAccounts implements IBulkCreateAccounts {
+  rows?: BulkAccountRow[] | undefined;
+  preview?: boolean;
+  skipExisting?: boolean;
+  cloneSource?: BulkAccountVersion;
+
+  constructor(data?: IBulkCreateAccounts) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      if (Array.isArray(_data["rows"])) {
+        this.rows = [] as any;
+        for (let item of _data["rows"])
+          this.rows!.push(BulkAccountRow.fromJS(item));
+      }
+      this.preview = _data["preview"];
+      this.skipExisting = _data["skipExisting"];
+      this.cloneSource = _data["cloneSource"]
+        ? BulkAccountVersion.fromJS(_data["cloneSource"])
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): BulkCreateAccounts {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkCreateAccounts();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    if (Array.isArray(this.rows)) {
+      data["rows"] = [];
+      for (let item of this.rows)
+        data["rows"].push(item ? item.toJSON() : (undefined as any));
+    }
+    data["preview"] = this.preview;
+    data["skipExisting"] = this.skipExisting;
+    data["cloneSource"] = this.cloneSource
+      ? this.cloneSource.toJSON()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface IBulkCreateAccounts {
+  rows?: BulkAccountRow[] | undefined;
+  preview?: boolean;
+  skipExisting?: boolean;
+  cloneSource?: BulkAccountVersion;
+}
+
+export class BulkGrantAddition implements IBulkGrantAddition {
+  database?: string | undefined;
+  schema?: string | undefined;
+  privileges?: Privilege[] | undefined;
+
+  constructor(data?: IBulkGrantAddition) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.database = _data["database"];
+      this.schema = _data["schema"];
+      if (Array.isArray(_data["privileges"])) {
+        this.privileges = [] as any;
+        for (let item of _data["privileges"]) this.privileges!.push(item);
+      }
+    }
+  }
+
+  static fromJS(data: any): BulkGrantAddition {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkGrantAddition();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["database"] = this.database;
+    data["schema"] = this.schema;
+    if (Array.isArray(this.privileges)) {
+      data["privileges"] = [];
+      for (let item of this.privileges) data["privileges"].push(item);
+    }
+    return data;
+  }
+}
+
+export interface IBulkGrantAddition {
+  database?: string | undefined;
+  schema?: string | undefined;
+  privileges?: Privilege[] | undefined;
 }
 
 export enum BulkPasswordSource {
