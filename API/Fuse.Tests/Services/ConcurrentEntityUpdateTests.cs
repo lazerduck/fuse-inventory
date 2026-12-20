@@ -150,7 +150,7 @@ public class ConcurrentEntityUpdateTests
             new SecretBinding(SecretBindingKind.None, null, null), "reporter", null, [legacy], [], now, now);
         var snapshot = new InMemoryFuseStore().Current! with { Accounts = [account], DataStores = [database] };
         var store = new InterleavingStore(snapshot, s => s with { Accounts = [account with { Grants = [] }] });
-        var service = new Fuse.Core.Areas.Account.AccountService(store, new FakeTagService(store),
+        var service = new Fuse.Core.Areas.Account.AccountService(store,
             Mock.Of<Fuse.Core.Areas.SqlIntegration.ISqlPermissionsInspector>(), new FakeAuditService(), Mock.Of<ICurrentUser>());
 
         var result = await service.UpdateAccountAsync(new(account.Id, database.Id, account.TargetKind,
@@ -177,7 +177,7 @@ public class ConcurrentEntityUpdateTests
             Accounts = [account with { TargetId = otherTarget.Id }],
             Applications = [app with { Instances = [instance with { Dependencies = [dependency] }] }]
         });
-        var service = new Fuse.Core.Areas.Account.AccountService(store, new FakeTagService(store), Mock.Of<Fuse.Core.Areas.SqlIntegration.ISqlPermissionsInspector>(), new FakeAuditService(), Mock.Of<ICurrentUser>());
+        var service = new Fuse.Core.Areas.Account.AccountService(store, Mock.Of<Fuse.Core.Areas.SqlIntegration.ISqlPermissionsInspector>(), new FakeAuditService(), Mock.Of<ICurrentUser>());
         var result = await service.UpdateAccountAsync(new UpdateAccount(account.Id, target.Id, TargetKind.External, account.AuthKind,
             account.SecretBinding, null, null, []));
 

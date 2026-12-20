@@ -3,25 +3,22 @@ using Fuse.Core.Helpers;
 using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using Fuse.Core.Responses;
-using Fuse.Core.Areas.Tag;
 using Fuse.Core.Areas.SqlIntegration;
 using Fuse.Core.Areas.Audit;
 
 namespace Fuse.Core.Areas.Account;
 
-public class AccountService : IAccountService
+public partial class AccountService : IAccountService
 {
     private readonly IFuseStore _fuseStore;
-    private readonly ITagService _tagService;
     private readonly ISqlPermissionsInspector _sqlInspector;
     private readonly IAuditService _auditService;
     private readonly ICurrentUser _currentUser;
 
-    public AccountService(IFuseStore fuseStore, ITagService tagService, ISqlPermissionsInspector sqlInspector,
+    public AccountService(IFuseStore fuseStore, ISqlPermissionsInspector sqlInspector,
         IAuditService auditService, ICurrentUser currentUser)
     {
         _fuseStore = fuseStore;
-        _tagService = tagService;
         _sqlInspector = sqlInspector;
         _auditService = auditService;
         _currentUser = currentUser;
@@ -38,7 +35,7 @@ public class AccountService : IAccountService
         var store = await _fuseStore.GetAsync();
         var tagIds = command.TagIds ?? [];
 
-        var validation = await ValidateAccountCommand(store, command.TargetId, command.TargetKind, command.AuthKind, command.SecretBinding, command.UserName, tagIds);
+        var validation = ValidateAccountCommand(store, command.TargetId, command.TargetKind, command.AuthKind, command.SecretBinding, command.UserName, tagIds);
         if (validation is not null) return validation;
 
         var grantValidation = ValidateAndNormalizeGrants(command.Grants, IsSqlTarget(store, command.TargetId, command.TargetKind));
@@ -84,7 +81,7 @@ public class AccountService : IAccountService
         if (existing is null)
             return Result<Models.Account>.Failure($"Account with ID '{command.Id}' not found.", ErrorType.NotFound);
 
-        var validation = await ValidateAccountCommand(store, command.TargetId, command.TargetKind, command.AuthKind, command.SecretBinding, command.UserName, tagIds);
+        var validation = ValidateAccountCommand(store, command.TargetId, command.TargetKind, command.AuthKind, command.SecretBinding, command.UserName, tagIds);
         if (validation is not null) return validation;
 
         var updated = existing;
@@ -254,13 +251,8 @@ public class AccountService : IAccountService
             _currentUser.UserName, _currentUser.UserId, account.Id,
             new { account.TargetId, account.TargetKind, account.AuthKind, account.UserName }));
 
-    private async Task<Result<Models.Account>?> ValidateAccountCommand(Snapshot store, Guid targetId, TargetKind targetKind, AuthKind authKind, SecretBinding secretBinding, string? userName, HashSet<Guid> tagIds)
-    {
-        if (targetId == Guid.Empty)
-            return Result<Models.Account>.Failure("TargetId is required.", ErrorType.Validation);
-
-        // Validate target existence based on kind
-        var targetExists = targetKind switch
+    private static bool TargetExists(Snapshot store, Guid targetId, TargetKind targetKind) =>
+        targetKind switch
         {
             // Treat Application targets as Application Instance IDs; allow fallback to legacy app IDs for backward compatibility
             TargetKind.Application => store.Applications.SelectMany(a => a.Instances).Any(i => i.Id == targetId)
@@ -270,15 +262,27 @@ public class AccountService : IAccountService
             TargetKind.MessageBroker => store.MessageBrokers.Any(m => m.Id == targetId),
             _ => false
         };
-        if (!targetExists)
+
+    // Validate against a single snapshot so bulk saves can recheck the same rules under the write lock.
+    private static Result<Models.Account>? ValidateAccountCommand(Snapshot store, Guid targetId, TargetKind targetKind, AuthKind authKind, SecretBinding secretBinding, string? userName, HashSet<Guid> tagIds)
+    {
+        if (targetId == Guid.Empty)
+            return Result<Models.Account>.Failure("TargetId is required.", ErrorType.Validation);
+
+        if (!TargetExists(store, targetId, targetKind))
             return Result<Models.Account>.Failure($"Target '{targetKind}' with ID '{targetId}' not found.", ErrorType.Validation);
 
         // Validate tags
         foreach (var tagId in tagIds)
         {
-            if (await _tagService.GetTagByIdAsync(tagId) is null)
+            if (!store.Tags.Any(t => t.Id == tagId))
                 return Result<Models.Account>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
+
+        if (!Enum.IsDefined(authKind))
+            return Result<Models.Account>.Failure("Choose a valid authentication method.", ErrorType.Validation);
+        if (secretBinding is null || !Enum.IsDefined(secretBinding.Kind))
+            return Result<Models.Account>.Failure("Choose a valid secret type.", ErrorType.Validation);
 
         // Validate secret binding if provided
         if (secretBinding.Kind != SecretBindingKind.None)
@@ -537,6 +541,9 @@ public class AccountService : IAccountService
     private static Result<IReadOnlyList<Grant>> ValidateAndNormalizeGrants(
         IReadOnlyList<Grant>? grants, bool sqlTarget, IReadOnlyList<Grant>? existingGrants = null)
     {
+        if (grants?.Any(g => g is null || g.Privileges is null || g.Privileges.Any(p => !Enum.IsDefined(p))) == true)
+            return Result<IReadOnlyList<Grant>>.Failure("Choose valid privileges for each grant.", ErrorType.Validation);
+
         if (sqlTarget)
         {
             // A whole-account save from an older client must not widen a stored schema
@@ -581,8 +588,13 @@ public class AccountService : IAccountService
         if (account is null)
             return Result<IReadOnlyList<CloneTarget>>.Failure($"Account with ID '{id}' not found.", ErrorType.NotFound);
 
+        return Result<IReadOnlyList<CloneTarget>>.Success(AccountCloneTargets(store, account));
+    }
+
+    private static IReadOnlyList<CloneTarget> AccountCloneTargets(Snapshot store, Models.Account account)
+    {
         if (account.TargetKind == TargetKind.External)
-            return Result<IReadOnlyList<CloneTarget>>.Success(Array.Empty<CloneTarget>());
+            return [];
 
         var envLookup = store.Environments.ToDictionary(e => e.Id, e => e.Name);
 
@@ -590,7 +602,7 @@ public class AccountService : IAccountService
         {
             var ownerApp = store.Applications.FirstOrDefault(a => a.Instances.Any(i => i.Id == account.TargetId));
             if (ownerApp is null)
-                return Result<IReadOnlyList<CloneTarget>>.Success(Array.Empty<CloneTarget>());
+                return [];
 
             var targets = ownerApp.Instances
                 .Where(i => i.Id != account.TargetId)
@@ -601,14 +613,14 @@ public class AccountService : IAccountService
                 })
                 .ToList();
 
-            return Result<IReadOnlyList<CloneTarget>>.Success(targets);
+            return targets;
         }
 
         if (account.TargetKind == TargetKind.DataStore)
         {
             var sourceDs = store.DataStores.FirstOrDefault(d => d.Id == account.TargetId);
             if (sourceDs is null)
-                return Result<IReadOnlyList<CloneTarget>>.Success(Array.Empty<CloneTarget>());
+                return [];
 
             var targets = store.DataStores
                 .Where(d => d.Id != account.TargetId && d.Kind == sourceDs.Kind)
@@ -619,14 +631,14 @@ public class AccountService : IAccountService
                 })
                 .ToList();
 
-            return Result<IReadOnlyList<CloneTarget>>.Success(targets);
+            return targets;
         }
 
         if (account.TargetKind == TargetKind.MessageBroker)
         {
             var sourceBroker = store.MessageBrokers.FirstOrDefault(m => m.Id == account.TargetId);
             if (sourceBroker is null)
-                return Result<IReadOnlyList<CloneTarget>>.Success(Array.Empty<CloneTarget>());
+                return [];
 
             var targets = store.MessageBrokers
                 .Where(m => m.Id != account.TargetId && string.Equals(m.Kind, sourceBroker.Kind, StringComparison.OrdinalIgnoreCase))
@@ -637,10 +649,10 @@ public class AccountService : IAccountService
                 })
                 .ToList();
 
-            return Result<IReadOnlyList<CloneTarget>>.Success(targets);
+            return targets;
         }
 
-        return Result<IReadOnlyList<CloneTarget>>.Success(Array.Empty<CloneTarget>());
+        return [];
     }
 
     public async Task<Result<IReadOnlyList<Models.Account>>> CloneAccountAsync(CloneAccount command)
