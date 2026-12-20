@@ -1,11 +1,12 @@
 <template>
-  <div class="page-container">
+  <div ref="editorRoot" class="page-container">
     <div class="page-header">
       <div>
         <h1>{{ pageTitle }}</h1>
         <p class="subtitle">{{ pageSubtitle }}</p>
       </div>
       <div class="flex q-gutter-sm">
+        <SaveStatus :dirty="draft.isDirty.value" :saving="isSaving" :saved="draft.hasSaved.value" />
         <q-btn flat label="Cancel" @click="handleCancel" />
         <q-btn
           v-if="isEditMode && identity?.ownerInstanceId"
@@ -13,21 +14,23 @@
           color="secondary"
           icon="content_copy"
           label="Clone across environments"
-          @click="openCloneDialog"
+          @click="isCloneDialogOpen = true"
         />
         <q-btn
           outline color="primary"
           label="Save and close"
           v-if="isEditMode"
           :loading="isSaving"
-          :disable="isEditMode ? !fuseStore.hasPermission(Permission.IdentitiesUpdate) : !fuseStore.hasPermission(Permission.IdentitiesCreate)"
+          :disable="!canSave"
           @click="handleSave(true)"
         />
         <q-btn
           color="primary" 
           :label="isEditMode ? 'Save' : 'Create Identity'"
+          aria-keyshortcuts="Control+s Meta+s"
+          title="Save (Ctrl/Cmd+S)"
           :loading="isSaving"
-          :disable="isEditMode ? !fuseStore.hasPermission(Permission.IdentitiesUpdate) : !fuseStore.hasPermission(Permission.IdentitiesCreate)"
+          :disable="!canSave"
           @click="handleSave"
         />
       </div>
@@ -74,10 +77,13 @@
         />
       </q-card-section>
 
+      <AzureWorkloadPanel v-if="identityId && identity?.azurePrincipal?.tenantId && fuseStore.hasPermission('secretproviders:directory:read') && fuseStore.hasPermission('secretproviders:read')"
+        :identity="identityId" :tenant="identity.azurePrincipal.tenantId" />
+
       <template v-if="isEditMode && identityId">
         <q-separator />
         <q-card-section>
-          <EntityHistoryTab :entity-type="EntityType.Identity" :entity-id="identityId" />
+          <EntityHistoryTab :entity-type="EntityType.Identity" :entity-id="identityId" @removed="returnToList" />
         </q-card-section>
       </template>
     </q-card>
@@ -135,55 +141,17 @@
       </q-card>
     </q-dialog>
 
-    <!-- Clone Dialog -->
-    <q-dialog v-model="isCloneDialogOpen" persistent>
-      <q-card style="min-width: 480px">
-        <q-card-section class="dialog-header">
-          <div class="text-h6">Clone across environments</div>
-          <q-btn aria-label="Close dialog" flat round dense icon="close" @click="isCloneDialogOpen = false" />
-        </q-card-section>
-        <q-separator />
-        <q-card-section>
-          <div v-if="isCloneTargetsLoading" class="row items-center justify-center q-pa-md">
-            <q-spinner color="primary" size="2em" />
-          </div>
-          <div v-else-if="cloneTargets.length === 0" class="text-grey-6 q-pa-sm">
-            No other environments found for this identity's application.
-          </div>
-          <div v-else>
-            <p class="q-mb-sm text-body2">Select the environments to clone this identity into:</p>
-            <q-list>
-              <q-item v-for="target in cloneTargets" :key="target.id" tag="label" dense>
-                <q-item-section side>
-                  <q-checkbox v-model="selectedCloneTargetIds" :val="target.id!" />
-                </q-item-section>
-                <q-item-section>
-                  <q-item-label>{{ target.label }}</q-item-label>
-                  <q-item-label caption>{{ target.environmentName }}</q-item-label>
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </div>
-        </q-card-section>
-        <q-separator />
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" @click="isCloneDialogOpen = false" />
-          <q-btn
-            color="primary"
-            label="Clone"
-            :loading="isCloning"
-            :disable="selectedCloneTargetIds.length === 0"
-            @click="handleClone"
-          />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <CloneAcrossEnvironmentsDialog v-if="identityId" v-model="isCloneDialogOpen"
+      kind="identity" :id="identityId" :saving="isCloning" @clone="handleClone" />
   </div>
 </template>
 
 <script setup lang="ts">
+import CloneAcrossEnvironmentsDialog from '../components/CloneAcrossEnvironmentsDialog.vue'
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
+import { useSaveShortcut } from '../composables/useSaveShortcut'
+import SaveStatus from '../components/shared/SaveStatus.vue'
 import { useEditorNavigation } from '../composables/useEditorNavigation'
 
 import { computed, reactive, ref, watch } from 'vue'
@@ -191,6 +159,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import {
+  AzurePrincipalBinding,
   IdentityKind,
   IdentityAssignment,
   CreateIdentity,
@@ -202,12 +171,12 @@ import {
   CreateApplicationDependency,
   UpdateApplicationDependency,
   DependencyAuthKind,
-  CloneTarget,
   CloneIdentity,
   EntityType
 } from 'api/client'
 import { Permission } from 'permissions'
 import EntityHistoryTab from '../components/activity/EntityHistoryTab.vue'
+import AzureWorkloadPanel from '../components/identities/AzureWorkloadPanel.vue'
 import IdentityForm from '../components/identities/IdentityForm.vue'
 import IdentityAssignmentsSection from '../components/identities/IdentityAssignmentsSection.vue'
 import type {
@@ -358,6 +327,8 @@ watch(
     if (ident && !draft.isDirty.value) {
       Object.assign(form.value, {
         name: ident.name ?? '',
+        azureTenantId: ident.azurePrincipal?.tenantId ?? '',
+        azureObjectId: ident.azurePrincipal?.objectId ?? '',
         kind: ident.kind ?? IdentityKind.AzureManagedIdentity,
         notes: ident.notes ?? '',
         ownerInstanceId: ident.ownerInstanceId ?? null,
@@ -616,12 +587,13 @@ function confirmReplaceDependency(
 }
 
 const isSaving = computed(() => createMutation.isPending.value || updateMutation.isPending.value)
+const editorRoot = ref<HTMLElement | null>(null)
+const canSave = computed(() => !isSaving.value && !isLoading.value && !loadError.value &&
+  fuseStore.hasPermission(isEditMode.value ? Permission.IdentitiesUpdate : Permission.IdentitiesCreate))
+useSaveShortcut(editorRoot, () => handleSave(false), canSave)
 
 // Clone across environments
 const isCloneDialogOpen = ref(false)
-const selectedCloneTargetIds = ref<string[]>([])
-const cloneTargets = ref<CloneTarget[]>([])
-const isCloneTargetsLoading = ref(false)
 
 const cloneMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: CloneIdentity }) =>
@@ -638,24 +610,10 @@ const cloneMutation = useMutation({
 
 const isCloning = computed(() => cloneMutation.isPending.value)
 
-async function openCloneDialog() {
-  if (!identityId.value) return
-  isCloneDialogOpen.value = true
-  selectedCloneTargetIds.value = []
-  isCloneTargetsLoading.value = true
-  try {
-    cloneTargets.value = await client.identityCloneTargets(identityId.value)
-  } catch {
-    cloneTargets.value = []
-  } finally {
-    isCloneTargetsLoading.value = false
-  }
-}
-
-function handleClone() {
-  if (!identityId.value || selectedCloneTargetIds.value.length === 0) return
+function handleClone(targetIds: string[]) {
+  if (!identityId.value || targetIds.length === 0) return
   const payload = Object.assign(new CloneIdentity(), {
-    targetOwnerInstanceIds: [...selectedCloneTargetIds.value]
+    targetOwnerInstanceIds: targetIds
   })
   cloneMutation.mutate({ id: identityId.value, payload })
 }
@@ -665,7 +623,7 @@ function handleCancel() {
 }
 
 function handleSave(close: boolean | Event = false) {
-  if (isSaving.value) return
+  if (!canSave.value) return
   closeAfterSave.value = close === true
   draft.captureSave()
   if (!form.value.name.trim()) {
@@ -673,8 +631,16 @@ function handleSave(close: boolean | Event = false) {
     return
   }
 
+  const tenantId = form.value.azureTenantId?.trim();
+  const objectId = form.value.azureObjectId?.trim();
+  if (!!tenantId !== !!objectId) {
+    Notify.create({ type: 'warning', message: 'Supply both Azure IDs or clear both fields.' });
+    return;
+  }
+  const azurePrincipal = tenantId && objectId ? new AzurePrincipalBinding({ tenantId, objectId }) : undefined;
   if (isEditMode.value && identityId.value) {
     const payload = Object.assign(new UpdateIdentity(), {
+      azurePrincipal, clearAzurePrincipal: !azurePrincipal,
       name: form.value.name.trim(),
       kind: form.value.kind,
       notes: form.value.notes || undefined,
@@ -685,6 +651,7 @@ function handleSave(close: boolean | Event = false) {
     updateMutation.mutate({ id: identityId.value, payload })
   } else {
     const payload = Object.assign(new CreateIdentity(), {
+      azurePrincipal,
       name: form.value.name.trim(),
       kind: form.value.kind,
       notes: form.value.notes || undefined,

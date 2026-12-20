@@ -30,7 +30,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 80px">
             Description:
           </q-item-section>
-          <q-item-section class="text-grey-9" style="word-break: break-word">
+          <q-item-section style="word-break: break-word">
             {{ dataStore.description }}
           </q-item-section>
         </q-item>
@@ -38,7 +38,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 80px">
             Connection:
           </q-item-section>
-          <q-item-section class="text-grey-9" style="word-break: break-word">
+          <q-item-section style="word-break: break-word">
             {{ dataStore.connectionUri }}
           </q-item-section>
         </q-item>
@@ -46,7 +46,7 @@
           <q-item-section side class="text-grey-7 text-weight-medium" style="min-width: 80px">
             Platform:
           </q-item-section>
-          <q-item-section class="text-grey-9">
+          <q-item-section>
             {{ platformName }}
           </q-item-section>
         </q-item>

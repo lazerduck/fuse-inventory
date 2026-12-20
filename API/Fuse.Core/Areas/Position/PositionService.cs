@@ -44,10 +44,6 @@ public class PositionService : IPositionService
                 return Result<Models.Position>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        var store = await _fuseStore.GetAsync();
-        if (store.Positions.Any(p => string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.Position>.Failure($"Position with name '{command.Name}' already exists.", ErrorType.Conflict);
-
         var now = DateTime.UtcNow;
         var position = new Models.Position(
             Id: Guid.NewGuid(),
@@ -58,7 +54,14 @@ public class PositionService : IPositionService
             UpdatedAt: now
         );
 
-        await _fuseStore.UpdateAsync(s => s with { Positions = s.Positions.Append(position).ToList() });
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (store.Positions.Any(p => string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.Position>.Failure($"Position with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.Position>.Success(position);
+        }, (s, created) => s with { Positions = s.Positions.Append(created).ToList() });
+        if (!result.IsSuccess) return result;
 
         // Audit log
         var auditLog = AuditHelper.CreateLog(
@@ -71,18 +74,13 @@ public class PositionService : IPositionService
         );
         await _auditService.LogAsync(auditLog);
 
-        return Result<Models.Position>.Success(position);
+        return result;
     }
 
     public async Task<Result<Models.Position>> UpdatePositionAsync(UpdatePosition command)
     {
         if (string.IsNullOrWhiteSpace(command.Name))
             return Result<Models.Position>.Failure("Position name cannot be empty.", ErrorType.Validation);
-
-        var store = await _fuseStore.GetAsync();
-        var existing = store.Positions.FirstOrDefault(p => p.Id == command.Id);
-        if (existing is null)
-            return Result<Models.Position>.Failure($"Position with ID '{command.Id}' not found.", ErrorType.NotFound);
 
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
@@ -91,27 +89,29 @@ public class PositionService : IPositionService
                 return Result<Models.Position>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        // Check for name conflicts (excluding current position)
-        if (store.Positions.Any(p => p.Id != command.Id && string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.Position>.Failure($"Position with name '{command.Name}' already exists.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
         {
-            Positions = s.Positions.Select(p =>
+            var existing = store.Positions.FirstOrDefault(p => p.Id == command.Id);
+            if (existing is null)
+                return Result<Models.Position>.Failure($"Position with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            // Check for name conflicts (excluding current position)
+            if (store.Positions.Any(p => p.Id != command.Id && string.Equals(p.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.Position>.Failure($"Position with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.Position>.Success(existing with
             {
-                if (p.Id != command.Id) return p;
-                updated = p with
-                {
-                    Name = command.Name,
-                    Description = command.Description,
-                    TagIds = tagIds,
-                    UpdatedAt = DateTime.UtcNow
-                };
-                return updated;
-            }).ToList()
+                Name = command.Name,
+                Description = command.Description,
+                TagIds = tagIds,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }, (s, saved) => s with
+        {
+            Positions = s.Positions.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
+        if (!result.IsSuccess) return result;
+        var updated = result.Value!;
 
         // Audit log
         var auditLog = AuditHelper.CreateLog(
@@ -124,7 +124,7 @@ public class PositionService : IPositionService
         );
         await _auditService.LogAsync(auditLog);
 
-        return Result<Models.Position>.Success(updated);
+        return result;
     }
 
     public async Task<Result> DeletePositionAsync(DeletePosition command)

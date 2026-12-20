@@ -5,7 +5,7 @@
         <h1>Activities</h1>
         <p class="subtitle">Track recent inventory changes and revert where allowed.</p>
       </div>
-      <div class="row items-center q-gutter-sm">
+      <div v-if="canReadActivity" class="row items-center q-gutter-sm">
         <q-select
           v-model="pollIntervalSeconds"
           :options="pollingOptions"
@@ -20,7 +20,8 @@
       </div>
     </div>
 
-    <q-banner v-if="!canReadActivity" dense class="bg-orange-1 text-orange-9" rounded>
+    <q-banner v-if="fuseStore.securityPosture === null" dense role="status">Checking access…</q-banner>
+    <q-banner v-else-if="!canReadActivity" dense class="bg-orange-1 text-orange-9" rounded>
       You do not have permission to view activity events.
     </q-banner>
 
@@ -72,7 +73,7 @@
           :columns="columns"
           row-key="versionId"
           :loading="loading"
-          :pagination="pagination"
+          v-model:pagination="pagination"
           :rows-per-page-options="[10, 20, 50]"
           @request="onRequest"
         >
@@ -93,6 +94,8 @@
           </template>
           <template #body-cell-undo="props">
             <q-td :props="props" class="text-right">
+              <q-btn v-if="canReadApplication && props.row.entityType === EntityType.Application && props.row.versionId"
+                dense flat color="primary" label="View changes" @click="selectedEntry = props.row" />
               <q-btn
                 v-if="props.row.canUndo && canUndo(props.row.entityType)"
                 dense
@@ -100,9 +103,8 @@
                 color="warning"
                 icon="undo"
                 label="Undo"
-                @click="confirmUndo(props.row.versionId)"
+                @click="confirmUndo(props.row)"
               />
-              <span v-else class="text-grey-6">-</span>
             </q-td>
           </template>
           <template #no-data>
@@ -110,27 +112,32 @@
           </template>
         </q-table>
       </q-card>
+      <ApplicationChangesDialog v-if="selectedEntry && canReadApplication" :key="selectedEntry.versionId"
+        :entry="selectedEntry" @close="selectedEntry = null" />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { usePersistedFilter } from '../composables/usePersistedTableState'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Dialog, Notify, type QTableColumn, type QTableProps } from 'quasar'
-import { EntityType, SecurityPosture } from 'api/client'
+import { computed, ref, watch } from 'vue'
+import { Notify, type QTableColumn, type QTableProps } from 'quasar'
+import ApplicationChangesDialog from '../components/activity/ApplicationChangesDialog.vue'
+import { type ActivityFeedItem, EntityType, SecurityPosture } from 'api/client'
 import { Permission } from 'permissions'
 import { useActivityFeed } from '../composables/useActivityFeed'
-import { useFuseClient } from '../composables/useFuseClient'
+import { useUndoChange } from '../composables/useUndoChange'
 import { useFuseStore } from '../stores/FuseStore'
-import { getErrorMessage } from '../utils/error'
 
 const fuseStore = useFuseStore()
-const client = useFuseClient()
 const canReadActivity = computed(() => {
   if (fuseStore.securityPosture === SecurityPosture.Unrestricted) return true
   return fuseStore.isLoggedIn && fuseStore.hasPermission(Permission.ActivityRead)
 })
+
+const canReadApplication = computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+const selectedEntry = ref<ActivityFeedItem | null>(null)
+watch(() => [canReadActivity.value, canReadApplication.value, fuseStore.currentUser?.id], () => { selectedEntry.value = null })
 
 const filters = ref({
   startTime: '',
@@ -161,6 +168,7 @@ const {
   queryActivity
 } = useActivityFeed()
 
+const { canUndo, confirmUndo } = useUndoChange(refreshCurrentPage)
 const pagination = ref({ page: 1, rowsPerPage: 20, rowsNumber: 0 })
 
 const columns: QTableColumn[] = [
@@ -188,29 +196,15 @@ watch([totalCount, currentPage, pageSize], () => {
   }
 })
 
+watch(canReadActivity, (allowed, _, onCleanup) => {
+  if (!allowed) return
+  void search()
+  restartPolling()
+  onCleanup(stopPolling)
+}, { immediate: true })
+
 watch(pollIntervalSeconds, () => {
-  restartPolling()
-})
-
-watch(canReadActivity, (canRead) => {
-  if (!canRead) {
-    stopPolling()
-    return
-  }
-  restartPolling()
-})
-
-onMounted(async () => {
-  if (!canReadActivity.value) {
-    return
-  }
-
-  await search()
-  restartPolling()
-})
-
-onBeforeUnmount(() => {
-  stopPolling()
+  if (canReadActivity.value) restartPolling()
 })
 
 async function search() {
@@ -293,7 +287,7 @@ function restartPolling() {
   stopPolling()
 
   pollTimer = window.setInterval(() => {
-    loadPage(currentPage.value, pageSize.value, true)
+    if (!loading.value) void loadPage(currentPage.value, pageSize.value, true)
   }, pollIntervalSeconds.value * 1000)
 }
 
@@ -302,43 +296,6 @@ function stopPolling() {
     window.clearInterval(pollTimer)
     pollTimer = null
   }
-}
-
-function canUndo(entityType?: EntityType) {
-  if (!entityType) {
-    return false
-  }
-
-  const permissionByType: Partial<Record<EntityType, Permission>> = {
-    [EntityType.Application]: Permission.ApplicationsUndo,
-    [EntityType.Account]: Permission.AccountsUndo,
-    [EntityType.Identity]: Permission.IdentitiesUndo,
-    [EntityType.DataStore]: Permission.DataStoresUndo
-  }
-
-  const permission = permissionByType[entityType]
-  return !!permission && fuseStore.hasPermission(permission)
-}
-
-function confirmUndo(versionId?: string) {
-  if (!versionId) {
-    return
-  }
-
-  Dialog.create({
-    title: 'Confirm undo',
-    message: 'This will revert the selected change. Continue?',
-    cancel: true,
-    persistent: true
-  }).onOk(async () => {
-    try {
-      await client.undoChange(versionId)
-      Notify.create({ type: 'positive', message: 'Change reverted successfully' })
-      await refreshCurrentPage()
-    } catch (err) {
-      Notify.create({ type: 'negative', message: getErrorMessage(err, 'Failed to revert change') })
-    }
-  })
 }
 
 function formatTimestamp(timestamp: string | Date): string {

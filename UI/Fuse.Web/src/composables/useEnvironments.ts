@@ -1,12 +1,13 @@
-import { computed } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useFuseClient } from './useFuseClient'
 
-export function useEnvironments() {
+export function useEnvironments(enabled: MaybeRefOrGetter<boolean> = true) {
   const client = useFuseClient()
 
   const query = useQuery({
     queryKey: ['environments'],
+    enabled: computed(() => toValue(enabled)),
     queryFn: () => client.environmentAll()
   })
 

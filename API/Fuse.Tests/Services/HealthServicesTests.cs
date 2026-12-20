@@ -90,9 +90,23 @@ public class HealthServicesTests : IDisposable
         Assert.Equal(1, health.TagCount);
         Assert.Equal(1, health.PipelineCount);
         Assert.True(Assert.Single(health.InstanceHealths).PlatformSet);
+        Assert.Empty(health.DocumentationGaps);
         Assert.Equal(2, all.Count);
         var missing = all.Single(x => x.ApplicationId == incomplete.Id);
         Assert.False(missing.VersionSet || missing.DescriptionSet || missing.OwnerSet || missing.FrameworkSet);
         Assert.False(Assert.Single(missing.InstanceHealths).PlatformSet);
+        var instanceId = Assert.Single(missing.InstanceHealths).InstanceId;
+        Assert.Equivalent(new DocumentationGap[]
+        {
+            new("application", "description", "required"),
+            new("application", "version", "recommended"),
+            new("application", "framework", "recommended"),
+            new("application", "owner", "recommended"),
+            new("instance", "platformId", "required", instanceId),
+            new("instance", "baseUri", "required", instanceId),
+            new("instance", "healthUri", "required", instanceId),
+            new("instance", "openApiUri", "required", instanceId),
+            new("instance", "version", "required", instanceId)
+        }, missing.DocumentationGaps, strict: true);
     }
 }

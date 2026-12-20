@@ -61,7 +61,79 @@ public partial class AccountServiceTests
     {
         sqlInspector ??= Mock.Of<IAccountSqlInspector>();
         sqlCache ??= Mock.Of<ISqlPermissionsCache>();
-        return new AccountService(store, new TagLookupService(store), sqlInspector);
+        return new AccountService(store, new TagLookupService(store), new SqlPermissionsInspector(sqlInspector), new FakeAuditService(), Mock.Of<ICurrentUser>());
+    }
+
+    [Fact]
+    public async Task ConcurrentNamedCreates_ConflictAndAuditOnlyTheWinner()
+    {
+        var target = new ExternalResource(Guid.NewGuid(), "Service", null, null, [], DateTime.UtcNow, DateTime.UtcNow);
+        var store = NewStore(res: [target]);
+        var audit = new FakeAuditService();
+        var actorId = Guid.NewGuid();
+        var actor = Mock.Of<ICurrentUser>(u => u.UserName == "automation-key" && u.UserId == actorId);
+        var service = new AccountService(store, new TagLookupService(store), new SqlPermissionsInspector(Mock.Of<IAccountSqlInspector>()), audit, actor);
+        var command = new CreateAccount(target.Id, TargetKind.External, AuthKind.UserPassword,
+            new SecretBinding(SecretBindingKind.PlainReference, "sensitive-reference", null), "test_acc_1",
+            new Dictionary<string, string> { ["private"] = "do-not-log" }, []);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => service.CreateAccountAsync(command))));
+
+        var account = Assert.Single((await store.GetAsync()).Accounts);
+        Assert.Single(results, r => r.IsSuccess);
+        Assert.All(results.Where(r => !r.IsSuccess), r =>
+        {
+            Assert.Equal(ErrorType.Conflict, r.ErrorType);
+            Assert.Contains(account.Id.ToString(), r.Error);
+        });
+        var entry = Assert.Single(audit.Logs);
+        Assert.Equal((AuditAction.AccountCreated, "automation-key", actorId), (entry.Action, entry.UserName, entry.UserId));
+        Assert.DoesNotContain("sensitive-reference", entry.ChangeDetails);
+        Assert.DoesNotContain("do-not-log", entry.ChangeDetails);
+    }
+
+    [Fact]
+    public async Task DuplicateChecks_AllowOtherTargetsAndUnnamedCredentials_ButRejectRenameCollisions()
+    {
+        var target = new ExternalResource(Guid.NewGuid(), "Service", null, null, [], DateTime.UtcNow, DateTime.UtcNow);
+        var other = target with { Id = Guid.NewGuid() };
+        var store = NewStore(res: [target, other]);
+        var service = CreateService(store);
+        var command = new CreateAccount(target.Id, TargetKind.External, AuthKind.UserPassword,
+            new SecretBinding(SecretBindingKind.None, null, null), "alice", null, []);
+        Assert.True((await service.CreateAccountAsync(command)).IsSuccess);
+        Assert.True((await service.CreateAccountAsync(command with { TargetId = other.Id })).IsSuccess);
+        var bob = (await service.CreateAccountAsync(command with { UserName = "bob" })).Value!;
+        var renamed = await service.UpdateAccountAsync(new(bob.Id, bob.TargetId, bob.TargetKind, bob.AuthKind,
+            bob.SecretBinding, "alice", null, []));
+        Assert.Equal(ErrorType.Conflict, renamed.ErrorType);
+        Assert.Equal("bob", (await service.GetAccountByIdAsync(bob.Id))!.UserName);
+        var unnamed = command with { AuthKind = AuthKind.ApiKey, UserName = null };
+        Assert.True((await service.CreateAccountAsync(unnamed)).IsSuccess);
+        Assert.True((await service.CreateAccountAsync(unnamed)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task MongoDbAccounts_DistinguishAuthDatabasesAndRejectUpdateAndCloneCollisions()
+    {
+        var ds = new DataStore(Guid.NewGuid(), "Mongo", null, "MongoDB", Guid.NewGuid(), null, null, [], DateTime.UtcNow, DateTime.UtcNow);
+        var other = ds with { Id = Guid.NewGuid() };
+        var sql = ds with { Id = Guid.NewGuid(), Kind = "SQL" };
+        var store = NewStore(ds: [ds, other, sql]);
+        var service = CreateService(store);
+        var command = new CreateAccount(ds.Id, TargetKind.DataStore, AuthKind.UserPassword,
+            new(SecretBindingKind.None,null,null), "same", new() { ["authSource"] = "app" }, []);
+        var app = (await service.CreateAccountAsync(command)).Value!;
+        var report = (await service.CreateAccountAsync(command with { Parameters = new() { ["authSource"] = "reporting" } })).Value!;
+        Assert.NotNull(report);Assert.NotEqual(app.Id,report.Id);
+        Assert.Equal(ErrorType.Conflict,(await service.CreateAccountAsync(command)).ErrorType);
+        Assert.Equal(ErrorType.Conflict,(await service.UpdateAccountAsync(new(report.Id,report.TargetId,report.TargetKind,report.AuthKind,report.SecretBinding,report.UserName,app.Parameters,[]))).ErrorType);
+        Assert.Equal("reporting",(await service.GetAccountByIdAsync(report.Id))!.Parameters!["authSource"]);
+        Assert.True((await service.CloneAccountAsync(new(app.Id,[other.Id]))).IsSuccess);
+        Assert.True((await service.CloneAccountAsync(new(report.Id,[other.Id]))).IsSuccess);
+        Assert.Equal(ErrorType.Conflict,(await service.CloneAccountAsync(new(app.Id,[other.Id]))).ErrorType);
+        Assert.True((await service.CreateAccountAsync(command with { TargetId = sql.Id })).IsSuccess);
+        Assert.Equal(ErrorType.Conflict,(await service.CreateAccountAsync(command with { TargetId = sql.Id, Parameters = report.Parameters })).ErrorType);
     }
 
     [Fact]
@@ -308,6 +380,35 @@ public partial class AccountServiceTests
     Assert.Single(updatedGrant.Privileges, p => p == Privilege.Select);
     }
 
+    [Theory]
+    [InlineData("SQL Server", false)]
+    [InlineData("Custom datastore", true)]
+    public async Task SqlAssignmentsPreserveLegacyScopeOnAccountSave(string kind, bool linkedIntegration)
+    {
+        var now = DateTime.UtcNow;
+        var db = new DataStore(Guid.NewGuid(), "Orders", null, kind, Guid.NewGuid(), null, null, [], now, now);
+        var legacy = new Grant(Guid.NewGuid(), "Orders", "billing", [Privilege.Select]);
+        var account = new Account(Guid.NewGuid(), db.Id, TargetKind.DataStore, AuthKind.UserPassword,
+            new SecretBinding(SecretBindingKind.None, null, null), "reports", null, [legacy], [], now, now);
+        var integration = new SqlIntegration(Guid.NewGuid(), "SQL", db.Id, "Server=test;", null, SqlPermissions.Read, now, now);
+        var other = db with { Id = Guid.NewGuid(), Kind = "SQL Server" };
+        var store = NewStore(ds: [db, other], accounts: [account], sqlIntegrations: linkedIntegration ? [integration] : []);
+        var service = CreateService(store);
+
+        var edit = new UpdateAccount(account.Id, db.Id, account.TargetKind, account.AuthKind, account.SecretBinding,
+            account.UserName, null, [legacy]);
+        Assert.True((await service.UpdateAccountAsync(edit)).IsSuccess);
+        Assert.False((await service.UpdateAccountAsync(edit with { Grants = [legacy with { Schema = null }] })).IsSuccess);
+        Assert.False((await service.UpdateAccountAsync(edit with { Grants = [] })).IsSuccess);
+        Assert.False((await service.CloneAccountAsync(new(account.Id, [other.Id]))).IsSuccess);
+        Assert.False((await service.UpdateGrant(new(account.Id, legacy.Id, "Orders", null, [Privilege.Select]))).IsSuccess);
+        Assert.False((await service.CreateGrant(new(account.Id, "Orders", "sales", [Privilege.Execute]))).IsSuccess);
+        Assert.False((await service.CreateGrant(new(account.Id, null, null, [Privilege.Execute]))).IsSuccess);
+        var wholeDatabase = await service.CreateGrant(new(account.Id, "Orders", null, [Privilege.Execute]));
+        Assert.True(wholeDatabase.IsSuccess);
+        Assert.Contains((await service.GetAccountByIdAsync(account.Id))!.Grants, g => g.Id == legacy.Id && g.Schema == "billing");
+    }
+
     [Fact]
     public async Task CreateGrantOnAccount_Success()
     {
@@ -512,11 +613,11 @@ public partial class AccountServiceTests
         var envId = Guid.NewGuid();
         var dataStore = new DataStore(dsId, "DS1", null, "sql", envId, null, null, new HashSet<Guid>(), DateTime.UtcNow, DateTime.UtcNow);
         var sqlIntegration = new SqlIntegration(Guid.NewGuid(), "SQL1", dsId, "Server=test;", null, SqlPermissions.Read, DateTime.UtcNow, DateTime.UtcNow);
-        var grants = new[] { new Grant(Guid.NewGuid(), "db1", "dbo", new HashSet<Privilege> { Privilege.Select }) };
+        var grants = new[] { new Grant(Guid.NewGuid(), "db1", null, new HashSet<Privilege> { Privilege.Select }) };
         var acc = new Account(Guid.NewGuid(), dsId, TargetKind.DataStore, AuthKind.UserPassword, new SecretBinding(SecretBindingKind.PlainReference, "sec", null), "testuser", null, grants, new HashSet<Guid>(), DateTime.UtcNow, DateTime.UtcNow);
         var store = NewStore(accounts: new[] { acc }, ds: new[] { dataStore }, sqlIntegrations: new[] { sqlIntegration });
 
-        var actualGrants = new[] { new SqlActualGrant("db1", "dbo", new HashSet<Privilege> { Privilege.Select }) };
+        var actualGrants = new[] { new SqlActualGrant("db1", null, new HashSet<Privilege> { Privilege.Select }) };
         var mockInspector = new Mock<IAccountSqlInspector>();
         mockInspector
             .Setup(i => i.GetPrincipalPermissionsAsync(It.IsAny<SqlIntegration>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -528,7 +629,7 @@ public partial class AccountServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal(SyncStatus.InSync, result.Value!.Status);
-        Assert.Contains("in sync", result.Value.StatusSummary);
+        Assert.Contains("Whole-database grants match", result.Value.StatusSummary);
     }
 
     [Fact]
@@ -538,12 +639,12 @@ public partial class AccountServiceTests
         var envId = Guid.NewGuid();
         var dataStore = new DataStore(dsId, "DS1", null, "sql", envId, null, null, new HashSet<Guid>(), DateTime.UtcNow, DateTime.UtcNow);
         var sqlIntegration = new SqlIntegration(Guid.NewGuid(), "SQL1", dsId, "Server=test;", null, SqlPermissions.Read, DateTime.UtcNow, DateTime.UtcNow);
-        var grants = new[] { new Grant(Guid.NewGuid(), "db1", "dbo", new HashSet<Privilege> { Privilege.Select, Privilege.Insert }) };
+        var grants = new[] { new Grant(Guid.NewGuid(), "db1", null, new HashSet<Privilege> { Privilege.Select, Privilege.Insert }) };
         var acc = new Account(Guid.NewGuid(), dsId, TargetKind.DataStore, AuthKind.UserPassword, new SecretBinding(SecretBindingKind.PlainReference, "sec", null), "testuser", null, grants, new HashSet<Guid>(), DateTime.UtcNow, DateTime.UtcNow);
         var store = NewStore(accounts: new[] { acc }, ds: new[] { dataStore }, sqlIntegrations: new[] { sqlIntegration });
 
         // Only SELECT is in SQL, INSERT is missing
-        var actualGrants = new[] { new SqlActualGrant("db1", "dbo", new HashSet<Privilege> { Privilege.Select }) };
+        var actualGrants = new[] { new SqlActualGrant("db1", null, new HashSet<Privilege> { Privilege.Select }) };
         var mockInspector = new Mock<IAccountSqlInspector>();
         mockInspector
             .Setup(i => i.GetPrincipalPermissionsAsync(It.IsAny<SqlIntegration>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))

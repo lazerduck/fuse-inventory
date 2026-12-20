@@ -13,62 +13,13 @@ public class ApplicationHealthService(IFuseStore fuseStore) : IApplicationHealth
         {
             throw new KeyNotFoundException($"Application with ID {applicationId} not found.");
         }
-        
-        var instanceHealths = application.Instances.Select(instance =>
-            new ApplicationInstanceHealth(
-                instance.Id,
-                instance.PlatformId != null,
-                instance.BaseUri != null,
-                instance.HealthUri != null,
-                instance.OpenApiUri != null,
-                !string.IsNullOrEmpty(instance.Version),
-                instance.Dependencies.Count,
-                instance.TagIds.Count
-            )
-        ).ToList();
 
-        return new ApplicationHealth(
-            application.Id,
-            !string.IsNullOrEmpty(application.Version),
-            !string.IsNullOrEmpty(application.Description),
-            !string.IsNullOrEmpty(application.Owner),
-            !string.IsNullOrEmpty(application.Framework),
-            application.TagIds.Count,
-            application.Pipelines.Count,
-            instanceHealths
-        );
+        return ApplicationHealth.FromApplication(application);
     }
 
     public async Task<List<ApplicationHealth>> GetAllApplicationHealths()
     {
         var store = await fuseStore.GetAsync();
-        var applications = store.Applications.ToList();
-
-        return applications.Select(application =>
-        {
-            var instanceHealths = application.Instances.Select(instance =>
-                new ApplicationInstanceHealth(
-                    instance.Id,
-                    instance.PlatformId != null,
-                    instance.BaseUri != null,
-                    instance.HealthUri != null,
-                    instance.OpenApiUri != null,
-                    !string.IsNullOrEmpty(instance.Version),
-                    instance.Dependencies.Count,
-                    instance.TagIds.Count
-                )
-            ).ToList();
-
-            return new ApplicationHealth(
-                application.Id,
-                !string.IsNullOrEmpty(application.Version),
-                !string.IsNullOrEmpty(application.Description),
-                !string.IsNullOrEmpty(application.Owner),
-                !string.IsNullOrEmpty(application.Framework),
-                application.TagIds.Count,
-                application.Pipelines.Count,
-                instanceHealths
-            );
-        }).ToList();
+        return store.Applications.Select(ApplicationHealth.FromApplication).ToList();
     }
 }

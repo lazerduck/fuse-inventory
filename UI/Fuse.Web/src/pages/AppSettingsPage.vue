@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1>Settings</h1>
-        <p class="subtitle">Configure application behaviour, licensing and data retention.</p>
+        <p class="subtitle">Configure application behaviour, sign-in, licensing and data retention.</p>
       </div>
     </div>
 
@@ -24,6 +24,28 @@
       </section>
 
       <q-separator />
+
+      <template v-if="canConfigureEntra">
+        <section id="entra" class="settings-section">
+          <div class="section-heading">
+            <h2>Microsoft Entra</h2>
+            <p>Microsoft sign-in and group-based Fuse roles.</p>
+          </div>
+          <div class="entra-controls">
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">{{ entraEnabled ? 'Microsoft sign-in enabled' : 'Microsoft sign-in disabled' }}</div>
+                <div class="setting-help">{{ entraEnabled ? 'Check the connection with your Microsoft account. View your assigned roles on Security.' : 'Configure your connection to enable Microsoft sign-in.' }}</div>
+              </div>
+              <q-btn v-if="entraEnabled" outline no-wrap color="primary" label="Test Microsoft sign-in" href="/auth/entra/login" />
+            </div>
+            <q-expansion-item v-model="entraExpanded" label="Connection settings" icon="settings" class="q-mt-sm">
+              <EntraSettingsForm />
+            </q-expansion-item>
+          </div>
+        </section>
+        <q-separator />
+      </template>
 
       <section class="settings-section">
         <div class="section-heading">
@@ -75,7 +97,7 @@
             :options="healthProviderOptions"
             emit-value map-options dense outlined
             :disable="!canEdit"
-            style="min-width: 190px"
+            style="min-width: min(190px, 100%)"
             aria-label="Health-check provider"
           />
         </div>
@@ -179,7 +201,7 @@
             :options="logLevelOptions"
             emit-value map-options dense outlined
             :disable="!canEdit"
-            style="min-width: 190px"
+            style="min-width: min(190px, 100%)"
             aria-label="Technical logging minimum level"
             @update:model-value="saveLoggingState"
           />
@@ -215,7 +237,7 @@
             dense outlined
             :disable="!canEdit"
             placeholder="Security, HealthCheck"
-            style="min-width: 260px"
+            style="min-width: min(260px, 100%)"
             aria-label="Technical logging excluded areas"
             @blur="saveLoggingExcludeAreas"
             @keyup.enter="saveLoggingExcludeAreas"
@@ -230,11 +252,21 @@
 <script setup lang="ts">
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { HealthCheckProvider, LogLevel, LoggingSettings } from 'api/client'
+import { Permission } from 'permissions'
+import EntraSettingsForm from '../components/security/EntraSettingsForm.vue'
+import { useEntraStatus } from '../composables/useEntra'
 import { useFuseStore } from '../stores/FuseStore'
 import { useKumaIntegrations } from '../composables/useKumaIntegrations'
 
 const fuseStore = useFuseStore()
+const route = useRoute()
+const entraStatusQuery = useEntraStatus()
+const entraEnabled = computed(() => entraStatusQuery.data.value?.enabled ?? false)
+const canConfigureEntra = computed(() => fuseStore.hasPermission(Permission.SecuritySettingsUpdate))
+const entraExpanded = ref(route.hash === '#entra')
+watch(() => route.hash, hash => { if (hash === '#entra') entraExpanded.value = true })
 const kumaIntegrations = useKumaIntegrations()
 void fuseStore.fetchStatus()
 
@@ -403,22 +435,30 @@ const canEdit = computed(() => fuseStore.hasPermission('appsettings:update'))
 <style scoped>
 @import '../styles/pages.css';
 
-.settings-content { margin-top: .5rem; }
+.settings-content { margin-top: .5rem; container-type: inline-size; }
 .settings-card-section { padding: 0 2rem; }
-.settings-section { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; column-gap: 3rem; padding: 1.75rem 0; }
+.settings-section { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); column-gap: 3rem; padding: 1.75rem 0; }
 .section-heading h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
 .section-heading p { margin: .35rem 0 0; color: var(--fuse-text-muted); font-size: .82rem; line-height: 1.45; }
 .setting-row { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 2rem; min-height: 64px; padding: .4rem 0; }
 .setting-row + .setting-row { border-top: 1px solid rgba(127, 127, 127, .18); }
 .setting-label { font-size: .95rem; font-weight: 500; }
 .setting-help { margin-top: .25rem; color: var(--fuse-text-muted); font-size: .8rem; line-height: 1.4; }
+.entra-controls { grid-column: 2; min-width: 0; }
+.entra-controls .setting-row { flex-wrap: wrap; gap: .75rem; }
+.entra-controls .setting-row > div { flex: 1 1 240px; }
+#entra { scroll-margin-top: 90px; }
 .retention-row { align-items: flex-start; padding: 1rem 0; }
 .retention-control { display: flex; flex: 0 0 190px; flex-direction: column; align-items: flex-start; gap: .5rem; }
 .retention-input { width: 190px; flex: none; }
 
-@media (max-width: 700px) {
-  .settings-section { grid-template-columns: 1fr; row-gap: 1rem; }
-  .setting-row { grid-column: 1; }
+@container (max-width: 800px) {
+  .settings-section { grid-template-columns: minmax(0, 1fr); row-gap: 1rem; }
+  .setting-row { grid-column: 1; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; }
+  .setting-row > .q-field { flex: 1 1 100%; }
+  .entra-controls { grid-column: 1; }
+  .entra-controls .setting-row { align-items: flex-start; flex-direction: column; gap: .75rem; }
+  .entra-controls .setting-row > div { flex-basis: auto; }
   .retention-row { align-items: stretch; flex-direction: column; gap: .75rem; }
   .retention-control { flex-basis: auto; }
   .retention-input { width: 100%; }

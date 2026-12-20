@@ -17,10 +17,18 @@ using Fuse.Core.Areas.Responsibility;
 using Fuse.Core.Areas.Risk;
 using Fuse.Core.Areas.Security;
 using Fuse.Core.Areas.Security.Interfaces;
+using Fuse.Core.Areas.Security.Entra;
 using Fuse.Core.Areas.Security.Permissions;
 using Fuse.Core.Areas.Security.Services;
 using Fuse.Core.Areas.SecretProvider;
 using Fuse.Core.Areas.SqlIntegration;
+using Fuse.Core.Areas.RedisIntegration;
+using Fuse.Core.Areas.PostgreSqlIntegration;
+using Fuse.Core.Areas.MongoDbIntegration;
+using Fuse.Core.Areas.KeycloakIntegration;
+using Fuse.Core.Areas.ServiceBusIntegration;
+using Fuse.Core.Areas.CosmosDbIntegration;
+using Fuse.Core.Areas.RabbitMqIntegration;
 using Fuse.Core.Areas.Tag;
 using Fuse.Core.Areas.Undo;
 using Fuse.Core.Areas.ScrumPoker;
@@ -40,6 +48,24 @@ public static class FuseCodeModule
 {
     public static void Register(IServiceCollection services)
     {
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IntegrationReviewService>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.ReviewImportService>();
+        services.AddScoped<Fuse.Core.Areas.SecretProvider.IntegrationPasswords>();
+        services.AddScoped<PostgreSqlGrantRepairService>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, SqlReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, ServiceBusReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, CosmosDbReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, PostgreSqlReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, RedisReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, MongoDbReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, RabbitMqReviewProvider>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, KeycloakReviewProvider>();
+        services.AddSingleton<AreaPermissions, Fuse.Core.Areas.IntegrationReviews.IntegrationReviewPermissions>();
+        services.AddHostedService<Fuse.Core.Areas.IntegrationReviews.ReviewRefreshWorker>();
+        services.AddScoped<IRabbitMqIntegrationService, RabbitMqIntegrationService>();
+        services.AddScoped<IRabbitMqInspector, RabbitMqInspector>();
+        services.AddSingleton<AreaPermissions, RabbitMqIntegrationPermissions>();
+        services.AddHttpClient("rabbitmq-inspector", c => c.Timeout = TimeSpan.FromSeconds(5)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         // Register memory cache for background services
         services.AddMemoryCache();
         
@@ -57,6 +83,8 @@ public static class FuseCodeModule
         services.AddScoped<IIdentityService, IdentityService>();
         services.AddScoped<IRiskService, RiskService>();
         services.AddScoped<IConfigService, ConfigService>();
+        services.AddScoped<IEntraIdentityService, EntraIdentityService>();
+        services.AddScoped<IEntraSettingsService, EntraSettingsService>();
         services.AddScoped<IFuseRoleService, FuseRoleService>();
         services.AddScoped<IFuseUserService, FuseUserService>();
         services.AddScoped<IFuseUserSessionService, FuseUserSessionService>();
@@ -96,6 +124,10 @@ public static class FuseCodeModule
         services.AddSingleton<AreaPermissions, RiskPermissions>();
         services.AddSingleton<AreaPermissions, SecretProviderPermissions>();
         services.AddSingleton<AreaPermissions, SqlIntegrationPermissions>();
+        services.AddSingleton<AreaPermissions, RedisIntegrationPermissions>();
+        services.AddSingleton<AreaPermissions, PostgreSqlIntegrationPermissions>();
+        services.AddSingleton<AreaPermissions, MongoDbIntegrationPermissions>();
+        services.AddSingleton<AreaPermissions, KeycloakIntegrationPermissions>();
         services.AddSingleton<AreaPermissions, TagPermissions>();
         services.AddSingleton<AreaPermissions, UndoPermissions>();
         services.AddSingleton<AreaPermissions, APIKeyPermissions>();
@@ -125,6 +157,9 @@ public static class FuseCodeModule
 
         // Register Secret Provider services
         services.AddScoped<IAzureIntegrationManagerService, AzureIntegrationManagerService>();
+        services.AddHttpClient<IAzureDiscoveryClient, AzureDiscoveryClient>(client => client.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddScoped<IAzureDiscoveryService, AzureDiscoveryService>();
         services.AddScoped<ISecretProviderService, SecretProviderService>();
         services.AddScoped<IAzureKeyVaultClient, AzureKeyVaultClient>();
         services.AddScoped<IAzureAppConfigurationClient, AzureAppConfigurationClient>();
@@ -134,6 +169,24 @@ public static class FuseCodeModule
         // Register SQL Integration services
         services.AddScoped<ISqlIntegrationService, SqlIntegrationService>();
         services.AddScoped<ISqlConnectionValidator, SqlConnectionValidator>();
+        services.AddScoped<IRedisIntegrationService, RedisIntegrationService>();
+        services.AddScoped<IPostgreSqlIntegrationService, PostgreSqlIntegrationService>();
+        services.AddScoped<IMongoDbIntegrationService, MongoDbIntegrationService>();
+        services.AddSingleton<AreaPermissions, ServiceBusIntegrationPermissions>();
+        services.AddScoped<IServiceBusIntegrationService, ServiceBusIntegrationService>();
+        services.AddHttpClient<ServiceBusInspector>(client => client.MaxResponseContentBufferSize = 2 * 1024 * 1024)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddSingleton<AreaPermissions, CosmosDbIntegrationPermissions>();
+        services.AddScoped<ICosmosDbIntegrationService, CosmosDbIntegrationService>();
+        services.AddHttpClient<CosmosDbInspector>(client => client.MaxResponseContentBufferSize = 2 * 1024 * 1024)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddScoped<IKeycloakIntegrationService, KeycloakIntegrationService>();
+        services.AddScoped<IRedisInspector, RedisInspector>();
+        services.AddScoped<IPostgreSqlInspector, PostgreSqlInspector>();
+        services.AddScoped<IMongoDbInspector, MongoDbInspector>();
+        services.AddHttpClient<KeycloakInspector>(client => client.MaxResponseContentBufferSize = 2 * 1024 * 1024)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddSingleton<IMongoDbSessionFactory, MongoDbSessionFactory>();
 
         // Register SQL Permissions Cache service as both hosted service and singleton for cache queries
         // Note: Uses IServiceProvider to create scopes for accessing IAccountSqlInspector (which is scoped)

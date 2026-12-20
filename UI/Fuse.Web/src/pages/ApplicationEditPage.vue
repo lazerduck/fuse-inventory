@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <q-btn aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
-        <div style="display: inline-block">
+        <div class="application-title">
           <h1>{{ applicationName }}</h1>
           <p class="subtitle">Edit application details, instances, and pipelines.</p>
         </div>
@@ -36,8 +36,9 @@
       {{ applicationError }}
     </q-banner>
 
-    <q-tabs v-model="activeTab" class="text-primary q-mb-md" align="left" narrow-indicator>
+    <q-tabs v-if="application" v-model="activeTab" class="text-primary q-mb-md" align="left" narrow-indicator>
       <q-tab name="details" label="Details" />
+      <q-tab v-if="fuseStore.hasPermission('integrationreviews:read')" name="integration-reviews" label="Integration findings" />
       <q-tab name="instances" label="Instances" />
       <q-tab name="ownership" label="Ownership" />
       <q-tab name="pipelines" label="Pipelines" />
@@ -45,13 +46,16 @@
       <q-tab name="history" label="History" />
     </q-tabs>
 
-    <q-tab-panels keep-alive v-model="activeTab" animated class="application-tab-panels">
+    <q-tab-panels v-if="application" :key="applicationId" keep-alive v-model="activeTab" animated class="application-tab-panels">
+      <q-tab-panel name="integration-reviews"><IntegrationFindings :application-id="applicationId" /></q-tab-panel>
       <q-tab-panel name="details" class="q-pa-none">
         <ApplicationDetailsForm
           ref="detailsForm"
           :initial-value="application"
+          :tag-names="tagLookup"
+          :show-delete="fuseStore.hasPermission(Permission.ApplicationsDelete)"
           :loading="updateApplicationMutation.isPending.value"
-          :disabled="!fuseStore.hasPermission(Permission.ApplicationsUpdate)"
+          :disabled="!!applicationError || !fuseStore.hasPermission(Permission.ApplicationsUpdate)"
           @cancel="navigateBack"
           @delete="confirmApplicationDelete"
           @submit="handleSubmitApplication"
@@ -72,7 +76,7 @@
               label="Add Instance"
               dense
               icon="add"
-              :disable="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+              :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
               @click="openInstanceDialog()"
               data-tour-id="add-instance"
             />
@@ -129,7 +133,7 @@
                   icon="delete"
                   color="negative"
                   class="q-ml-xs"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsDelete)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)"
                   @click="confirmInstanceDelete(props.row)"
                 />
               </q-td>
@@ -159,7 +163,7 @@
               label="Add Pipeline" 
               dense 
               icon="add" 
-              :disable="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+              :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
               @click="openPipelineDialog()" 
             />
           </q-card-section>
@@ -180,7 +184,7 @@
                   round
                   icon="edit"
                   color="primary"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsRead)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesUpdate)"
                   @click="openPipelineDialog(props.row)"
                 />
                 <q-btn aria-label="Delete pipeline"
@@ -190,7 +194,7 @@
                   icon="delete"
                   color="negative"
                   class="q-ml-xs"
-                  :disable="!fuseStore.hasPermission(Permission.ApplicationsDelete)"
+                  :disable="!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)"
                   @click="confirmPipelineDelete(props.row)"
                 />
               </q-td>
@@ -217,7 +221,7 @@
       </q-tab-panel>
 
       <q-tab-panel name="history" class="q-pa-none">
-        <EntityHistoryTab :entity-type="EntityType.Application" :entity-id="applicationId" />
+        <EntityHistoryTab :entity-type="EntityType.Application" :entity-id="applicationId" @removed="navigateBack" />
       </q-tab-panel>
     </q-tab-panels>
 
@@ -225,7 +229,7 @@
       <ApplicationInstanceForm ref="instanceForm"
         mode="create"
         :loading="createInstanceMutation.isPending.value"
-        :disabled="!fuseStore.hasPermission(Permission.ApplicationsCreate)"
+        :disabled="!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
         @submit="handleSubmitInstance"
         @cancel="closeInstanceDialog"
       />
@@ -236,7 +240,7 @@
         :mode="editingPipeline ? 'edit' : 'create'"
         :initial-value="editingPipeline"
         :loading="pipelineMutationPending"
-        :disabled="editingPipeline ? !fuseStore.hasPermission(Permission.ApplicationsUpdate) : !fuseStore.hasPermission(Permission.ApplicationsCreate)"
+        :disabled="editingPipeline ? !fuseStore.hasPermission(Permission.ApplicationInstancesUpdate) : !fuseStore.hasPermission(Permission.ApplicationInstancesCreate)"
         @submit="handleSubmitPipeline"
         @cancel="closePipelineDialog"
       />
@@ -245,6 +249,8 @@
 </template>
 
 <script setup lang="ts">
+import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
+import { useOnboardingStore } from '../stores/OnboardingStore'
 import { usePersistedFilter } from '../composables/usePersistedTableState'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -252,6 +258,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import type { QTableColumn } from 'quasar'
 import {
+  ApiException,
+  type Application,
   ApplicationInstance,
   ApplicationPipeline,
   CreateApplicationInstance,
@@ -411,13 +419,18 @@ const closeAfterSave = ref(false)
 
 const updateApplicationMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: UpdateApplication }) => client.applicationPUT(id, payload),
-  onSuccess: () => {
+  onSuccess: (saved) => {
+    queryClient.setQueryData<Application[]>(['applications'], apps => apps?.map(app => app.id === saved.id ? saved : app))
     queryClient.invalidateQueries({ queryKey: ['applications'] })
-    detailsForm.value?.markSaved()
+    if (saved.id !== applicationId.value) return
+    detailsForm.value?.markSaved(saved)
     Notify.create({ type: 'positive', message: 'Application updated' })
     if (closeAfterSave.value) navigateBack()
   },
   onError: (error) => {
+    if (error instanceof ApiException && error.status === 409) {
+      queryClient.invalidateQueries({ queryKey: ['applications'] })
+    }
     Notify.create({ type: 'negative', message: getErrorMessage(error, 'Unable to update application') })
   }
 })
@@ -435,6 +448,7 @@ const deleteApplicationMutation = useMutation({
 })
 
 function handleSubmitApplication(model: {
+  expectedRevision?: string
   name: string
   version: string
   description: string
@@ -445,10 +459,11 @@ function handleSubmitApplication(model: {
   icon: string
   tagIds: string[]
 }, close = false) {
-  if (updateApplicationMutation.isPending.value) return
+  if (updateApplicationMutation.isPending.value || !fuseStore.hasPermission(Permission.ApplicationsUpdate)) return
   closeAfterSave.value = close
   if (!application.value?.id) return
   const payload = Object.assign(new UpdateApplication(), {
+    expectedRevision: model.expectedRevision,
     name: model.name || undefined,
     version: model.version || undefined,
     description: model.description || undefined,
@@ -463,6 +478,7 @@ function handleSubmitApplication(model: {
 }
 
 function confirmApplicationDelete() {
+  if (!fuseStore.hasPermission(Permission.ApplicationsDelete)) return
   if (!application.value?.id) return
   Dialog.create({
     title: 'Delete application',
@@ -510,6 +526,8 @@ const createInstanceMutation = useMutation({
     Notify.create({ type: 'positive', message: 'Instance created' })
     closeInstanceDialog()
     if (createdInstance?.id && application.value?.id) {
+      const onboarding = useOnboardingStore()
+      if (onboarding.applicationId === application.value.id) onboarding.setGuideStepCompleted('first-app-instance', true)
       router.push({
         name: 'instanceEdit',
         params: { applicationId: application.value.id, instanceId: createdInstance.id }
@@ -533,6 +551,7 @@ const deleteInstanceMutation = useMutation({
 })
 
 function handleSubmitInstance(model: ApplicationInstanceFormModel) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesCreate)) return
   if (!application.value?.id) return
   const payload = Object.assign(new CreateApplicationInstance(), {
     environmentId: model.environmentId ?? undefined,
@@ -549,6 +568,7 @@ function handleSubmitInstance(model: ApplicationInstanceFormModel) {
 }
 
 function confirmInstanceDelete(instance: ApplicationInstance) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)) return
   if (!application.value?.id || !instance.id) return
   Dialog.create({
     title: 'Remove instance',
@@ -564,6 +584,7 @@ function confirmInstanceDelete(instance: ApplicationInstance) {
 
 function handleSubmitPipeline(model: { name: string; pipelineUri: string }) {
   if (!application.value?.id) return
+  if (!fuseStore.hasPermission(editingPipeline.value ? Permission.ApplicationInstancesUpdate : Permission.ApplicationInstancesCreate)) return
   const payload = Object.assign(new UpdateApplicationPipeline(), {
     name: model.name || undefined,
     pipelineUri: model.pipelineUri || undefined
@@ -638,6 +659,7 @@ const deletePipelineMutation = useMutation({
 const pipelineMutationPending = computed(() => createPipelineMutation.isPending.value || updatePipelineMutation.isPending.value)
 
 function confirmPipelineDelete(pipeline: ApplicationPipeline) {
+  if (!fuseStore.hasPermission(Permission.ApplicationInstancesDelete)) return
   if (!application.value?.id || !pipeline.id) return
   Dialog.create({
     title: 'Remove pipeline',
@@ -661,6 +683,8 @@ async function handleDeleteRisk(riskId: string) {
 
 <style scoped>
 @import '../styles/pages.css';
+
+.application-title { display: inline-block; max-width: 100%; }
 
 .form-dialog {
   min-width: 500px;

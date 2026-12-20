@@ -15,7 +15,10 @@ public record SqlPermissionComparison(
     HashSet<Privilege> ActualPrivileges,
     HashSet<Privilege> MissingPrivileges,
     HashSet<Privilege> ExtraPrivileges
-);
+)
+{
+    public HashSet<Privilege> BlockedPrivileges { get; init; } = [];
+}
 
 /// <summary>
 /// Status indicating if permissions are in sync between Fuse configuration and SQL.
@@ -26,7 +29,8 @@ public enum SyncStatus
     DriftDetected,
     MissingPrincipal,
     Error,
-    NotApplicable
+    NotApplicable,
+    Unknown
 }
 
 /// <summary>
@@ -41,7 +45,11 @@ public record AccountSqlStatusResponse(
     string StatusSummary,
     IReadOnlyList<SqlPermissionComparison> PermissionComparisons,
     string? ErrorMessage
-);
+)
+{
+    public IReadOnlyList<SqlPrivilegeCoverage> Coverage { get; init; } = [];
+    public string? CoverageWarning { get; init; }
+}
 
 /// <summary>
 /// Permission status for a single account within an integration overview.
@@ -53,15 +61,24 @@ public record SqlAccountPermissionsStatus(
     SyncStatus Status,
     IReadOnlyList<SqlPermissionComparison> PermissionComparisons,
     string? ErrorMessage
-);
+)
+{
+    public IReadOnlyList<SqlPrivilegeCoverage> Coverage { get; init; } = [];
+    public string? CoverageWarning { get; init; }
+}
 
 /// <summary>
 /// Represents an orphan SQL principal that exists but is not mapped to any Fuse account.
 /// </summary>
 public record SqlOrphanPrincipal(
     string PrincipalName,
-    IReadOnlyList<SqlActualGrant> ActualPermissions
-);
+    IReadOnlyList<SqlActualGrant> ActualPermissions,
+    string? ErrorMessage = null
+)
+{
+    public IReadOnlyList<SqlPrivilegeCoverage> Coverage { get; init; } = [];
+    public string? CoverageWarning { get; init; }
+}
 
 /// <summary>
 /// Summary aggregates for the integration permissions overview.

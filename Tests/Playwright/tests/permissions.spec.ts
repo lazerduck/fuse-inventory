@@ -20,9 +20,11 @@ for (const [name, permissions, canCreate, canUpdate, canDelete] of [
     const tag = await tagResponse.json();
     const session = await signIn(page, request, user);
     await page.goto('/tags');
+    await page.getByPlaceholder('Search...').fill(`Role tag-${suffix}`);
     const create = page.getByRole('button', { name: 'Create Tag', exact: true });
     if (canCreate) await expect(create).toBeEnabled(); else await expect(create).toBeDisabled();
     const row = page.getByRole('row').filter({ hasText: `Role tag-${suffix}` });
+    await expect(row).toBeVisible();
     if (canUpdate) await expect(row.getByRole('button', { name: /^Edit / })).toBeEnabled(); else await expect(row.getByRole('button', { name: /^Edit / })).toBeDisabled();
     if (canDelete) await expect(row.getByRole('button', { name: /^Delete / })).toBeEnabled(); else await expect(row.getByRole('button', { name: /^Delete / })).toBeDisabled();
     const headers = { Authorization: `Bearer ${session.token}` };
@@ -71,3 +73,61 @@ test('server revocation rejects an open create form and refresh updates controls
   await page.reload();
   await expect(page.getByRole('button', { name: 'Create Tag', exact: true })).toBeDisabled();
 });
+
+for (const grant of ['create', 'update', 'delete']) {
+  test('nested actions respect only instance ' + grant, async ({ page, request, adminApi }) => {
+    const suffix = randomUUID().slice(0, 8);
+    const cleanup: string[] = [];
+    async function create(resource: string, data: object, owned = true) {
+      const response = await adminApi.post('/api/' + resource, { data });
+      expect(response.ok(), resource).toBeTruthy();
+      const { id } = await response.json();
+      if (owned) cleanup.unshift('/api/' + resource + '/' + id);
+      return id as string;
+    }
+    async function check(name: string, enabled: boolean) {
+      const button = page.getByRole('button', { name, exact: true });
+      if (enabled) await expect(button).toBeEnabled();
+      else await expect(button).toBeDisabled();
+    }
+    try {
+      const role = await create('role', {
+        name: 'Instance ' + grant + ' ' + suffix, description: 'Temporary instance editor',
+        permissions: ['application:read', 'application:instance:' + grant, 'environments:read', 'tags:read',
+          'platforms:read', 'datastores:read', 'accounts:read', 'identities:read', 'externalresources:read',
+          'messagebrokers:read', 'risks:read', 'positions:read', 'secretproviders:read']
+      });
+      const user = { userName: 'Instance' + suffix, password: randomUUID() + 'Xr2!' };
+      await create('security/accounts', { ...user, roleIds: [role], isAdmin: false });
+      const environmentId = await create('environment', { name: 'Warehouse ' + suffix });
+      const targetId = await create('externalResource', { name: 'Supplier ' + suffix });
+      const id = await create('application', { name: 'Shipping ' + suffix });
+      const base = 'application/' + id;
+      const instance = await create(base + '/instances', { environmentId, version: '1.0' }, false);
+      await create(base + '/pipelines', { name: 'Publish' }, false);
+      await create(base + '/instances/' + instance + '/dependencies', {
+        targetKind: 'External', targetId, authKind: 'None', severity: 'Full'
+      }, false);
+      await signIn(page, request, user);
+      await page.goto('/applications/' + id);
+      await expect(page.getByLabel('Name', { exact: true })).not.toBeEditable();
+      await page.getByRole('tab', { name: 'Instances', exact: true }).click();
+      await check('Add Instance', grant === 'create');
+      await check('Delete instance', grant === 'delete');
+      await page.getByRole('tab', { name: 'Pipelines', exact: true }).click();
+      await check('Add Pipeline', grant === 'create');
+      await check('Edit pipeline', grant === 'update');
+      await check('Delete pipeline', grant === 'delete');
+      await page.goto('/applications/' + id + '/instances/' + instance);
+      await expect(page.getByLabel('Version', { exact: true })).toHaveValue('1.0');
+      await check('Save', grant === 'update');
+      await check('Delete', grant === 'delete');
+      await page.getByRole('tab', { name: /^Dependencies/ }).click();
+      for (const name of ['Add Dependency', 'Edit dependency', 'Delete dependency']) {
+        await check(name, grant === 'update');
+      }
+    } finally {
+      for (const path of cleanup) expect((await adminApi.delete(path)).ok(), path).toBeTruthy();
+    }
+  });
+}

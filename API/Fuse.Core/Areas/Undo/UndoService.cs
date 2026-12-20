@@ -39,20 +39,16 @@ public sealed class UndoService : IUndoService
 
         var previous = index + 1 < ordered.Count ? ordered[index + 1] : null;
 
-        // Undo rule:
-        // - If target is a delete (snapshot null), restore previous snapshot.
-        // - Otherwise restore previous snapshot; if none exists, remove the entity.
-        string? restoredSnapshot = target.EntitySnapshot is null
-            ? previous?.EntitySnapshot
-            : previous?.EntitySnapshot;
-
-        if (target.EntitySnapshot is null && previous is null)
-            return Result<UndoChangeResult>.Failure("Cannot undo this deletion because no prior version exists.", ErrorType.Validation);
+        if (!target.TryGetUndoSnapshot(previous, out var restoredSnapshot))
+            return Result<UndoChangeResult>.Failure(
+                "Cannot undo this change because the previous version is unavailable.", ErrorType.Validation);
 
         object? restoredEntity = null;
         if (restoredSnapshot is not null)
         {
             restoredEntity = EntityExtractor.DeserializeEntity(restoredSnapshot, target.EntityType);
+            if (restoredEntity is Models.Application application)
+                restoredEntity = application with { Revision = Guid.NewGuid() };
             if (restoredEntity is null)
                 return Result<UndoChangeResult>.Failure("Unable to deserialize the previous entity version.", ErrorType.ServerError);
         }
@@ -91,8 +87,10 @@ public sealed class UndoService : IUndoService
             EntityId: target.EntityId,
             EntityType: target.EntityType,
             RestoredFromVersion: previous?.Version ?? 0,
-            Message: previous is null
-                ? "Entity reverted by removing its first recorded version."
+            Message: restoredEntity is null
+                ? "Removed the newly created record."
+                : previous is null
+                ? "Restored the record to its state before the first recorded change."
                 : $"Entity reverted to version {previous.Version}."
         );
 

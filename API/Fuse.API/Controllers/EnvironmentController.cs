@@ -76,6 +76,7 @@ namespace Fuse.API.Controllers
         [RequirePermissionKey(EnvironmentPermissions.DeleteKey)]
         [ProducesResponseType(204)]
         [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
         public async Task<IActionResult> DeleteEnvironment([FromRoute] Guid id)
         {
             var command = new DeleteEnvironment(id);
@@ -86,6 +87,7 @@ namespace Fuse.API.Controllers
                 return result.ErrorType switch
                 {
                     ErrorType.NotFound => NotFound(new { error = result.Error }),
+                    ErrorType.Conflict => Conflict(new { error = result.Error }),
                     _ => BadRequest(new { error = result.Error })
                 };
             }

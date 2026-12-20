@@ -16,8 +16,11 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@playwright/test": "^1.57.0",
-    "@types/node": "^24.10.1",
-    "typescript": "~5.9.3"
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "typescript": "~7.0.2"
+  },
+  "engines": {
+    "node": ">=26 <27"
   }
 }

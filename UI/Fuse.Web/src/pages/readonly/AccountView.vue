@@ -1,6 +1,8 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Account"
+    :parent-links="breadcrumbParents"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,14 +22,6 @@
 
     <!-- Account details -->
     <div v-else class="account-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="vpn_key" size="24px" color="primary" />
-          {{ accountDisplayName }}
-        </h2>
-      </section>
-
       <!-- Account Type -->
       <section class="detail-section">
         <h3 class="section-subtitle">
@@ -145,12 +139,15 @@
           </div>
         </div>
       </section>
+      <IntegrationFindings :account-id="id" />
     </div>
   </ReadOnlyShell>
 </template>
 
 <script setup lang="ts">
+import IntegrationFindings from '../../components/integrations/IntegrationFindings.vue'
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -331,6 +328,11 @@ const targetRoute = computed(() => {
   }
 })
 
+// Several dependencies can use this account. Only its known target is a parent.
+const breadcrumbParents = computed(() => targetRoute.value && targetName.value && targetName.value !== account.value?.targetId
+  ? [{ path: targetRoute.value, label: targetName.value }]
+  : [])
+
 // Secret reference (masked)
 const secretReference = computed(() => {
   const binding = account.value?.secretBinding
@@ -494,7 +496,7 @@ const lowerContext = computed<LowerItem[]>(() => {
 })
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -543,14 +545,6 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
 .section-subtitle {
   display: flex;

@@ -26,6 +26,17 @@ public record Snapshot(
     LicenseState? License = null
 )
 {
+    public IReadOnlyList<Fuse.Core.Areas.IntegrationReviews.ReviewDefinition> IntegrationReviews { get; init; } = [];
+
+    public IReadOnlyList<RabbitMqIntegration> RabbitMqIntegrations { get; init; } = Array.Empty<RabbitMqIntegration>();
+
+    public IReadOnlyList<RedisIntegration> RedisIntegrations { get; init; } = Array.Empty<RedisIntegration>();
+    public IReadOnlyList<PostgreSqlIntegration> PostgreSqlIntegrations { get; init; } = Array.Empty<PostgreSqlIntegration>();
+    public IReadOnlyList<MongoDbIntegration> MongoDbIntegrations { get; init; } = Array.Empty<MongoDbIntegration>();
+    public IReadOnlyList<KeycloakIntegration> KeycloakIntegrations { get; init; } = Array.Empty<KeycloakIntegration>();
+    public IReadOnlyList<ServiceBusConnection> ServiceBusIntegrations { get; init; } = Array.Empty<ServiceBusConnection>();
+    public IReadOnlyList<CosmosDbConnection> CosmosDbIntegrations { get; init; } = Array.Empty<CosmosDbConnection>();
+
     public Snapshot(
         IReadOnlyList<Application> Applications,
         IReadOnlyList<DataStore> DataStores,

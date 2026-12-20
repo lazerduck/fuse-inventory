@@ -7,6 +7,7 @@ namespace Fuse.API.Controllers
     using Fuse.Core.Helpers;
     using Fuse.Core.Responses;
     using Fuse.Core.Areas.Application;
+    using Fuse.Core.Areas.IntegrationReviews;
     using Fuse.Core.Areas.KumaIntegration;
     using System.Formats.Asn1;
 
@@ -123,6 +124,38 @@ namespace Fuse.API.Controllers
         }
 
         // Instances
+        [HttpGet("{applicationId:guid}/instances/{instanceId:guid}/access")]
+        [SwaggerOperation(OperationId = "instanceAccessGet")]
+        [RequirePermissionKey(ApplicationPermissions.ReadKey)]
+        [ProducesResponseType(200, Type = typeof(InstanceAccessResponse))]
+        [ProducesResponseType(404)]
+        public async Task<ActionResult<InstanceAccessResponse>> GetInstanceAccess(Guid applicationId, Guid instanceId,
+            [FromServices] IFuseStore store, [FromServices] CurrentUser.RequestPermissions permissions, CancellationToken ct)
+        {
+            var snapshot = await store.GetAsync(ct);
+            var instance = snapshot.Applications.FirstOrDefault(a => a.Id == applicationId)?.Instances.FirstOrDefault(i => i.Id == instanceId);
+            return instance is null ? NotFound() : Ok(InstanceAccess.Describe(snapshot, instance, key => permissions.Allows(User, snapshot, key)));
+        }
+
+        [HttpPost("{applicationId:guid}/instances/{instanceId:guid}/dependencies/{dependencyId:guid}/servicebus-access")]
+        [SwaggerOperation(OperationId = "checkDependencyServiceBusAccess")]
+        [RequirePermissionKey(IntegrationReviewPermissions.RefreshKey)]
+        [ProducesResponseType(200, Type = typeof(InstanceAccessRow))]
+        [ProducesResponseType(400)]
+        [ProducesResponseType(403)]
+        [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
+        public async Task<ActionResult<InstanceAccessRow>> CheckDependencyServiceBusAccess(Guid applicationId, Guid instanceId,
+            Guid dependencyId, [FromBody] CheckServiceBusAccess command, [FromServices] IntegrationReviewService reviews,
+            [FromServices] CurrentUser.RequestPermissions permissions, CancellationToken ct)
+        {
+            var result = await reviews.CheckDependencyAsync(applicationId, instanceId, dependencyId, command,
+                (snapshot, key) => permissions.Allows(User, snapshot, key), ct);
+            if (result.IsSuccess) return Ok(result.Value);
+            return StatusCode(result.ErrorType switch { ErrorType.NotFound => 404, ErrorType.Unauthorized => 403,
+                ErrorType.Conflict => 409, _ => 400 }, new { error = result.Error });
+        }
+
         [HttpPost("{appId}/instances")]
         [SwaggerOperation(OperationId = "instancesPOST")]
         [RequirePermissionKey(ApplicationPermissions.CreateInstanceKey)]
@@ -189,6 +222,7 @@ namespace Fuse.API.Controllers
         [RequirePermissionKey(ApplicationPermissions.ReadKey)]
         [ProducesResponseType(200, Type = typeof(HealthStatusResponse))]
         [ProducesResponseType(404)]
+        [ProducesResponseType(503)]
         public async Task<ActionResult<HealthStatusResponse>> GetInstanceHealth([FromRoute] Guid appId, [FromRoute] Guid instanceId)
         {
             var app = await _appService.GetApplicationByIdAsync(appId);
@@ -202,15 +236,18 @@ namespace Fuse.API.Controllers
             if (instance.HealthUri is null)
                 return NotFound(new { error = "Instance does not have a health check URL configured." });
 
-            var healthStatus = _healthService.GetHealthStatus(instance.HealthUri.ToString());
-            if (healthStatus is null)
+            var lookup = _healthService.LookupMonitor(instance.HealthUri.ToString(), instance.EnvironmentId);
+            if (lookup.FeedUnavailable)
+                return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, detail: "Uptime Kuma metrics are unavailable.");
+            if (lookup.Status is null)
                 return NotFound(new { error = "No health check data available for this instance." });
 
-            return Ok(healthStatus);
+            return Ok(lookup.Status);
         }
 
         [HttpGet("{appId}/instances/{instanceId}/api-key")]
         [SwaggerOperation(OperationId = "instanceApiKey")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [RequirePermissionKey(ApplicationPermissions.ReadInstanceAPIKey)]
         [ProducesResponseType(200, Type = typeof(string))]
         [ProducesResponseType(403)]

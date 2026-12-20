@@ -24,8 +24,8 @@
               <q-icon name="download" class="q-mr-sm" />
               Export Configuration
             </div>
-            <p class="text-grey-7 q-mb-md">
-              Download your current inventory configuration as a single file.
+            <p class="fuse-text-muted q-mb-md">
+              Export applications, data stores, platforms, external resources, accounts, identities, tags, environments and Uptime Kuma connections.
             </p>
             <div class="q-gutter-sm">
               <q-select
@@ -95,8 +95,8 @@
               Import Configuration
             </div>
             <p class="text-grey-7 q-mb-md">
-              Upload a configuration file to merge with your existing data. Items with matching IDs will be updated, 
-              and new items will be added. Existing items not in the file will remain unchanged.
+              Each matching ID replaces the entire record, including its child lists. Include each ID once.
+              An empty list removes all entries in that list. Records omitted from the file stay unchanged.
             </p>
             
             <div class="q-gutter-sm">
@@ -148,9 +148,9 @@
               About Import/Export
             </div>
             <ul class="q-pl-md" :class="helpTextClass">
-              <li><strong>Export:</strong> Creates a complete snapshot of your current configuration</li>
+              <li>For a full restore, back up the Fuse data volume. Message brokers, other integration connections, saved reviews and security settings are stored separately from this export.</li>
               <li><strong>Template:</strong> Provides example data to help you understand the file structure</li>
-              <li><strong>Import:</strong> Merges uploaded data with existing configuration (additive mode)</li>
+              <li><strong>Import:</strong> Adds new records and replaces matching records by ID</li>
               <li><strong>Formats:</strong> Both JSON and YAML formats are supported</li>
               <li><strong>Merging:</strong> Items are matched by ID. Existing items with matching IDs are updated, new items are added, and items not in the import file are preserved</li>
             </ul>
@@ -394,7 +394,7 @@ async function handleImport() {
 
 .subtitle {
   margin: 0;
-  color: #666;
+  color: var(--fuse-text-muted);
   font-size: 14px;
 }
 

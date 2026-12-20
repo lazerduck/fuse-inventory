@@ -31,20 +31,12 @@ public class MessageBrokerService : IMessageBrokerService
         if (string.IsNullOrWhiteSpace(command.Kind))
             return Result<Models.MessageBroker>.Failure("Message broker kind cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-
-        if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
-            return Result<Models.MessageBroker>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
-
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
             if (await _tagService.GetTagByIdAsync(tagId) is null)
                 return Result<Models.MessageBroker>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
-
-        if (store.MessageBrokers.Any(m => string.Equals(m.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.MessageBroker>.Failure($"Message broker with name '{command.Name}' already exists.", ErrorType.Conflict);
 
         var now = DateTime.UtcNow;
         var broker = new Models.MessageBroker(
@@ -61,8 +53,16 @@ public class MessageBrokerService : IMessageBrokerService
             Topics: command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
         );
 
-        await _fuseStore.UpdateAsync(s => s with { MessageBrokers = s.MessageBrokers.Append(broker).ToList() });
-        return Result<Models.MessageBroker>.Success(broker);
+        return await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
+                return Result<Models.MessageBroker>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
+
+            if (store.MessageBrokers.Any(m => string.Equals(m.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.MessageBroker>.Failure($"Message broker with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            return Result<Models.MessageBroker>.Success(broker);
+        }, (s, created) => s with { MessageBrokers = s.MessageBrokers.Append(created).ToList() });
     }
 
     public async Task<Result<Models.MessageBroker>> UpdateMessageBrokerAsync(UpdateMessageBroker command)
@@ -73,14 +73,6 @@ public class MessageBrokerService : IMessageBrokerService
         if (string.IsNullOrWhiteSpace(command.Kind))
             return Result<Models.MessageBroker>.Failure("Message broker kind cannot be empty.", ErrorType.Validation);
 
-        var store = await _fuseStore.GetAsync();
-        var existing = store.MessageBrokers.FirstOrDefault(m => m.Id == command.Id);
-        if (existing is null)
-            return Result<Models.MessageBroker>.Failure($"Message broker with ID '{command.Id}' not found.", ErrorType.NotFound);
-
-        if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
-            return Result<Models.MessageBroker>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
-
         var tagIds = command.TagIds ?? new HashSet<Guid>();
         foreach (var tagId in tagIds)
         {
@@ -88,32 +80,41 @@ public class MessageBrokerService : IMessageBrokerService
                 return Result<Models.MessageBroker>.Failure($"Tag with ID '{tagId}' not found.", ErrorType.Validation);
         }
 
-        if (store.MessageBrokers.Any(m => m.Id != command.Id && string.Equals(m.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
-            return Result<Models.MessageBroker>.Failure($"Message broker with name '{command.Name}' already exists.", ErrorType.Conflict);
-
-        var updated = existing;
-
-        await _fuseStore.UpdateAsync(s => s with
+        return await _fuseStore.UpdateInventoryAsync(store =>
         {
-            MessageBrokers = s.MessageBrokers.Select(m =>
+            var existing = store.MessageBrokers.FirstOrDefault(m => m.Id == command.Id);
+            if (existing is null)
+                return Result<Models.MessageBroker>.Failure($"Message broker with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+            if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
+                return Result<Models.MessageBroker>.Failure($"Environment with ID '{command.EnvironmentId}' not found.", ErrorType.Validation);
+
+            if (store.MessageBrokers.Any(m => m.Id != command.Id && string.Equals(m.Name, command.Name, StringComparison.OrdinalIgnoreCase)))
+                return Result<Models.MessageBroker>.Failure($"Message broker with name '{command.Name}' already exists.", ErrorType.Conflict);
+
+            if (!string.Equals(command.Kind, "Azure Service Bus", StringComparison.OrdinalIgnoreCase) && store.ServiceBusIntegrations.Any(i => i.MessageBrokerId == command.Id))
+                return Result<Models.MessageBroker>.Failure("Remove the Service Bus integration before changing broker kind.", ErrorType.Conflict);
+
+            if (!string.Equals(command.Kind, "RabbitMQ", StringComparison.OrdinalIgnoreCase) && store.RabbitMqIntegrations.Any(i => i.MessageBrokerId == command.Id))
+                return Result<Models.MessageBroker>.Failure("Remove the RabbitMQ integration before changing broker kind.", ErrorType.Conflict);
+
+            return Result<Models.MessageBroker>.Success(existing with
             {
-                if (m.Id != command.Id) return m;
-                updated = m with
-                {
-                    Name = command.Name,
-                    Description = command.Description,
-                    Kind = command.Kind,
-                    EnvironmentId = command.EnvironmentId,
-                    ConnectionUri = command.ConnectionUri,
-                    TagIds = tagIds,
-                    UpdatedAt = DateTime.UtcNow,
-                    Queues = command.Queues?.Select(q => new BrokerQueue(Guid.NewGuid(), q.Name, q.Description)).ToList(),
-                    Topics = command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
-                };
-                return updated;
-            }).ToList()
+                Name = command.Name,
+                Description = command.Description,
+                Kind = command.Kind,
+                EnvironmentId = command.EnvironmentId,
+                ConnectionUri = command.ConnectionUri,
+                TagIds = tagIds,
+                UpdatedAt = DateTime.UtcNow,
+                Queues = command.Queues?.Select(q => existing.Queues?.FirstOrDefault(old => old.Name == q.Name && old.ImportedFrom is not null) is { } imported
+                    ? imported with { Description = q.Description } : new BrokerQueue(Guid.NewGuid(), q.Name, q.Description)).ToList(),
+                Topics = command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
+            });
+        }, (s, saved) => s with
+        {
+            MessageBrokers = s.MessageBrokers.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-        return Result<Models.MessageBroker>.Success(updated);
     }
 
     public async Task<Result> DeleteMessageBrokerAsync(DeleteMessageBroker command)
@@ -121,6 +122,12 @@ public class MessageBrokerService : IMessageBrokerService
         var store = await _fuseStore.GetAsync();
         if (!store.MessageBrokers.Any(m => m.Id == command.Id))
             return Result.Failure($"Message broker with ID '{command.Id}' not found.", ErrorType.NotFound);
+
+        if (store.ServiceBusIntegrations.Any(i => i.MessageBrokerId == command.Id))
+            return Result.Failure("Remove the Service Bus integration before deleting this broker.", ErrorType.Conflict);
+
+        if (store.RabbitMqIntegrations.Any(i => i.MessageBrokerId == command.Id))
+            return Result.Failure("Remove the RabbitMQ integration before deleting this broker.", ErrorType.Conflict);
 
         await _fuseStore.UpdateAsync(s => s with { MessageBrokers = s.MessageBrokers.Where(m => m.Id != command.Id).ToList() });
         return Result.Success();

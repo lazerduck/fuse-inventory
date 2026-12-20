@@ -5,7 +5,8 @@
       <div class="text-subtitle2 text-grey-7">View and search internal technical events recorded by Fuse.</div>
     </div>
 
-    <q-banner v-if="!canReadLogs" dense class="bg-orange-1 text-orange-9 q-mb-md" rounded>
+    <q-banner v-if="fuseStore.securityPosture === null" dense role="status">Checking access…</q-banner>
+    <q-banner v-else-if="!canReadLogs" dense class="bg-orange-1 text-orange-9 q-mb-md" rounded>
       You do not have permission to view technical logs. Please log in with the logging read permission.
     </q-banner>
 
@@ -67,7 +68,7 @@
           :columns="columns"
           row-key="id"
           :loading="loading"
-          :pagination="qPagination"
+          v-model:pagination="qPagination"
           :rows-per-page-options="[10,25,50,100]"
           @request="onRequest"
           flat
@@ -119,7 +120,7 @@
 
 <script setup lang="ts">
 import { usePersistedFilter } from '../composables/usePersistedTableState'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { QTableProps } from 'quasar'
 import { useQuasar } from 'quasar'
 import { LogLevel } from 'api/client'
@@ -186,11 +187,11 @@ const preClasses = computed(() => [
   $q.dark.isActive ? 'bg-grey-10 text-white' : 'bg-grey-2'
 ])
 
-onMounted(async () => {
-  if (!canReadLogs.value) return
-  await loadAreas()
-  await Promise.all([queryLogs(buildQuery(1, pageSize.value)), loadCounts(buildQuery())])
-})
+watch(canReadLogs, allowed => {
+  if (!allowed) return
+  void loadAreas()
+  void search()
+}, { immediate: true })
 
 async function search() {
   await Promise.all([

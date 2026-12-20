@@ -1,6 +1,9 @@
 <template>
   <ReadOnlyShell
     :title="pageTitle"
+    resource-label="Risk"
+    :description="risk?.description"
+    :parent-links="breadcrumbParents"
     :higher="higherContext"
     :lower="lowerContext"
   >
@@ -20,17 +23,6 @@
 
     <!-- Risk details -->
     <div v-else class="risk-details">
-      <!-- Header -->
-      <section class="detail-section">
-        <h2 class="section-title">
-          <q-icon name="warning" size="24px" :color="impactColor" />
-          {{ risk.title ?? 'Unnamed Risk' }}
-        </h2>
-        <p v-if="risk.description" class="section-description">
-          {{ risk.description }}
-        </p>
-      </section>
-
       <!-- Status Badge -->
       <section class="detail-section">
         <h3 class="section-subtitle">
@@ -164,6 +156,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
+import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -383,6 +376,9 @@ const higherContext = computed<HigherItem[]>(() => {
   ]
 })
 
+const breadcrumbParents = computed(() => higherContext.value.flatMap(item =>
+  item.route?.startsWith('/view/') ? [{ path: item.route, label: item.subtitle && item.type === 'instance' ? item.subtitle : item.name }] : []))
+
 // Lower context: Empty for risks (no children)
 const lowerContext = computed<LowerItem[]>(() => [])
 
@@ -412,7 +408,7 @@ function getTagColor(color: TagColor | undefined): string {
 }
 
 function goBack() {
-  router.push('/view')
+  router.push(validateDocumentationOrigin(route.query.from) ?? '/view')
 }
 </script>
 
@@ -461,20 +457,7 @@ function goBack() {
   border-bottom: none;
 }
 
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.5rem 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-}
 
-.section-description {
-  margin: 0;
-  color: var(--fuse-text-muted);
-  font-size: 0.95rem;
-}
 
 .section-subtitle {
   display: flex;

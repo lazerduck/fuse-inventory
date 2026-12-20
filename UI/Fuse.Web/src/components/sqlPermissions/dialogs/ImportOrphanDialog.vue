@@ -1,6 +1,6 @@
 <template>
   <q-dialog v-model="dialogModel" persistent>
-    <q-card style="min-width: 450px">
+    <q-card style="width: 32rem; max-width: 95vw">
       <q-card-section class="row items-center">
         <q-icon name="person_add" color="primary" size="2em" class="q-mr-sm" />
         <span class="text-h6">Import SQL Account</span>
@@ -11,6 +11,10 @@
           Create a Fuse account for SQL principal
           <strong>{{ orphan.principalName }}</strong>?
         </p>
+
+        <q-banner v-if="orphan?.errorMessage || orphan?.coverageWarning" class="q-mb-md" role="alert">
+          {{ orphan.errorMessage || orphan.coverageWarning }}
+        </q-banner>
 
         <div class="q-mt-md">
           <div class="text-subtitle2 q-mb-sm">Authentication Type</div>
@@ -46,16 +50,16 @@
           />
         </div>
 
-        <div v-if="orphan?.actualPermissions?.length" class="q-mt-md">
-          <div class="text-subtitle2 q-mb-sm">Permissions to import:</div>
+        <div v-if="!orphan?.errorMessage && orphan?.actualPermissions?.length" class="q-mt-md">
+          <div class="text-subtitle2 q-mb-sm">Whole-database grants to import</div>
           <div class="tag-list">
-            <template v-for="grant in orphan.actualPermissions" :key="grant.database">
+            <template v-for="grant in orphan.actualPermissions" :key="`${grant.database}-${grant.schema}`">
               <q-badge
                 v-for="priv in grant.privileges"
-                :key="`${grant.database}-${priv}`"
+                :key="`${grant.database}-${grant.schema}-${priv}`"
                 outline
                 color="secondary"
-                :label="`${grant.database ?? 'default'}:${priv}`"
+                :label="`${grant.database ?? 'default'}${grant.schema ? `.${grant.schema}` : ''}:${priv}`"
               />
             </template>
           </div>
@@ -69,6 +73,7 @@
           label="Import Account"
           color="primary"
           :loading="isImporting"
+          :disable="!!(orphan?.errorMessage || orphan?.coverageWarning)"
           @click="submit"
         />
       </q-card-actions>
@@ -130,6 +135,7 @@ const secretBindingOptions = [
 ]
 
 function submit() {
+  if (props.orphan?.errorMessage || props.orphan?.coverageWarning) return
   emit('submit', {
     authKind: authKind.value,
     secretBindingKind: secretBindingKind.value,

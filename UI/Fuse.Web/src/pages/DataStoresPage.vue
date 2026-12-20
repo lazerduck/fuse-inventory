@@ -137,6 +137,7 @@
             v-if="historyDataStoreId"
             :entity-type="EntityType.DataStore"
             :entity-id="historyDataStoreId"
+            @removed="closeHistoryDialog"
           />
         </q-card-section>
       </q-card>
@@ -217,7 +218,9 @@ const isFormDialogOpen = ref(false)
 const selectedDataStore = ref<DataStore | null>(null)
 const isHistoryDialogOpen = ref(false)
 const historyDataStoreId = ref<string | null>(null)
-const historyDataStoreName = ref('this data store')
+const historyDataStoreName = computed(() =>
+  dataStores.value.find(store => store.id === historyDataStoreId.value)?.name ?? 'this data store'
+)
 
 function openCreateDialog() {
   selectedDataStore.value = null
@@ -238,14 +241,12 @@ function closeFormDialog() {
 function openHistoryDialog(store: DataStore) {
   if (!store.id) return
   historyDataStoreId.value = store.id
-  historyDataStoreName.value = store.name ?? store.id
   isHistoryDialogOpen.value = true
 }
 
 function closeHistoryDialog() {
   isHistoryDialogOpen.value = false
   historyDataStoreId.value = null
-  historyDataStoreName.value = 'this data store'
 }
 
 const createMutation = useMutation({

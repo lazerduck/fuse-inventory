@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Fuse.Core.Areas.Security.Interfaces;
+using Fuse.Core.Areas.Security;
 using Fuse.API.Middleware;
 
 namespace Fuse.API.CurrentUser;
@@ -10,10 +10,7 @@ public static class ClaimsPrincipalExtensions
         principal?.Identity?.IsAuthenticated == true;
 
     public static bool IsAdmin(this ClaimsPrincipal? principal) =>
-        string.Equals(
-            principal?.FindFirst(AuthenticationMiddleware.IsAdminClaimType)?.Value,
-            bool.TrueString,
-            StringComparison.OrdinalIgnoreCase);
+        FuseAuthenticationClaims.IsAdministrator(principal);
 
     public static Guid? GetPrincipalId(this ClaimsPrincipal? principal)
     {
@@ -27,18 +24,8 @@ public static class ClaimsPrincipalExtensions
         return name;
     }
 
-    public static IReadOnlyList<Guid> GetRoleIds(this ClaimsPrincipal? principal)
-    {
-        if (principal is null)
-            return Array.Empty<Guid>();
-
-        return principal.FindAll(AuthenticationMiddleware.RoleIdClaimType)
-            .Select(c => Guid.TryParse(c.Value, out var id) ? id : (Guid?)null)
-            .Where(id => id.HasValue)
-            .Select(id => id!.Value)
-            .Distinct()
-            .ToList();
-    }
+    public static IReadOnlyList<Guid> GetRoleIds(this ClaimsPrincipal? principal) =>
+        FuseAuthenticationClaims.GetRoleIds(principal);
 
     public static bool IsUserAuth(this ClaimsPrincipal? principal) =>
         string.Equals(

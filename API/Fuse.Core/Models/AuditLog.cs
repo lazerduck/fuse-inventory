@@ -128,7 +128,38 @@ public enum AuditAction
     IdentityDeleted,
 
     // Undo actions
-    ChangeReverted
+    ChangeReverted,
+    RedisIntegrationCreated,
+    RedisIntegrationUpdated,
+    RedisIntegrationDeleted,
+    RabbitMqIntegrationCreated,
+    RabbitMqIntegrationUpdated,
+    RabbitMqIntegrationDeleted,
+    PostgreSqlIntegrationCreated,
+    PostgreSqlIntegrationUpdated,
+    PostgreSqlIntegrationDeleted,
+    MongoDbIntegrationCreated,
+    MongoDbIntegrationUpdated,
+    MongoDbIntegrationDeleted,
+    KeycloakIntegrationCreated,
+    KeycloakIntegrationUpdated,
+    KeycloakIntegrationDeleted,
+    ServiceBusIntegrationCreated,
+    ServiceBusIntegrationUpdated,
+    ServiceBusIntegrationDeleted,
+    CosmosDbIntegrationCreated,
+    CosmosDbIntegrationUpdated,
+    CosmosDbIntegrationDeleted,
+    IntegrationReviewCreated,
+    IntegrationReviewUpdated,
+    IntegrationReviewDeleted,
+    IntegrationReviewImported,
+    PostgreSqlGrantRepairRequested,
+    PostgreSqlGrantRepairApplied,
+    IntegrationPasswordBindingChanged,
+    PlatformAgentInvitationIssued,
+    PlatformAgentRevoked,
+    PlatformAgentAssessmentRequested
 }
 
 /// <summary>
@@ -152,7 +183,15 @@ public enum AuditArea
     Position,
     ResponsibilityType,
     ResponsibilityAssignment,
-    Risk
+    Risk,
+    RedisIntegration,
+    RabbitMqIntegration,
+    PostgreSqlIntegration,
+    MongoDbIntegration,
+    KeycloakIntegration,
+    ServiceBusIntegration,
+    CosmosDbIntegration,
+    IntegrationReview
 }
 
 /// <summary>

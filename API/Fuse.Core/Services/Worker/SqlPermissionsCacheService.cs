@@ -76,7 +76,7 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
                 Status: accountCached.Status.Status,
                 PermissionComparisons: accountCached.Status.PermissionComparisons,
                 ErrorMessage: accountCached.Status.ErrorMessage
-            ));
+            ) { Coverage = accountCached.Status.Coverage, CoverageWarning = accountCached.Status.CoverageWarning });
         }
 
         foreach (var principalName in metadata.OrphanPrincipals)
@@ -84,7 +84,7 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
             var orphanCached = GetCachedOrphanPrincipal(integrationId, principalName);
             if (orphanCached is null)
             {
-                continue;
+                return null; // An evicted row is not evidence that the principal disappeared.
             }
 
             if (orphanCached.CachedAt < cachedAt)
@@ -110,7 +110,7 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
             Accounts: accountStatuses,
             OrphanPrincipals: orphanPrincipals,
             Summary: summary,
-            ErrorMessage: null
+            ErrorMessage: metadata.ErrorMessage
         );
 
         return new CachedSqlPermissionsOverview(overview, cachedAt);
@@ -144,6 +144,18 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
                 var now = DateTime.UtcNow;
                 var cacheOptions = CreateCacheEntryOptions();
 
+                // A failed inspection is not an empty inventory. Preserve the timestamp
+                // and rows of the last complete scan only for the same configuration.
+                if (overview.ErrorMessage is not null && previousMetadata?.VerifiedConfiguration == integration.UpdatedAt &&
+                    integration.Permissions.HasFlag(SqlPermissions.Read) &&
+                    GetCachedOverview(integration.Id) is { } previous)
+                {
+                    var warning = overview.ErrorMessage + " Showing the last verified inventory.";
+                    var stale = previousMetadata with { ErrorMessage = warning };
+                    _cache.Set(GetIntegrationMetadataKey(integration.Id), stale, cacheOptions);
+                    return previous with { Overview = previous.Overview with { ErrorMessage = warning } };
+                }
+
                 var accountMetadata = new Dictionary<Guid, AccountCacheMetadata>();
                 foreach (var accountStatus in overview.Accounts)
                 {
@@ -157,7 +169,7 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
                         StatusSummary: SqlPermissionsInspector.GetStatusSummaryStatic(accountStatus.Status, accountStatus.PrincipalName),
                         PermissionComparisons: accountStatus.PermissionComparisons,
                         ErrorMessage: accountStatus.ErrorMessage
-                    );
+                    ) { Coverage = accountStatus.Coverage, CoverageWarning = accountStatus.CoverageWarning };
 
                     var accountCached = new CachedAccountSqlStatus(accountSqlStatus, now);
                     _cache.Set(GetAccountCacheKey(accountStatus.AccountId), accountCached, cacheOptions);
@@ -190,7 +202,9 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
                     IntegrationName: integration.Name,
                     Accounts: accountMetadata,
                     OrphanPrincipals: orphanPrincipals,
-                    CachedAt: now);
+                    CachedAt: now,
+                    ErrorMessage: overview.ErrorMessage,
+                    VerifiedConfiguration: overview.ErrorMessage is null ? integration.UpdatedAt : null);
 
                 _cache.Set(GetIntegrationMetadataKey(integration.Id), metadata, cacheOptions);
 
@@ -279,6 +293,11 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
     {
         if (_cache.TryGetValue(GetIntegrationMetadataKey(integrationId), out IntegrationCacheMetadata? metadata) && metadata is not null)
         {
+            foreach (var accountId in metadata.Accounts.Keys)
+            {
+                if (GetCachedAccountStatus(accountId)?.Status.SqlIntegrationId == integrationId)
+                    InvalidateAccount(accountId);
+            }
             foreach (var principal in metadata.OrphanPrincipals)
             {
                 _cache.Remove(GetOrphanCacheKey(integrationId, principal));
@@ -370,25 +389,14 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
             var updated = metadata with
             {
                 Accounts = accounts,
-                IntegrationName = integrationName,
-                CachedAt = DateTime.UtcNow
+                IntegrationName = integrationName
             };
 
             _cache.Set(cacheKey, updated, options);
             return;
         }
 
-        var newMetadata = new IntegrationCacheMetadata(
-            IntegrationId: integrationId,
-            IntegrationName: integrationName,
-            Accounts: new Dictionary<Guid, AccountCacheMetadata>
-            {
-                [accountId] = new AccountCacheMetadata(accountName, principalName)
-            },
-            OrphanPrincipals: new List<string>(),
-            CachedAt: DateTime.UtcNow);
-
-        _cache.Set(cacheKey, newMetadata, options);
+        // A single account refresh cannot populate a complete integration overview.
     }
 
     private static string? GetAccountDisplayName(Account account, Snapshot snapshot)
@@ -420,7 +428,9 @@ public class SqlPermissionsCacheService : BackgroundService, ISqlPermissionsCach
         string IntegrationName,
         Dictionary<Guid, AccountCacheMetadata> Accounts,
         List<string> OrphanPrincipals,
-        DateTime CachedAt);
+        DateTime CachedAt,
+        string? ErrorMessage,
+        DateTime? VerifiedConfiguration);
 
     private sealed record CachedOrphanPrincipal(SqlOrphanPrincipal Principal, DateTime CachedAt);
 

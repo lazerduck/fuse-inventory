@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useFuseClient } from './useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
@@ -9,7 +10,8 @@ export function useRoles() {
   const fuseStore = useFuseStore()
 
   return useQuery({
-    queryKey: ['roles', fuseStore.currentUser?.id, fuseStore.currentUser?.roleIds ?? [], fuseStore.hasPermission(Permission.RolesRead)],
+    queryKey: computed(() => ['roles', fuseStore.currentUser?.id, fuseStore.currentUser?.roleIds ?? [], fuseStore.hasPermission(Permission.RolesRead)]),
+    enabled: computed(() => fuseStore.hasPermission(Permission.RolesRead) || !!fuseStore.currentUser?.roleIds?.length),
     queryFn: async (): Promise<RoleInfo[]> => {
       if (fuseStore.hasPermission(Permission.RolesRead)) {
         return client.roleAll()

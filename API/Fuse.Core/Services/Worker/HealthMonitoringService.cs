@@ -30,6 +30,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly object _cycleLock = new();
     private CancellationTokenSource? _cycleCts;
+    private bool _disposed;
 
     public HealthMonitoringService(IFuseStore store, IHealthMonitoringStore healthStore, IKumaHealthService kuma, ILogService logService, ILogger<HealthMonitoringService> logger)
     {
@@ -43,8 +44,13 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
     private void OnStoreChanged(Snapshot _)
     {
-        lock (_cycleLock) _cycleCts?.Cancel();
-        if (_wake.CurrentCount == 0) _wake.Release();
+        lock (_cycleLock)
+        {
+            // A notification already in progress may still include us after unsubscribe.
+            if (_disposed) return;
+            _cycleCts?.Cancel();
+            if (_wake.CurrentCount == 0) _wake.Release();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -55,7 +61,10 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
             {
                 using var cycle = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 lock (_cycleLock) _cycleCts = cycle;
-                await RunCycleAsync(cycle.Token);
+                // Stop publishing the token source before disposal, including
+                // while a failed check is being logged. Store callbacks run on writers.
+                try { await RunCycleAsync(cycle.Token); }
+                finally { lock (_cycleLock) _cycleCts = null; }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (OperationCanceledException) { }
@@ -71,7 +80,6 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
                     Exception = ex.ToString()
                 }, stoppingToken);
             }
-            finally { lock (_cycleLock) _cycleCts = null; }
 
             using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var delay = Task.Delay(Interval, waitCts.Token);
@@ -88,9 +96,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
         if (provider == HealthCheckProvider.None) return;
 
         var environments = snapshot.Environments.ToDictionary(x => x.Id, x => x.Name);
-        var targets = snapshot.Applications.SelectMany(app => app.Instances
-            .Where(instance => instance.HealthUri is not null)
-            .Select(instance => (App: app, Instance: instance))).ToList();
+        var targets = MonitoredTargets(snapshot).ToList();
         var ids = targets.Select(x => x.Instance.Id).ToHashSet();
         await _healthStore.RemoveOrphansAsync(ids, ct);
 
@@ -109,7 +115,12 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
 
     private InstanceHealthResult CheckKuma(Models.Application app, ApplicationInstance instance, string? environment)
     {
-        var status = _kuma.GetHealthStatus(instance.HealthUri!.ToString());
+        var lookup = _kuma.LookupMonitor(instance.HealthUri!.ToString(), instance.EnvironmentId);
+        if (lookup.FeedUnavailable)
+            return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, InstanceHealthState.Unknown,
+                default, failure: "kuma-unavailable");
+
+        var status = lookup.Status;
         var stale = status is not null && DateTime.UtcNow - status.LastChecked > TimeSpan.FromMinutes(2.5);
         var state = stale ? InstanceHealthState.Unknown : status?.Status switch
         {
@@ -117,7 +128,7 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
             MonitorStatus.Down => InstanceHealthState.Unhealthy,
             _ => InstanceHealthState.Unknown
         };
-        return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, state, status?.LastChecked ?? DateTime.UtcNow,
+        return BaseResult(app, instance, environment, HealthCheckProvider.Kuma, state, status?.LastChecked ?? default,
             failure: status is null ? "monitor-not-found" : stale ? "stale" : null, monitor: status?.MonitorName);
     }
 
@@ -258,13 +269,49 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
         _ => "http-request"
     };
 
+    private static IEnumerable<(Models.Application App, ApplicationInstance Instance)> MonitoredTargets(Snapshot snapshot) =>
+        snapshot.Applications.SelectMany(app => app.Instances
+            .Where(instance => instance.HealthUri is not null)
+            .Select(instance => (app, instance)));
+
     public async Task<HealthOverview> GetOverviewAsync(CancellationToken ct = default)
     {
         var snapshot = await _store.GetAsync(ct);
         var provider = snapshot.AppSettings.HealthCheckProvider;
         var available = provider != HealthCheckProvider.Kuma || snapshot.KumaIntegrations.Count > 0;
-        var results = provider == HealthCheckProvider.None ? [] : await _healthStore.GetCurrentAsync(ct);
-        return new HealthOverview(provider, available, available ? null : "No Uptime Kuma integration is configured.",
+        if (provider == HealthCheckProvider.None || !available)
+            return new HealthOverview(provider, available, available ? null : "No Uptime Kuma integration is configured.", 0, 0, 0, []);
+
+        // A check can still be in flight when its provider or target changes. Only use
+        // observations for the current target, even if the instance ID was retained.
+        // Kuma already keeps a current observation cache. Reading a persisted
+        // result here could show a different connection's status after reconfiguration.
+        var current = provider == HealthCheckProvider.Kuma
+            ? null
+            : (await _healthStore.GetCurrentAsync(ct)).ToDictionary(result => result.InstanceId);
+        var environments = snapshot.Environments.ToDictionary(env => env.Id, env => env.Name);
+        var results = new List<InstanceHealthResult>();
+        foreach (var (app, instance) in MonitoredTargets(snapshot))
+        {
+            var environment = environments.GetValueOrDefault(instance.EnvironmentId);
+            if (provider == HealthCheckProvider.Kuma)
+            {
+                results.Add(CheckKuma(app, instance, environment));
+            }
+            else if (current is not null && current.TryGetValue(instance.Id, out var result) &&
+                result.ApplicationId == app.Id && result.EnvironmentId == instance.EnvironmentId &&
+                result.Provider == provider && string.Equals(result.HealthUrl, instance.HealthUri!.ToString(), StringComparison.Ordinal))
+            {
+                results.Add(result with { ApplicationName = app.Name, EnvironmentName = environment });
+            }
+            else
+            {
+                // No check time exists yet. This placeholder is never persisted as a transition.
+                results.Add(BaseResult(app, instance, environment, provider, InstanceHealthState.Unknown, default, failure: "pending"));
+            }
+        }
+
+        return new HealthOverview(provider, available, null,
             results.Count(x => x.State == InstanceHealthState.Healthy), results.Count(x => x.State == InstanceHealthState.Unhealthy),
             results.Count(x => x.State == InstanceHealthState.Unknown), results);
     }
@@ -272,7 +319,17 @@ public sealed class HealthMonitoringService : BackgroundService, IHealthMonitori
     public Task<IReadOnlyList<InstanceHealthTransition>> GetHistoryAsync(Guid instanceId, CancellationToken ct = default) =>
         _healthStore.GetHistoryAsync(instanceId, DateTime.UtcNow.AddDays(-7), ct);
 
-    public override void Dispose() { _store.Changed -= OnStoreChanged; _wake.Dispose(); base.Dispose(); }
+    public override void Dispose()
+    {
+        _store.Changed -= OnStoreChanged;
+        lock (_cycleLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        base.Dispose();
+        _wake.Dispose();
+    }
 }
 
 internal sealed class HealthUrlPolicyException(string category) : Exception(category) { public string Category { get; } = category; }

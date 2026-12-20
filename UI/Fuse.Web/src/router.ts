@@ -1,6 +1,19 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { confirmNavigation } from './composables/useUnsavedChanges'
 import { useFuseStore } from './stores/FuseStore'
+import { validateDocumentationOrigin } from './utils/documentationNavigation'
+
+import { integrationProviders } from './components/integrations/integrationProviders'
+
+function integrationPageProps(route: RouteLocationNormalized) {
+  const provider = integrationProviders.find(p => p.route === route.name && p.key === route.query.setup)
+  return {
+    setupProvider: provider?.key,
+    connectionId: typeof route.query.connection === 'string' ? route.query.connection : undefined,
+    connectionKind: typeof route.query.kind === 'string' ? route.query.kind : undefined,
+    initialBrokerId: typeof route.query.broker === 'string' ? route.query.broker : undefined
+  }
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -76,6 +89,11 @@ const router = createRouter({
       component: () => import('./pages/PlatformsPage.vue')
     },
     {
+      path: '/devices',
+      name: 'registeredDevices',
+      component: () => import('./pages/RegisteredDevicesPage.vue')
+    },
+    {
       path: '/environments',
       name: 'environments',
       component: () => import('./pages/EnvironmentsPage.vue')
@@ -130,14 +148,15 @@ const router = createRouter({
       name: 'kumaDashboard',
       component: () => import('./pages/KumaDashboardPage.vue')
     },
+    { path: '/integrations', name: 'integrations', component: () => import('./pages/IntegrationsPage.vue') },
     {
       path: '/kuma-integrations',
-      name: 'kumaIntegrations',
+      name: 'kumaIntegrations', props: integrationPageProps,
       component: () => import('./pages/KumaIntegrationsPage.vue')
     },
     {
       path: '/secret-providers',
-      name: 'secretProviders',
+      name: 'secretProviders', props: integrationPageProps,
       component: () => import('./pages/SecretProvidersPage.vue')
     },
     {
@@ -152,13 +171,30 @@ const router = createRouter({
     },
     {
       path: '/sql-integrations',
-      name: 'sqlIntegrations',
+      name: 'sqlIntegrations', props: integrationPageProps,
       component: () => import('./pages/SqlIntegrationsPage.vue')
     },
     {
       path: '/sql-integrations/:id/permissions',
       name: 'sqlPermissionsOverview',
       component: () => import('./pages/SqlPermissionsOverviewPage.vue')
+    },
+    { path: '/rabbitmq-integrations', name: 'rabbitMqIntegrations', props: integrationPageProps, component: () => import('./pages/RabbitMqIntegrationsPage.vue') },
+    { path: '/integration-reviews', name: 'integrationReviews', component: () => import('./pages/IntegrationReviewsPage.vue') },
+    { path: '/postgresql-integrations', name: 'postgreSqlIntegrations', props: integrationPageProps, component: () => import('./pages/PostgreSqlIntegrationsPage.vue') },
+    { path: '/mongodb-integrations', name: 'mongoDbIntegrations', props: integrationPageProps, component: () => import('./pages/MongoDbIntegrationsPage.vue') },
+    { path: '/keycloak-integrations', name: 'keycloakIntegrations', props: integrationPageProps, component: () => import('./pages/KeycloakIntegrationsPage.vue') },
+    { path: '/servicebus-integrations', name: 'serviceBusIntegrations', props: integrationPageProps, component: () => import('./pages/ServiceBusIntegrationsPage.vue') },
+    { path: '/cosmosdb-integrations', name: 'cosmosDbIntegrations', props: integrationPageProps, component: () => import('./pages/CosmosDbIntegrationsPage.vue') },
+    {
+      path: '/redis-integrations',
+      name: 'redisIntegrations', props: integrationPageProps,
+      component: () => import('./pages/RedisIntegrationsPage.vue')
+    },
+    {
+      path: '/redis-integrations/:id/access',
+      name: 'redisIntegrationAccess',
+      component: () => import('./pages/RedisIntegrationAccessPage.vue')
     },
     {
       path: '/password-generator',
@@ -280,26 +316,33 @@ const router = createRouter({
       path: '/appsettings',
       name: 'appSettings',
       component: () => import('./pages/AppSettingsPage.vue')
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'pageNotFound',
+      component: () => import('./pages/PageNotFound.vue')
     }
   ]
 })
 
-router.beforeEach((to, from) => to.fullPath === from.fullPath || confirmNavigation())
+// Preserve catalogue filters through links inside documentation records.
+router.beforeEach((to, from) => {
+  if (!to.path.startsWith('/view/') || !from.path.startsWith('/view/') || to.query.from !== undefined) return
+  const origin = validateDocumentationOrigin(from.query.from)
+  if (origin) return { path: to.path, query: { ...to.query, from: origin }, hash: to.hash }
+})
 
-router.beforeEach(async (to, from, next) => {
+router.beforeEach((to, from) =>
+  to.fullPath === from.fullPath || (to.name === 'instanceEdit' && to.path === from.path) || confirmNavigation())
+
+router.beforeEach((to) => {
   const fuseStore = useFuseStore()
 
-  // Check if setup is required
   if (to.name === 'healthOverview' && fuseStore.appSettings?.healthCheckProvider === 'None') {
-    next({ name: 'home' })
-  } else if (fuseStore.requireSetup && to.name !== 'security') {
-    // Redirect to security page if setup is required
-    next({ name: 'security' })
-  } else if (!fuseStore.requireSetup && to.name === 'security' && from.name !== null) {
-    // Allow navigation away from security page only if setup is complete
-    next()
-  } else {
-    next()
+    return { name: 'home' }
+  }
+  if (fuseStore.requireSetup && to.name !== 'security') {
+    return { name: 'security' }
   }
 })
 

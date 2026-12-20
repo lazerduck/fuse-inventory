@@ -25,7 +25,8 @@ public record UpdateApplication(
     string? Framework,
     Uri? RepositoryUri,
     string? Icon = null,
-    HashSet<Guid>? TagIds = null
+    HashSet<Guid>? TagIds = null,
+    Guid? ExpectedRevision = null
 );
 
 public record DeleteApplication(

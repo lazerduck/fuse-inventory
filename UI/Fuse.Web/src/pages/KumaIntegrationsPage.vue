@@ -18,8 +18,8 @@
     </q-banner>
 
     <q-card v-if="fuseStore.canRead" class="content-card">
-      <q-table flat bordered :rows="integrations" :columns="columns" row-key="id" :loading="isLoading"
-        :pagination="pagination"
+      <q-table flat bordered :rows="linkedConnections" :columns="columns" row-key="id" :loading="isLoading"
+        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination"
         @update:pagination="Object.assign(pagination, $event)">
         <template #body-cell-environments="props">
           <q-td :props="props">
@@ -42,7 +42,7 @@
         </template>
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn aria-label="Edit Kuma integration" flat dense round icon="edit" color="primary" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsCreate)"
+            <q-btn aria-label="Edit Kuma integration" flat dense round icon="edit" color="primary" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsUpdate)"
               @click="openEditDialog(props.row)" />
             <q-btn aria-label="Delete Kuma integration" flat dense round icon="delete" color="negative" class="q-ml-xs" :disable="!fuseStore.hasPermission(Permission.KumaIntegrationsDelete)"
               @click="confirmDelete(props.row)" />
@@ -57,13 +57,14 @@
     <q-dialog v-model="isFormDialogOpen" persistent>
       <KumaIntegrationForm :mode="selectedIntegration ? 'edit' : 'create'" :initial-value="selectedIntegration"
         :loading="formLoading"
-        :disabled="selectedIntegration ? !fuseStore.hasPermission(Permission.KumaIntegrationsCreate) : !fuseStore.hasPermission(Permission.KumaIntegrationsCreate)"
+        :disabled="!fuseStore.hasPermission(selectedIntegration ? Permission.KumaIntegrationsUpdate : Permission.KumaIntegrationsCreate)"
         @submit="handleFormSubmit" @cancel="closeFormDialog" />
     </q-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { computed, ref, reactive } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -209,6 +210,10 @@ function confirmDelete(integration: KumaIntegrationResponse) {
     persistent: true
   }).onOk(() => deleteMutation.mutate(integration.id!))
 }
+
+const pageLink = defineProps<IntegrationPageLink>()
+const linkedConnections = useIntegrationPageLink(pageLink, integrations,
+  () => fuseStore.hasPermission('kumaintegrations:read') && fuseStore.hasPermission(Permission.KumaIntegrationsCreate), openCreateDialog)
 </script>
 
 <style scoped>

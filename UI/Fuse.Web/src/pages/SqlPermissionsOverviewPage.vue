@@ -3,46 +3,48 @@
     <SqlPermissionsHeader
       :integration-name="data?.overview?.integrationName"
       :is-fetching="isFetching"
+      :can-refresh="fuseStore.hasPermission(Permission.SqlConnectionsUpdate)"
       @back="router.push({ name: 'sqlIntegrations' })"
       @refresh="() => refresh()"
-    />
+    >
+      <q-btn v-if="fuseStore.hasPermission('integrationreviews:read')" flat dense no-caps icon="history"
+        label="Access reviews" :to="{ name: 'integrationReviews', query: { provider: 'sql', integration: integrationId } }" />
+    </SqlPermissionsHeader>
 
     <div v-if="isLoading" class="q-pa-xl text-center">
       <q-spinner color="primary" size="3em" />
-      <div class="text-grey-7 q-mt-md">Loading permissions overview...</div>
+      <div class="muted q-mt-md">Loading permissions overview...</div>
     </div>
 
-    <q-banner v-else-if="error" dense class="bg-red-1 text-negative q-mb-md">
+    <q-banner v-else-if="error" dense class="notice q-mb-md">
       <template #avatar>
         <q-icon name="error" color="negative" />
       </template>
       Unable to load permissions overview. Please try again.
       <template #action>
-        <q-btn flat label="Retry" @click="() => refresh()" />
+        <q-btn flat label="Retry" @click="() => refetch()" />
       </template>
     </q-banner>
 
     <template v-else-if="data">
-      <q-banner v-if="data.overview?.errorMessage" dense class="bg-orange-1 text-orange-9 q-mb-md">
+      <q-banner v-if="warning" role="alert" dense class="notice q-mb-md">
         <template #avatar>
           <q-icon name="warning" color="orange" />
         </template>
-        {{ data.overview.errorMessage }}
+        <div>{{ warning }}</div>
+        <div v-if="hasRows">These results are read-only until a successful inspection.</div>
       </q-banner>
 
-      <SqlPermissionsSummaryCard class="q-mb-md" :summary="data.overview?.summary" />
-
-      <div v-if="hasResolvableAccounts && canBulkResolve" class="q-mb-md">
-        <SqlPermissionsBulkActions
-          :resolvable-missing-count="resolvableMissingCount"
-          :resolvable-drift-count="resolvableDriftCount"
-          :skipped-accounts-count="skippedAccountsCount"
-          :is-bulk-resolving="permissionStates.isBulkResolving?.value ?? false"
-          @bulk-resolve="showBulkResolveDialog = true"
-        />
+      <div v-if="data.cachedAt && (!warning || hasRows)" class="text-caption q-mb-sm">
+        Inspection time {{ data.cachedAt.toLocaleString() }}
       </div>
+      <SqlPermissionsSummaryCard v-if="!warning" :summary="data.overview?.summary" :unknown-count="unknownCount">
+        <q-btn v-if="hasResolvableAccounts && canBulkResolve" color="primary" no-caps unelevated
+          label="Bulk Resolve" :loading="permissionStates.isBulkResolving?.value ?? false" @click="openBulkPreview" />
+      </SqlPermissionsSummaryCard>
 
       <SqlPermissionsAccountsTable
+        v-if="!warning || data.overview?.accounts?.length"
         :accounts="data.overview?.accounts ?? []"
         :status-filter="statusFilter"
         :integration-account-id="integrationAccountId"
@@ -53,7 +55,6 @@
         :is-resolving-account-id="permissionStates.resolvingAccountId?.value ?? null"
         :is-importing-account-id="permissionStates.importingAccountId?.value ?? null"
         @update:statusFilter="(value: string) => (statusFilter = value)"
-        @view-account="(account) => router.push({ name: 'accountEdit', params: { id: account.accountId } })"
         @create-account="openCreateDialog"
         @resolve-account="openResolveDialog"
         @import-account="openImportDialog"
@@ -93,9 +94,11 @@
 
     <BulkResolveDialog
       v-model="showBulkResolveDialog"
-      :resolvable-missing-count="resolvableMissingCount"
-      :resolvable-drift-count="resolvableDriftCount"
-      :skipped-accounts-count="skippedAccountsCount"
+      :operations="bulkPreview?.operations ?? []"
+      :can-confirm="!!bulkPreview?.revision"
+      :loading="loadingPreview"
+      :error="previewError"
+      @refresh="openBulkPreview"
       :is-bulk-resolving="permissionStates.isBulkResolving?.value ?? false"
       @confirm="handleBulkResolveConfirm"
     />
@@ -136,6 +139,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSqlPermissionsOverview } from '../composables/useSqlPermissionsOverview'
 import { useSqlIntegrations } from '../composables/useSqlIntegrations'
 import { useSqlPermissionsActions } from '../composables/useSqlPermissionsActions'
+import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
 import { PasswordSource, SyncStatus } from 'api/client'
 import { Permission } from 'permissions'
@@ -143,6 +147,7 @@ import type {
   AuthKind,
   SecretBindingKind,
   BulkResolveResponse,
+  SqlBulkPlan,
   CreateSqlAccountResponse,
   ImportOrphanPrincipalResponse,
   ImportPermissionsResponse,
@@ -152,7 +157,6 @@ import type {
 } from 'api/client'
 import SqlPermissionsHeader from '../components/sqlPermissions/SqlPermissionsHeader.vue'
 import SqlPermissionsSummaryCard from '../components/sqlPermissions/SqlPermissionsSummaryCard.vue'
-import SqlPermissionsBulkActions from '../components/sqlPermissions/SqlPermissionsBulkActions.vue'
 import SqlPermissionsAccountsTable from '../components/sqlPermissions/SqlPermissionsAccountsTable.vue'
 import SqlPermissionsOrphanTable from '../components/sqlPermissions/SqlPermissionsOrphanTable.vue'
 import ResolveDriftDialog from '../components/sqlPermissions/dialogs/ResolveDriftDialog.vue'
@@ -171,7 +175,8 @@ const router = useRouter()
 const fuseStore = useFuseStore()
 
 const integrationId = computed(() => route.params.id as string)
-const { data, isLoading, isFetching, error, refresh } = useSqlPermissionsOverview(integrationId)
+const { data, isLoading, isFetching, error, refresh, refetch, warning } = useSqlPermissionsOverview(integrationId)
+const hasRows = computed(() => !!(data.value?.overview?.accounts?.length || data.value?.overview?.orphanPrincipals?.length))
 const { data: sqlIntegrations } = useSqlIntegrations()
 
 const {
@@ -234,7 +239,7 @@ const hasCreatePermission = computed(() => {
 })
 
 const canResolve = computed(() => {
-  return fuseStore.hasPermission(Permission.SqlGrantsApply)
+  return !warning.value && !isFetching.value && fuseStore.hasPermission(Permission.SqlGrantsApply)
 })
 
 const canBulkResolve = computed(() => {
@@ -253,15 +258,28 @@ const resolvableMissingCount = computed(() => {
 
 const resolvableDriftCount = computed(() => data.value?.overview?.summary?.driftCount ?? 0)
 
-const skippedAccountsCount = computed(() => {
-  if (!data.value?.overview?.accounts) return 0
-  return data.value.overview.accounts.filter(
-    (account) =>
-      account.status === SyncStatus.MissingPrincipal &&
-      account.accountId &&
-      !hasSecretProvider(account.accountId)
-  ).length
-})
+const unknownCount = computed(() => data.value?.overview?.accounts?.filter(a => a.status === SyncStatus.Unknown).length ?? 0)
+
+const bulkPreview = ref<SqlBulkPlan | null>(null)
+const loadingPreview = ref(false)
+const previewError = ref('')
+const sqlClient = useFuseClient()
+
+async function openBulkPreview() {
+  showBulkResolveDialog.value = true
+  bulkPreview.value = null
+  previewError.value = ''
+  loadingPreview.value = true
+  const requestedId = integrationId.value
+  try {
+    const result = await sqlClient.previewSqlBulkResolve(requestedId)
+    if (integrationId.value === requestedId) bulkPreview.value = result
+  } catch {
+    previewError.value = 'Could not verify a current plan. Refresh to inspect SQL Server again.'
+  } finally {
+    loadingPreview.value = false
+  }
+}
 
 const hasResolvableAccounts = computed(() => resolvableMissingCount.value > 0 || resolvableDriftCount.value > 0)
 
@@ -317,7 +335,9 @@ async function handleImportConfirm() {
 }
 
 async function handleBulkResolveConfirm() {
-  const result = await bulkResolveAll()
+  if (!bulkPreview.value?.revision) return
+  const result = await bulkResolveAll(bulkPreview.value.revision)
+  bulkPreview.value = null
   bulkResolveResult.value = result
   showBulkResolveDialog.value = false
   showBulkResolveResultDialog.value = true
@@ -348,4 +368,6 @@ function handleViewAccount(accountId?: string | null) {
 
 <style scoped>
 @import '../styles/pages.css';
+.notice { background: var(--fuse-panel-bg); color: var(--fuse-text); border: 1px solid var(--fuse-panel-border); }
+.muted { color: var(--fuse-text-muted); }
 </style>

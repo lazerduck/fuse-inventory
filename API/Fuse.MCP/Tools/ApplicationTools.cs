@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using System.ComponentModel;
 using Fuse.Core.Areas.Application;
 using Fuse.Core.Areas.Environment;
 using Fuse.Core.Areas.Platform;
 using Fuse.Core.Areas.Tag;
 using Fuse.Core.Commands;
+using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -18,20 +20,39 @@ public sealed class ApplicationTools(
     IEnvironmentService environments,
     IPlatformService platforms,
     ITagService tags,
+    IFuseStore store,
     McpToolAuthorization authorization)
 {
     [McpServerTool(Name = "inventory_list_applications", ReadOnly = true)]
-    [Description("List safe application and instance summaries in the Fuse inventory.")]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Description("List safe application and instance summaries in the Fuse inventory. Use inventory_list_applications_page for filtered totals and bounded results.")]
     public async Task<object> ListApplications(
         Guid? applicationId = null, string? query = null, string? name = null,
         Guid? environmentId = null, Guid? platformId = null, Guid? tagId = null,
         bool incompleteOnly = false, CancellationToken cancellationToken = default)
     {
+        var matches = await FindApplications(applicationId, query, name, environmentId, platformId, tagId, incompleteOnly, cancellationToken);
+        return matches.Select(ApplicationSummary);
+    }
+
+    [McpServerTool(Name = "inventory_list_applications_page", ReadOnly = true, UseStructuredContent = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Description("Page through matching application and instance summaries ordered by application ID. Returns items, total matching applications, and nextOffset (null at the end). Limit is 1–200. Each call reads the current inventory; use the same filters for subsequent pages.")]
+    public async Task<ReportPage<object>> ListApplicationsPage(
+        Guid? applicationId = null, string? query = null, string? name = null,
+        Guid? environmentId = null, Guid? platformId = null, Guid? tagId = null,
+        bool incompleteOnly = false, int offset = 0, int limit = 50, CancellationToken cancellationToken = default)
+    {
+        var matches = await FindApplications(applicationId, query, name, environmentId, platformId, tagId, incompleteOnly, cancellationToken);
+        return ReportPage<ApplicationModel>.From(matches.OrderBy(a => a.Id), offset, limit).Select(ApplicationSummary);
+    }
+
+    private async Task<IEnumerable<ApplicationModel>> FindApplications(
+        Guid? applicationId, string? query, string? name, Guid? environmentId, Guid? platformId, Guid? tagId,
+        bool incompleteOnly, CancellationToken cancellationToken)
+    {
         await authorization.RequireAsync(ApplicationPermissions.ReadKey, cancellationToken);
         var all = await applications.GetApplicationsAsync();
-        var healthById = incompleteOnly
-            ? (await health.GetAllApplicationHealths()).ToDictionary(x => x.ApplicationId)
-            : [];
 
         return all
             .Where(a => applicationId is null || a.Id == applicationId)
@@ -43,16 +64,11 @@ public sealed class ApplicationTools(
             .Where(a => environmentId is null || a.Instances.Any(i => i.EnvironmentId == environmentId))
             .Where(a => platformId is null || a.Instances.Any(i => i.PlatformId == platformId))
             .Where(a => tagId is null || a.TagIds.Contains(tagId.Value) || a.Instances.Any(i => i.TagIds.Contains(tagId.Value)))
-            .Where(a => !incompleteOnly || healthById.TryGetValue(a.Id, out var h) && HasGaps(h))
-            .Select(a => new
-            {
-                a.Id, a.Name, a.Version, a.Description, a.Owner, a.Framework, a.RepositoryUri,
-                a.TagIds, a.UpdatedAt,
-                Instances = a.Instances.Select(SafeInstance)
-            });
+            .Where(a => !incompleteOnly || ApplicationHealth.FromApplication(a).DocumentationGaps.Count > 0);
     }
 
     [McpServerTool(Name = "inventory_get_application", ReadOnly = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
     [Description("Get one application and its instances without secret values.")]
     public async Task<object> GetApplication(Guid applicationId, CancellationToken cancellationToken = default)
     {
@@ -61,7 +77,20 @@ public sealed class ApplicationTools(
         return SafeApplication(app);
     }
 
+    [McpServerTool(Name = "inventory_get_instance_access", ReadOnly = true, UseStructuredContent = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Description("Read the expected SQL account and Azure Service Bus identity access for an application instance, its last recorded observations, status and check times. Only dependencies visible to the caller are returned.")]
+    public async Task<InstanceAccessResponse> GetInstanceAccess(Guid applicationId, Guid instanceId, CancellationToken ct = default)
+    {
+        var snapshot = await store.GetAsync(ct);
+        var hasPermission = authorization.RequireOnSnapshot(ApplicationPermissions.ReadKey, snapshot);
+        var instance = snapshot.Applications.FirstOrDefault(a => a.Id == applicationId)?.Instances.FirstOrDefault(i => i.Id == instanceId)
+            ?? throw new McpException($"Instance '{instanceId}' was not found in application '{applicationId}'.");
+        return InstanceAccess.Describe(snapshot, instance, hasPermission);
+    }
+
     [McpServerTool(Name = "inventory_review_completeness", ReadOnly = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
     [Description("Review missing application and instance documentation fields.")]
     public async Task<object> ReviewCompleteness(Guid? applicationId = null, CancellationToken cancellationToken = default)
     {
@@ -73,6 +102,10 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_list_reference_data", ReadOnly = true)]
+    [Authorize(Policy = ApplicationPermissions.ReadKey)]
+    [Authorize(Policy = EnvironmentPermissions.ReadKey)]
+    [Authorize(Policy = PlatformPermissions.ReadKey)]
+    [Authorize(Policy = TagPermissions.ReadKey)]
     [Description("List environments, platforms, and tags that may be referenced by inventory updates.")]
     public async Task<object> ListReferenceData(CancellationToken cancellationToken = default)
     {
@@ -89,6 +122,7 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_patch_application", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateKey)]
     [Description("Patch documented application fields. The expected timestamp prevents overwriting concurrent changes.")]
     public async Task<object> UpdateApplicationDocumentation(
         Guid applicationId, DateTime expectedUpdatedAt,
@@ -119,6 +153,7 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_patch_application_instance", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
     [Description("Patch documented instance fields. The expected timestamp prevents overwriting concurrent changes.")]
     public async Task<object> UpdateInstanceDocumentation(
         Guid applicationId, Guid instanceId, DateTime expectedUpdatedAt,
@@ -149,6 +184,8 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_create_application", Destructive = false)]
+    [Authorize(Policy = ApplicationPermissions.CreateKey)]
+    [Description("Create the application inventory record. This documents inventory; it does not provision an external resource.")]
     public async Task<object> CreateApplication(string name, string? version = null, string? description = null,
         string? owner = null, string? notes = null, string? framework = null, string? repositoryUri = null,
         string? icon = null, IReadOnlyList<Guid>? tagIds = null, CancellationToken ct = default)
@@ -159,6 +196,7 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_replace_application", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateKey)]
     [Description("Replace an application's complete definition, including its name. Read it first to preserve unchanged fields.")]
     public async Task<object> ReplaceApplication(Guid applicationId, string name, string? version = null,
         string? description = null, string? owner = null, string? notes = null, string? framework = null,
@@ -170,10 +208,14 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_delete_application", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.DeleteKey)]
+    [Description("Delete the application inventory record. This may remove related inventory references.")]
     public async Task<object> DeleteApplication(Guid applicationId, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.DeleteKey, ct); return McpResult.Done(await applications.DeleteApplicationAsync(new(applicationId))); }
 
     [McpServerTool(Name = "inventory_create_application_instance", Destructive = false)]
+    [Authorize(Policy = ApplicationPermissions.CreateInstanceKey)]
+    [Description("Create the application instance inventory record. This documents inventory; it does not provision an external resource.")]
     public async Task<object> CreateInstance(Guid applicationId, Guid environmentId, Guid? platformId = null,
         string? baseUri = null, string? healthUri = null, string? openApiUri = null, string? version = null,
         IReadOnlyList<Guid>? tagIds = null, SecretBindingInput? apiKey = null,
@@ -186,6 +228,8 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_replace_application_instance", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
+    [Description("Replace the application instance definition. Read it first and supply every field that should be preserved.")]
     public async Task<object> ReplaceInstance(Guid applicationId, Guid instanceId, Guid environmentId,
         Guid? platformId = null, string? baseUri = null, string? healthUri = null, string? openApiUri = null,
         string? version = null, IReadOnlyList<Guid>? tagIds = null, SecretBindingInput? apiKey = null,
@@ -198,40 +242,61 @@ public sealed class ApplicationTools(
     }
 
     [McpServerTool(Name = "inventory_delete_application_instance", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.DeleteInstanceKey)]
+    [Description("Delete the application instance inventory record. This may remove related inventory references.")]
     public async Task<object> DeleteInstance(Guid applicationId, Guid instanceId, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.DeleteInstanceKey, ct); return McpResult.Done(await applications.DeleteInstanceAsync(new(applicationId, instanceId))); }
 
     [McpServerTool(Name = "inventory_create_application_pipeline", Destructive = false)]
+    [Authorize(Policy = ApplicationPermissions.CreateInstanceKey)]
+    [Description("Create the application pipeline inventory record. This documents inventory; it does not provision an external resource.")]
     public async Task<object> CreatePipeline(Guid applicationId, string name, string? pipelineUri = null, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.CreateInstanceKey, ct); return McpResult.Value(await applications.CreatePipelineAsync(new(applicationId, name, ParseUri(pipelineUri, "pipelineUri")))); }
 
     [McpServerTool(Name = "inventory_replace_application_pipeline", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
+    [Description("Replace the application pipeline definition. Read it first and supply every field that should be preserved.")]
     public async Task<object> ReplacePipeline(Guid applicationId, Guid pipelineId, string name, string? pipelineUri = null, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.UpdatePipelineAsync(new(applicationId, pipelineId, name, ParseUri(pipelineUri, "pipelineUri")))); }
 
     [McpServerTool(Name = "inventory_delete_application_pipeline", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.DeleteInstanceKey)]
+    [Description("Delete the application pipeline inventory record. This may remove related inventory references.")]
     public async Task<object> DeletePipeline(Guid applicationId, Guid pipelineId, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.DeleteInstanceKey, ct); return McpResult.Done(await applications.DeletePipelineAsync(new(applicationId, pipelineId))); }
 
     [McpServerTool(Name = "inventory_create_application_dependency", Destructive = false)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
+    [Description("Create the application dependency inventory record. This documents inventory; it does not provision an external resource.")]
     public async Task<object> CreateDependency(Guid applicationId, Guid instanceId, Guid targetId, TargetKind targetKind,
         DependencyAuthKind authKind, int? port = null, Guid? accountId = null, Guid? identityId = null,
         DependencySeverity severity = DependencySeverity.Full, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.CreateDependencyAsync(new(applicationId, instanceId, targetId, targetKind, port, authKind, accountId, identityId, severity))); }
 
     [McpServerTool(Name = "inventory_replace_application_dependency", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
+    [Description("Replace the application dependency definition. Read it first and supply every field that should be preserved.")]
     public async Task<object> ReplaceDependency(Guid applicationId, Guid instanceId, Guid dependencyId, Guid targetId,
         TargetKind targetKind, DependencyAuthKind authKind, int? port = null, Guid? accountId = null,
         Guid? identityId = null, DependencySeverity severity = DependencySeverity.Full, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.UpdateDependencyAsync(new(applicationId, instanceId, dependencyId, targetId, targetKind, port, authKind, accountId, identityId, severity))); }
 
     [McpServerTool(Name = "inventory_delete_application_dependency", Destructive = true)]
+    [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
+    [Description("Delete the application dependency inventory record. This may remove related inventory references.")]
     public async Task<object> DeleteDependency(Guid applicationId, Guid instanceId, Guid dependencyId, CancellationToken ct = default)
     { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Done(await applications.DeleteDependencyAsync(new(applicationId, instanceId, dependencyId))); }
 
     private async Task<ApplicationModel> GetRequiredApplication(Guid id) =>
         await applications.GetApplicationByIdAsync(id)
         ?? throw new McpException($"Application '{id}' was not found.");
+
+    private static object ApplicationSummary(ApplicationModel a) => new
+    {
+        a.Id, a.Name, a.Version, a.Description, a.Owner, a.Framework, a.RepositoryUri,
+        a.TagIds, a.UpdatedAt,
+        Instances = a.Instances.Select(SafeInstance)
+    };
 
     private static object SafeApplication(ApplicationModel a) => new
     {
@@ -250,25 +315,9 @@ public sealed class ApplicationTools(
 
     private static object ToCompletenessReview(ApplicationHealth h)
     {
-        var gaps = new List<object>();
-        if (!h.VersionSet) gaps.Add(new { Scope = "application", Field = "version", Severity = "required" });
-        if (!h.DescriptionSet) gaps.Add(new { Scope = "application", Field = "description", Severity = "required" });
-        if (!h.OwnerSet) gaps.Add(new { Scope = "application", Field = "owner", Severity = "required" });
-        if (!h.FrameworkSet) gaps.Add(new { Scope = "application", Field = "framework", Severity = "required" });
-        foreach (var i in h.InstanceHealths)
-        {
-            if (!i.PlatformSet) gaps.Add(new { Scope = "instance", Field = "platformId", Severity = "required", i.InstanceId });
-            if (!i.BaseUriSet) gaps.Add(new { Scope = "instance", Field = "baseUri", Severity = "recommended", i.InstanceId });
-            if (!i.HealthUriSet) gaps.Add(new { Scope = "instance", Field = "healthUri", Severity = "recommended", i.InstanceId });
-            if (!i.OpenApiUriSet) gaps.Add(new { Scope = "instance", Field = "openApiUri", Severity = "recommended", i.InstanceId });
-            if (!i.VersionSet) gaps.Add(new { Scope = "instance", Field = "version", Severity = "required", i.InstanceId });
-        }
+        var gaps = h.DocumentationGaps;
         return new { h.ApplicationId, IsComplete = gaps.Count == 0, Gaps = gaps };
     }
-
-    private static bool HasGaps(ApplicationHealth h) =>
-        !h.VersionSet || !h.DescriptionSet || !h.OwnerSet || !h.FrameworkSet
-        || h.InstanceHealths.Any(i => !i.PlatformSet || !i.BaseUriSet || !i.HealthUriSet || !i.OpenApiUriSet || !i.VersionSet);
 
     private static void EnsureCurrent(DateTime actual, DateTime expected)
     {

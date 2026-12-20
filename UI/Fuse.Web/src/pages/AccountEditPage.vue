@@ -1,16 +1,18 @@
 <template>
-  <div class="page-container">
+  <div ref="editorRoot" class="page-container">
     <AccountEditHeader
       :title="pageTitle"
       :subtitle="pageSubtitle"
       :primary-label="isEditMode ? 'Save' : 'Create Account'"
       :is-saving="isSaving"
-      :can-modify="canModify"
-      :show-clone="isEditMode && account?.targetKind !== TargetKind.External && fuseStore.hasPermission(Permission.AccountsCreate)"
+      :dirty="draft.isDirty.value"
+      :saved="draft.hasSaved.value"
+      :can-modify="canModify && !isLoadingInitialData && !loadError"
+      :show-clone="isEditMode && account?.targetKind !== TargetKind.External"
       @cancel="handleCancel"
       @save="handleSave"
       @save-close="handleSave(true)"
-      @clone="openCloneDialog"
+      @clone="isCloneDialogOpen = true"
     />
 
     <q-banner v-if="loadError" dense class="bg-red-1 text-negative q-mb-md">
@@ -42,17 +44,18 @@
         <div class="text-h6 q-mb-md">Grants & Permissions</div>
         <AccountGrantsSection
           :grants="isEditMode ? (account?.grants ?? []) : form.grants"
-          :disable-actions="grantMutationPending"
+          :database-grants-only="databaseGrantsOnly"
+          :disable-actions="grantMutationPending || !canModify"
           @add="handleGrantCreateRequest"
           @edit="handleGrantEditRequest"
           @delete="handleGrantDeleteRequest"
         />
       </q-card-section>
 
+      <q-card-section v-if="isEditMode && accountId"><IntegrationFindings :account-id="accountId" /></q-card-section>
       <q-separator v-if="showSqlStatus" />
 
       <q-card-section v-if="showSqlStatus">
-        <div class="text-h6 q-mb-md">SQL Status</div>
         <AccountSqlStatusSection :account-id="accountId!" />
       </q-card-section>
 
@@ -69,7 +72,7 @@
       <template v-if="isEditMode && accountId">
         <q-separator />
         <q-card-section>
-          <EntityHistoryTab :entity-type="EntityType.Account" :entity-id="accountId" />
+          <EntityHistoryTab :entity-type="EntityType.Account" :entity-id="accountId" @removed="handleCancel" />
         </q-card-section>
       </template>
     </q-card>
@@ -78,6 +81,7 @@
       v-model="isGrantDialogOpen"
       :initial-grant="editingGrant"
       :has-sql-integration="hasSqlIntegration"
+      :database-grants-only="databaseGrantsOnly"
       :database-options="databaseOptions"
       :is-databases-loading="isDatabasesLoading"
       :privilege-options="privilegeOptions"
@@ -104,14 +108,18 @@
       @copy="copySecretToClipboard"
     />
 
-    <BulkAccountsDialog v-model="isCloneDialogOpen" :source="account" :can-submit="fuseStore.hasPermission(Permission.AccountsCreate)" />
+    <CloneAcrossEnvironmentsDialog v-if="accountId" v-model="isCloneDialogOpen"
+      kind="account" :id="accountId" :saving="isCloning" @clone="handleClone" />
   </div>
 </template>
 
 <script setup lang="ts">
+import CloneAcrossEnvironmentsDialog from '../components/CloneAcrossEnvironmentsDialog.vue'
+import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
+import { useSaveShortcut } from '../composables/useSaveShortcut'
 import { computed, ref, watch } from 'vue'
 import { Notify, Dialog } from 'quasar'
-import { Grant, TargetKind, EntityType } from 'api/client'
+import { Grant, CloneAccount, TargetKind, EntityType } from 'api/client'
 import { Permission } from 'permissions'
 import AccountForm from '../components/accounts/AccountForm.vue'
 import AccountGrantsSection from '../components/accounts/AccountGrantsSection.vue'
@@ -125,10 +133,13 @@ import AccountSecretRevealDialog from './account-edit/components/AccountSecretRe
 import { useAccountEdit } from './account-edit/composables/useAccountEdit'
 import { useAccountGrants, type GrantFormInput } from './account-edit/composables/useAccountGrants'
 import { useAccountSecretOperations } from './account-edit/composables/useAccountSecretOperations'
-import BulkAccountsDialog from '../components/accounts/BulkAccountsDialog.vue'
+import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
+import { getErrorMessage } from '../utils/error'
 
 const {
+  draft,
   accountId,
   isEditMode,
   pageTitle,
@@ -142,6 +153,7 @@ const {
   authKindOptions,
   privilegeOptions,
   hasSqlIntegration,
+  databaseGrantsOnly,
   databaseOptions,
   isDatabasesLoading,
   showSqlStatus,
@@ -153,6 +165,9 @@ const {
   currentSqlIntegrationId,
   selectedProvider
 } = useAccountEdit()
+
+const editorRoot = ref<HTMLElement | null>(null)
+useSaveShortcut(editorRoot, () => handleSave(false), () => canModify.value && !isSaving.value && !isLoadingInitialData.value && !loadError.value)
 
 const fuseStore = useFuseStore()
 const canRead = computed(() => fuseStore.hasPermission(Permission.AccountsRead))
@@ -234,6 +249,7 @@ function handleGrantCreateRequest() {
 }
 
 function handleGrantEditRequest({ grant }: { grant: Grant }) {
+  if (databaseGrantsOnly.value && (grant.schema || !grant.database?.trim())) return
   editingGrant.value = grant
   isGrantDialogOpen.value = true
 }
@@ -248,8 +264,33 @@ function handleGrantDeleteRequest({ grant }: { grant: Grant }) {
   }).onOk(() => deleteGrant(grant.id!))
 }
 
+// Clone across environments
+const client2 = useFuseClient()
+const queryClient2 = useQueryClient()
 const isCloneDialogOpen = ref(false)
-function openCloneDialog() { isCloneDialogOpen.value = true }
+
+const cloneMutation = useMutation({
+  mutationFn: ({ id, payload }: { id: string; payload: CloneAccount }) =>
+    client2.accountClone(id, payload),
+  onSuccess: (created) => {
+    queryClient2.invalidateQueries({ queryKey: ['accounts'] })
+    isCloneDialogOpen.value = false
+    Notify.create({ type: 'positive', message: `Cloned to ${created.length} environment${created.length !== 1 ? 's' : ''}` })
+  },
+  onError: (err) => {
+    Notify.create({ type: 'negative', message: getErrorMessage(err, 'Unable to clone account') })
+  }
+})
+
+const isCloning = computed(() => cloneMutation.isPending.value)
+
+function handleClone(targetIds: string[]) {
+  if (!accountId.value || targetIds.length === 0) return
+  const payload = Object.assign(new CloneAccount(), {
+    targetIds
+  })
+  cloneMutation.mutate({ id: accountId.value, payload })
+}
 </script>
 
 <style scoped>

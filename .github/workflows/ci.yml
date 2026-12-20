@@ -1,8 +1,7 @@
 name: CI Pipeline
 
 permissions:
-  issues: write
-  pull-requests: write
+  contents: read
 
 on:
   push:
@@ -19,17 +18,17 @@ env:
 jobs:
   frontend:
     name: Frontend Tests, Type Check and Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     defaults:
       run:
         working-directory: UI/Fuse.Web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: UI/Fuse.Web/package-lock.json
       - name: Install frontend dependencies
@@ -43,7 +42,7 @@ jobs:
 
   browser:
     name: Chromium UI Regression
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -51,10 +50,10 @@ jobs:
       run:
         working-directory: Tests/Playwright
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: Tests/Playwright/package-lock.json
       - run: npm ci
@@ -64,7 +63,7 @@ jobs:
         run: npm test
       - name: Upload browser report, traces and server logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: chromium-ui-results
           path: |
@@ -73,21 +72,47 @@ jobs:
             Tests/Playwright/artifacts/
           retention-days: 14
 
+  arm64-container:
+    name: Native ARM64 Container Smoke
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify worker preview version ordering
+        run: sh Tests/Containers/agent-preview-version-check.sh
+      - name: Build final image natively on ARM64
+        run: |
+          test "$(uname -m)" = aarch64
+          docker build --platform linux/arm64 --tag fuse-container-smoke:arm64 .
+      - name: Verify ARM64 runtime and native dependencies with disposable data
+        run: python3 Tests/Containers/runtime-smoke.py --image fuse-container-smoke:arm64 --architecture arm64 --install-agent-on-runner
+
   test:
     name: Run Tests with Coverage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      DOTNET_MULTILEVEL_LOOKUP: '0'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
+        env:
+          # Isolate the SDK so coverage cannot fall back to a preinstalled .NET 8 runtime.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet10
         with:
-          dotnet-version: |
-            10.0.x
-            8.0.x
+          dotnet-version: '10.0.x'
+
+      - name: Show isolated .NET runtimes
+        run: dotnet --list-runtimes
 
       - name: Restore dependencies
         run: dotnet restore
@@ -95,14 +120,14 @@ jobs:
       - name: Build
         run: dotnet build --no-restore --configuration Release
 
-      - name: Install ReportGenerator
-        run: dotnet tool install --global dotnet-reportgenerator-globaltool
+      - name: Restore pinned coverage tools
+        run: dotnet tool restore
 
       - name: Run tests with coverage
         run: dotnet test --no-build --configuration Release --verbosity normal /p:AltCover=true /p:AltCoverAssemblyFilter="Fuse\.Tests"
 
       - name: Generate Cobertura Report
-        run: reportgenerator -reports:API/Fuse.Tests/coverage.xml -targetdir:coverage -reporttypes:Cobertura "-assemblyfilters:+Fuse.*"
+        run: dotnet tool run reportgenerator -- -reports:API/Fuse.Tests/coverage.xml -targetdir:coverage -reporttypes:Cobertura "-assemblyfilters:+Fuse.*"
 
       - name: Code Coverage Summary
         uses: irongut/CodeCoverageSummary@v1.3.0
@@ -118,9 +143,10 @@ jobs:
           thresholds: "60 80"
 
       - name: Add Coverage PR Comment
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v4
         if: >-
           github.event_name == 'pull_request' &&
+          github.actor != 'dependabot[bot]' &&
           github.event.pull_request.head.repo.full_name == github.repository
         with:
           recreate: true
@@ -128,8 +154,9 @@ jobs:
 
   build-and-push-pre-release-image:
     name: Build and Push Pre-release Image
-    runs-on: ubuntu-latest
-    needs: [test, frontend, browser]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    needs: [test, frontend, browser, arm64-container]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -137,7 +164,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -153,31 +180,28 @@ jobs:
 
           SHORT_SHA="${GITHUB_SHA::7}"
           APP_VERSION="${BASE_VERSION}-pre.${SHORT_SHA}"
+          AGENT_VERSION=$(sh Agent/preview-version.sh)
           BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "agent_version=${AGENT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "app_channel=pre-release" >> "$GITHUB_OUTPUT"
           echo "git_commit_id=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "git_commit_id_short=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: linux/amd64,linux/arm64
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image (multi-arch)
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -187,6 +211,7 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ steps.buildmeta.outputs.git_commit_id_short }}
           build-args: |
             APP_VERSION=${{ steps.buildmeta.outputs.app_version }}
+            AGENT_VERSION=${{ steps.buildmeta.outputs.agent_version }}
             APP_CHANNEL=${{ steps.buildmeta.outputs.app_channel }}
             GIT_COMMIT_ID=${{ steps.buildmeta.outputs.git_commit_id }}
             GIT_COMMIT_ID_SHORT=${{ steps.buildmeta.outputs.git_commit_id_short }}
@@ -196,8 +221,9 @@ jobs:
 
   build-and-push-release-image:
     name: Build and Push Release Image
-    runs-on: ubuntu-latest
-    needs: [test, frontend, browser]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    needs: [test, frontend, browser, arm64-container]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
@@ -205,7 +231,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -223,23 +249,18 @@ jobs:
           echo "git_commit_id_short=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: linux/amd64,linux/arm64
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image (multi-arch)
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true

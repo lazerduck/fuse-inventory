@@ -11,6 +11,9 @@ namespace Fuse.Core.Areas.SecretProvider;
 
 public class AzureKeyVaultClient : IAzureKeyVaultClient
 {
+    // Bound lock storage and share it across scoped clients and provider aliases for one vault.
+    // Key Vault has no create-only SetSecret operation: this coordinates Fuse writers only.
+    private static readonly SemaphoreSlim[] CreateLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ITokenCredentialFactory _credentialFactory;
     private readonly IKeyVaultSecretClientFactory _secretClientFactory;
     private readonly IAzureIntegrationManagerService? _azureIntegrationManagerService;
@@ -72,9 +75,19 @@ public class AzureKeyVaultClient : IAzureKeyVaultClient
 
     public async Task<Result> CreateSecretAsync(Models.SecretProvider provider, string secretName, string secretValue)
     {
+        var lockKey = $"{provider.VaultUri.GetLeftPart(UriPartial.Authority)}/{secretName}";
+        var gate = CreateLocks[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(lockKey) % (uint)CreateLocks.Length];
+        await gate.WaitAsync();
         try
         {
             var client = await GetClientAsync(provider);
+            // Inspect metadata, including disabled secrets, without retrieving secret values.
+            // Fail closed if metadata cannot be read; a failed check is not proof of absence.
+            await foreach (var secret in client.GetPropertiesOfSecretsAsync())
+            {
+                if (string.Equals(secret.Name, secretName, StringComparison.OrdinalIgnoreCase))
+                    return Result.Failure($"Secret '{secretName}' already exists. Use its reference or explicitly rotate it instead.", ErrorType.Conflict);
+            }
             await client.SetSecretAsync(secretName, secretValue);
             return Result.Success();
         }
@@ -85,6 +98,10 @@ public class AzureKeyVaultClient : IAzureKeyVaultClient
         catch (Exception ex)
         {
             return Result.Failure($"Failed to create secret: {ex.Message}", ErrorType.Validation);
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 
@@ -165,6 +182,28 @@ public class AzureKeyVaultClient : IAzureKeyVaultClient
         }
     }
 
+    public async Task<KeyVaultVersions> VersionsAsync(Models.SecretProvider provider, string name, CancellationToken ct)
+    {
+        var versions = new List<KeyVaultVersion>();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var client = await GetClientAsync(provider);
+            await foreach (var entry in client.GetPropertiesOfSecretVersionsAsync(name, deadline.Token))
+            {
+                if (versions.Count >= 256) return new("partial", versions);
+                if (string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(entry.Version))
+                    versions.Add(new(entry.Version, entry.CreatedOn, entry.ExpiresOn, entry.Enabled));
+            }
+            return new(versions.Count > 0 ? "visible" : "none-observed", versions);
+        }
+        catch (RequestFailedException ex) { return new(ex.Status switch { 403 => "denied", 404 => "not-found-or-hidden", _ => "unavailable" }, versions); }
+        catch (Exception ex) when (ex is AuthenticationFailedException or ArgumentException) { return new("authentication-failed", versions); }
+        catch (HttpRequestException) { return new("unavailable", versions); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new("timeout", versions); }
+    }
+
     private async Task<IKeyVaultSecretClient> GetClientAsync(Models.SecretProvider provider)
     {
         var credentials = await ResolveProviderCredentialsAsync(provider);
@@ -227,5 +266,7 @@ internal sealed class KeyVaultSecretClientWrapper : IKeyVaultSecretClient
     public Task<Response<KeyVaultSecret>> GetSecretAsync(string name, CancellationToken ct = default) => _inner.GetSecretAsync(name, cancellationToken: ct);
     public Task<Response<KeyVaultSecret>> GetSecretVersionAsync(string name, string version, CancellationToken ct = default) => _inner.GetSecretAsync(name, version, ct);
     public Task<Response<KeyVaultSecret>> SetSecretAsync(string name, string value, CancellationToken ct = default) => _inner.SetSecretAsync(name, value, ct);
+    public AsyncPageable<SecretProperties> GetPropertiesOfSecretVersionsAsync(string name, CancellationToken ct = default) =>
+        _inner.GetPropertiesOfSecretVersionsAsync(name, ct);
     public AsyncPageable<SecretProperties> GetPropertiesOfSecretsAsync(CancellationToken ct = default) => _inner.GetPropertiesOfSecretsAsync(ct);
 }

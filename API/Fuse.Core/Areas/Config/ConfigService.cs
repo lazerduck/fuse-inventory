@@ -1,12 +1,16 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Fuse.Core.Areas.Audit;
 using Fuse.Core.Areas.Logging;
 using Fuse.Core.Helpers;
 using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using Fuse.Core.Services;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -37,17 +41,29 @@ public class ConfigService : IConfigService
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(info =>
+        {
+            // Revisions belong to the live inventory. Do not restore concurrency
+            // tokens from a backup or include them in exported configuration.
+            if (info.Type == typeof(Models.Application))
+                info.Properties.Single(p => p.Name == "revision").ShouldSerialize = static (_, _) => false;
+        }),
         Converters = { new JsonStringEnumConverter() }
     };
 
     private static readonly ISerializer YamlSerializer = new SerializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithAttributeOverride<Models.Application>(app => app.Revision, new YamlIgnoreAttribute())
+        .WithTypeConverter(new UriConverter())
+        .DisableAliases()
         .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
         .Build();
 
     private static readonly IDeserializer YamlDeserializer = new DeserializerBuilder()
         .WithNamingConvention(CamelCaseNamingConvention.Instance)
+        .WithTypeConverter(new UriConverter())
         .IgnoreUnmatchedProperties()
+        .WithNodeTypeResolver(new ReadOnlyListResolver())
         .WithObjectFactory(new RecordFriendlyObjectFactory())
         .Build();
 
@@ -243,12 +259,9 @@ public class ConfigService : IConfigService
             throw new InvalidOperationException($"Failed to parse {format} content: {ex.Message}", ex);
         }
 
-        if (_store is IBackupCapableFuseStore backupCapableStore)
-        {
-            await backupCapableStore.CreateBackupAsync(ct);
-        }
+        ValidateImport(imported);
 
-        await _store.UpdateAsync(current =>
+        Snapshot Merge(Snapshot current)
         {
             // Create lookup dictionaries for existing data
             var existingApps = current.Applications.ToDictionary(a => a.Id);
@@ -264,7 +277,13 @@ public class ConfigService : IConfigService
             // Merge imported data - update existing or add new
             foreach (var app in imported.Applications)
             {
-                existingApps[app.Id] = app;
+                // Records contain collections with reference equality. Compare their
+                // persisted values so identical replays keep a valid draft open.
+                if (existingApps.TryGetValue(app.Id, out var existing) &&
+                    JsonSerializer.Serialize(existing, JsonOptions) == JsonSerializer.Serialize(app, JsonOptions))
+                    continue;
+
+                existingApps[app.Id] = app with { Revision = Guid.NewGuid() };
             }
 
             foreach (var ds in imported.DataStores)
@@ -329,8 +348,23 @@ public class ConfigService : IConfigService
                 PasswordGeneratorConfig: current.PasswordGeneratorConfig,
                 AzureIntegrationManager: current.AzureIntegrationManager,
                 License: current.License
-            );
-        }, ct);
+            )
+            {
+                IntegrationReviews = current.IntegrationReviews,
+                RedisIntegrations = current.RedisIntegrations,
+                PostgreSqlIntegrations = current.PostgreSqlIntegrations,
+                MongoDbIntegrations = current.MongoDbIntegrations,
+                KeycloakIntegrations = current.KeycloakIntegrations,
+                ServiceBusIntegrations = current.ServiceBusIntegrations,
+                CosmosDbIntegrations = current.CosmosDbIntegrations,
+                RabbitMqIntegrations = current.RabbitMqIntegrations
+            };
+        }
+
+        if (_store is IBackupCapableFuseStore persistent)
+            await persistent.UpdateWithBackupAsync(Merge, ct);
+        else
+            await _store.UpdateAsync(Merge, ct);
 
         await _auditService.LogAsync(AuditHelper.CreateLog(
             AuditAction.ConfigImported,
@@ -366,6 +400,61 @@ public class ConfigService : IConfigService
         }, ct);
     }
 
+    private static void ValidateImport(ConfigSnapshot config)
+    {
+        // A merge replaces a whole record by ID. Validate the input before
+        // building dictionaries, which would otherwise hide repeated IDs.
+        static void CheckRows<T>(IReadOnlyList<T>? rows, string path, Func<T, Guid> key) where T : class
+        {
+            if (rows is null)
+                throw new InvalidOperationException($"Missing {path}. Provide a list, using [] for an empty list.");
+
+            var seen = new HashSet<Guid>();
+            foreach (var row in rows)
+            {
+                var id = row is null ? Guid.Empty : key(row);
+                if (id == Guid.Empty)
+                    throw new InvalidOperationException($"A record in {path} is missing its ID.");
+                if (!seen.Add(id))
+                    throw new InvalidOperationException($"Duplicate ID {id} in {path}. Include each record only once.");
+            }
+        }
+
+        CheckRows(config.Applications, "applications", app => app.Id);
+        CheckRows(config.DataStores, "dataStores", store => store.Id);
+        CheckRows(config.Platforms, "platforms", platform => platform.Id);
+        CheckRows(config.ExternalResources, "externalResources", resource => resource.Id);
+        CheckRows(config.Accounts, "accounts", account => account.Id);
+        CheckRows(config.Identities, "identities", identity => identity.Id);
+        CheckRows(config.Tags, "tags", tag => tag.Id);
+        CheckRows(config.Environments, "environments", env => env.Id);
+        CheckRows(config.KumaIntegrations, "kumaIntegrations", integration => integration.Id);
+
+        foreach (var app in config.Applications)
+        {
+            CheckRows(app.Instances, $"application {app.Id} instances", instance => instance.Id);
+            CheckRows(app.Pipelines, $"application {app.Id} pipelines", pipeline => pipeline.Id);
+            foreach (var instance in app.Instances)
+                CheckRows(instance.Dependencies, $"instance {instance.Id} dependencies", dependency => dependency.Id);
+        }
+        foreach (var account in config.Accounts)
+            CheckRows(account.Grants, $"account {account.Id} grants", grant => grant.Id);
+        foreach (var identity in config.Identities)
+            CheckRows(identity.Assignments, $"identity {identity.Id} assignments", assignment => assignment.Id);
+        foreach (var integration in config.KumaIntegrations)
+            if (integration.EnvironmentIds is null)
+                throw new InvalidOperationException($"Missing environmentIds for Kuma integration {integration.Id}.");
+        foreach (var platform in config.Platforms)
+        {
+            if (platform.IpAddresses is null)
+                throw new InvalidOperationException($"Missing ipAddresses for platform {platform.Id}.");
+            if (platform.Nodes is null) continue;
+            CheckRows(platform.Nodes, $"platform {platform.Id} nodes", node => node.Id);
+            if (platform.Nodes.Any(node => node.IpAddresses is null))
+                throw new InvalidOperationException($"Missing node ipAddresses for platform {platform.Id}.");
+        }
+    }
+
     public class ConfigSnapshot
     {
         public List<Models.Application> Applications { get; set; } = new();
@@ -377,6 +466,69 @@ public class ConfigService : IConfigService
         public List<Models.Tag> Tags { get; set; } = new();
         public List<EnvironmentInfo> Environments { get; set; } = new();
         public List<Models.KumaIntegration> KumaIntegrations { get; set; } = new();
+    }
+
+    private sealed class UriConverter : IYamlTypeConverter
+    {
+        public bool Accepts(Type type) => type == typeof(Uri);
+
+        public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
+        {
+            if (parser.TryConsume<Scalar>(out var scalar))
+            {
+                if (scalar.Style == ScalarStyle.Plain && scalar.Value is "" or "~" or "null")
+                    return null;
+                return new Uri(scalar.Value, UriKind.RelativeOrAbsolute);
+            }
+
+            // Older exports serialized the entire System.Uri. YamlDotNet sometimes
+            // aliased both string representations back to the enclosing mapping.
+            // Ignore those self-references and read the original escaped components.
+            parser.Consume<MappingStart>();
+            var fields = new Dictionary<string, string>();
+            while (!parser.TryConsume<MappingEnd>(out _))
+            {
+                var key = parser.Consume<Scalar>().Value;
+                if (parser.TryConsume<Scalar>(out var field))
+                    fields[key] = field.Value;
+                else
+                    parser.SkipThisAndNestedEvents();
+            }
+
+            var original = fields.GetValueOrDefault("originalString") ?? fields.GetValueOrDefault("absoluteUri");
+            if (!string.IsNullOrWhiteSpace(original))
+                return new Uri(original, UriKind.RelativeOrAbsolute);
+
+            if (fields.TryGetValue("scheme", out var scheme) &&
+                fields.TryGetValue("authority", out var authority) &&
+                fields.TryGetValue("pathAndQuery", out var pathAndQuery))
+            {
+                var user = fields.GetValueOrDefault("userInfo");
+                var prefix = string.IsNullOrEmpty(user) ? "" : $"{user}@";
+                var fragment = fields.GetValueOrDefault("fragment");
+                return new Uri($"{scheme}://{prefix}{authority}{pathAndQuery}{fragment}", UriKind.Absolute);
+            }
+
+            throw new YamlException("Expected a URI string or an exported URI with complete URL components.");
+        }
+
+        public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer) =>
+            serializer(((Uri)value!).OriginalString);
+    }
+
+    // YamlDotNet selects the sequence deserializer before asking the object
+    // factory to create a value. Resolve the writable type at that earlier step.
+    private sealed class ReadOnlyListResolver : INodeTypeResolver
+    {
+        public bool Resolve(NodeEvent? nodeEvent, ref Type currentType)
+        {
+            if (nodeEvent is not SequenceStart || !currentType.IsGenericType ||
+                currentType.GetGenericTypeDefinition() != typeof(IReadOnlyList<>))
+                return false;
+
+            currentType = typeof(List<>).MakeGenericType(currentType.GetGenericArguments());
+            return true;
+        }
     }
 
     internal class RecordFriendlyObjectFactory : YamlDotNet.Serialization.ObjectFactories.DefaultObjectFactory
@@ -391,7 +543,10 @@ public class ConfigService : IConfigService
                 {
                     var ctor = constructors.OrderBy(c => c.GetParameters().Length).First();
                     var parameters = ctor.GetParameters();
-                    var args = parameters.Select(p => GetDefaultValue(p.ParameterType)).ToArray();
+                    var nullability = new NullabilityInfoContext();
+                    var args = parameters.Select(p => p.HasDefaultValue ? p.DefaultValue :
+                        nullability.Create(p).ReadState == NullabilityState.Nullable ? null :
+                        GetDefaultValue(p.ParameterType)).ToArray();
                     
                     try
                     {
@@ -423,11 +578,8 @@ public class ConfigService : IConfigService
             {
                 return Activator.CreateInstance(type);
             }
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
-            {
-                var listType = typeof(List<>).MakeGenericType(type.GetGenericArguments());
-                return Activator.CreateInstance(listType);
-            }
+            // Only an explicit YAML sequence should yield a list. Keep missing
+            // child records distinguishable from a deliberate empty sequence.
             return null;
         }
     }
