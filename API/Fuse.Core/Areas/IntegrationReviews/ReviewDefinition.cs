@@ -1,3 +1,9 @@
+using Fuse.Core.Areas.Account;
+using Fuse.Core.Areas.Application;
+using Fuse.Core.Areas.Environment;
+using Fuse.Core.Areas.Identity;
+using Fuse.Core.Areas.Position;
+using Fuse.Core.Areas.Responsibility;
 using Fuse.Core.Helpers;
 using Fuse.Core.Models;
 
@@ -11,7 +17,17 @@ public sealed record ReviewDefinition(Guid Id, Guid Revision, string Name, Revie
 public sealed record ReviewSource(string Provider, Guid Id, string Name, Guid? TargetId, DateTime UpdatedAt);
 public sealed record ReviewApplication(Guid ApplicationId, Guid InstanceId, string Name, string? Environment, string? Owner, IReadOnlyList<string>? Responsibilities = null);
 public sealed record ReviewCatalog(string Provider, IReadOnlyList<ReviewCheck> Checks, IReadOnlyList<ReviewSource> Sources);
-public sealed record ReviewView(ReviewDefinition Review, IReadOnlyList<ReviewApplication> Applications);
+public sealed record ReviewView(ReviewDefinition Review, IReadOnlyList<ReviewApplication> Applications)
+{
+    public static bool CanRead(ReviewInput input, Func<string, bool> can) =>
+        can(IntegrationReviewPermissions.ReadKey) && can(input.Provider + "integrations:read")
+        && (!input.AccountId.HasValue || can(AccountPermissions.ReadKey))
+        && (input.Fields?.ContainsKey("identityId") != true || can(IdentityPermissions.ReadKey));
+
+    public static IReadOnlyList<ReviewApplication> VisibleApplications(Snapshot snapshot, ReviewDefinition review, Func<string, bool> can) =>
+        can(ApplicationPermissions.ReadKey) ? ReviewSources.Applications(snapshot, review, can(EnvironmentPermissions.ReadKey),
+            can(ResponsibilityPermissions.ReadKey) && can(PositionPermissions.ReadKey)) : [];
+}
 
 public static class ReviewSources
 {
@@ -84,14 +100,16 @@ public static class ReviewSources
         All(snapshot).FirstOrDefault(x => x.Id == input.IntegrationId && x.Provider == input.Provider);
 
     public static IReadOnlyList<ReviewApplication> Applications(Snapshot s, ReviewDefinition review,
-        bool includeEnvironment = false, bool includeResponsibilities = false)
+        bool includeEnvironment = false, bool includeResponsibilities = false, Guid? applicationId = null, Guid? instanceId = null)
     {
         var target = Find(s, review.Input)?.TargetId;
         var account = s.Accounts.FirstOrDefault(x => x.Id == review.Input.AccountId);
         var identity = Guid.TryParse(review.Input.Fields.GetValueOrDefault("identityId"), out var identityId)
             ? s.Identities.FirstOrDefault(i => i.Id == identityId) : null;
         return (from app in s.Applications
+                where applicationId is null || app.Id == applicationId
                 from instance in app.Instances
+                where instanceId is null || instance.Id == instanceId
                 where review.ApplicationInstanceIds.Contains(instance.Id)
                     || (account?.TargetKind == TargetKind.Application && (account.TargetId == app.Id || account.TargetId == instance.Id))
                     || identity?.OwnerInstanceId == instance.Id
