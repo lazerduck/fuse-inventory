@@ -78,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref, shallowRef } from 'vue'
 import type { SqlPermissionEvidence, SqlPrivilegeCoverage } from 'api/client'
 
@@ -161,11 +162,10 @@ function scopeName(item: SqlPermissionEvidence, db?: string) {
   return [item.schema, item.objectName, item.columnName].filter(Boolean).join('.') || db || 'Unknown'
 }
 const filtered = computed(() => {
-  const needle = search.value?.trim().toLowerCase()
+  const terms = searchTerms(search.value)
   const evidence = selected.value?.evidence ?? []
-  if (!needle) return evidence
-  return evidence.filter(e => [scopeName(e, selected.value?.database), e.scope, e.permission, e.state, stateLabel(e.state),
-    e.grantee, e.grantor, e.inherited ? 'inherited' : 'direct'].some(value => value?.toLowerCase().includes(needle)))
+  return evidence.filter(e => matchesSearch(terms, [scopeName(e, selected.value?.database), e.scope, e.permission, e.state, stateLabel(e.state),
+    e.grantee, e.grantor, e.inherited ? 'inherited' : 'direct']))
 })
 </script>
 

@@ -8,7 +8,7 @@ test('application ownership assignment can be created, updated and deleted', asy
   expect((await adminApi.post('/api/position', { data: { name: `Owner-${suffix}` } })).ok()).toBeTruthy();
   expect((await adminApi.post('/api/responsibilityType', { data: { name: `Maintainer-${suffix}` } })).ok()).toBeTruthy();
   await page.goto(`/applications/${app.id}`);
-  await page.getByRole('tab', { name: 'Ownership', exact: true }).click();
+  await page.getByRole('tab', { name: 'Responsibilities', exact: true }).click();
   await page.getByRole('button', { name: 'Add Assignment', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Position*', { exact: true }).click();
@@ -24,7 +24,7 @@ test('application ownership assignment can be created, updated and deleted', asy
   await dialog.getByRole('button', { name: 'Save and close', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.reload();
-  await page.getByRole('tab', { name: 'Ownership', exact: true }).click();
+  await page.getByRole('tab', { name: 'Responsibilities', exact: true }).click();
   await expect(row).toContainText('Ownership regression');
   await row.getByRole('button', { name: /^Delete / }).click();
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();

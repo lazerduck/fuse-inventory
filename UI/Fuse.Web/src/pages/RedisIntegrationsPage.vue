@@ -8,8 +8,8 @@
     <q-banner v-if="integrationError" dense class="bg-red-1 text-negative q-mb-md">{{ integrationError }}</q-banner>
     <q-card v-if="canRead" class="content-card">
       <q-table flat bordered :rows="linkedConnections" :columns="columns" row-key="id" :loading="query.isLoading.value"
-        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)" :filter="pageLink.connectionId ? '' : filter">
-        <template #top-right><q-input v-model="filter" dense outlined placeholder="Search Redis integrations" aria-label="Search Redis integrations" /></template>
+        :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)" :filter-method="filterInventory" :filter="pageLink.connectionId ? '' : filter">
+        <template #top-right><InventorySearch v-model="filter" label="Search Redis integrations" placeholder="Search Redis integrations" v-if="!pageLink.connectionId" /></template>
         <template #body-cell-dataStore="props"><q-td :props="props">{{ dataStoreLookup[props.row.dataStoreId] || props.row.dataStoreId }}</q-td></template>
         <template #body-cell-test="props"><q-td :props="props">
           <q-badge v-if="probeResults[props.row.id]" :color="redisStatusColor(probeResults[props.row.id]?.status)"
@@ -29,7 +29,12 @@
           <q-btn flat dense round color="negative" icon="delete" aria-label="Delete Redis integration"
             :disable="!canDelete" @click="confirmDelete(props.row)"><q-tooltip>Delete integration</q-tooltip></q-btn>
         </q-td></template>
-        <template #no-data><div class="q-pa-md text-grey-7">No Redis integrations configured. Add an integration for an existing Redis data store.</div></template>
+        <template #no-data>
+          <InventoryEmpty noun="Redis integrations" :query="pageLink.connectionId ? '' : filter" :loading="query.isLoading.value" :failed="!!integrationError"
+            @clear="filter = ''">
+            No Redis integrations configured. Add an integration for an existing Redis data store.
+          </InventoryEmpty>
+        </template>
       </q-table>
     </q-card>
     <q-dialog v-model="formOpen" persistent>
@@ -43,6 +48,9 @@
 </template>
 
 <script setup lang="ts">
+import { filterInventory } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import IntegrationPasswordButton from '../components/integrations/IntegrationPasswordButton.vue'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
@@ -82,10 +90,10 @@ const filter = ref('')
 usePersistedTableState({ filter, pagination, filterStorageKey: 'RedisIntegrationsPage_filter', pageStorageKey: 'RedisIntegrationsPage_page' })
 const columns: QTableColumn<RedisIntegrationResponse>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
-  { name: 'dataStore', label: 'Data Store', field: 'dataStoreId', align: 'left' },
+  { name: 'dataStore', label: 'Data Store', field: row => dataStoreLookup.value[row.dataStoreId ?? ''], align: 'left' },
   { name: 'endpoint', label: 'Endpoint', field: 'endpoint', align: 'left' },
   { name: 'username', label: 'Redis username', field: 'username', align: 'left' },
-  { name: 'test', label: 'Connection check', field: 'id', align: 'left' },
+  { name: 'test', label: 'Connection check', field: row => row.id && probeResults[row.id] ? redisStatusLabel(probeResults[row.id]?.status) : 'Not checked this session', align: 'left' },
   { name: 'actions', label: '', field: 'id', align: 'right' },
 ]
 const selected = ref<RedisIntegrationResponse | null>(null)

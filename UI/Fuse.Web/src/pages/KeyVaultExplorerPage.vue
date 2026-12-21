@@ -44,17 +44,7 @@
 
     <q-card v-if="fuseStore.canRead && hasCheckCapability && !isAppConfigurationProvider" class="content-card">
       <q-card-section>
-        <q-input
-          v-model="searchQuery"
-          dense
-          outlined
-          placeholder="Search secrets by name…"
-          clearable
-        >
-          <template #prepend>
-            <q-icon name="search" />
-          </template>
-        </q-input>
+        <InventorySearch v-model="searchQuery" label="Search secrets by name" placeholder="Search secrets by name…" />
       </q-card-section>
 
       <q-table
@@ -120,10 +110,8 @@
         </template>
 
         <template #no-data>
-          <div class="q-pa-md text-grey-7">
-            <span v-if="searchQuery">No secrets match "{{ searchQuery }}".</span>
-            <span v-else>No secrets found in this vault.</span>
-          </div>
+          <InventoryEmpty noun="secrets" :query="searchQuery" :loading="isLoading" :failed="!!secretsError"
+            @clear="searchQuery = ''">No secrets found in this vault.</InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -263,6 +251,9 @@
 </template>
 
 <script setup lang="ts">
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import SecretReferenceButton from "../components/secretProvider/SecretReferenceButton.vue"
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
@@ -321,9 +312,9 @@ const searchQuery = ref('')
 
 const filteredSecrets = computed(() => {
   const all = secrets.value ?? []
-  const query = searchQuery.value.trim().toLowerCase()
-  if (!query) return all
-  return all.filter(s => s.name?.toLowerCase().includes(query))
+  const terms = searchTerms(searchQuery.value)
+  if (!terms.length) return all
+  return all.filter(s => matchesSearch(terms, [s.name]))
 })
 
 const pagination = reactive({ rowsPerPage: 15, page: 1 })

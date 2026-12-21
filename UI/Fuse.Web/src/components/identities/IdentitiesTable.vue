@@ -1,37 +1,19 @@
 <template>
   <q-card class="content-card">
-    <q-table
-      flat
-      bordered
-      :rows="rows"
-      :columns="columns"
-      row-key="id"
-      :loading="loading"
-      :pagination="pagination"
-      @update:pagination="Object.assign(pagination, $event)"
-      :filter="filter"
+    <InventoryTable
+      noun="identities" :selectable="false" :row-label="row => row.name ?? ''"
+      v-model:filter="filter" :page-size="pagination.rowsPerPage"
+      :rows="rows" :columns="columns" :loading="loading"
+      :pagination="pagination" @update:pagination="Object.assign(pagination, $event)"
     >
-      <template #top-right>
-        <q-input
-          v-model="filter"
-          dense
-          outlined
-          debounce="300"
-          placeholder="Search..."
-        >
-          <template #append>
-            <q-icon name="search" />
-          </template>
-        </q-input>
-      </template>
       <template #body-cell-kind="props">
         <q-td :props="props">
           <q-badge :label="formatIdentityKind(props.row.kind)" outline color="primary" />
         </q-td>
       </template>
       <template #body-cell-ownerInstance="props">
-        <q-td :props="props">
-          {{ ownerInstanceResolver(props.row) }}
+        <q-td :props="props" data-label="Owner">
+          {{ props.value }}
         </q-td>
       </template>
       <template #body-cell-tags="props">
@@ -40,11 +22,11 @@
             <TagChip
               v-for="tagId in props.row.tagIds"
               :key="tagId"
-              :label="tagInfoLookup[tagId]?.name ?? tagId"
+              :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
               :color="tagInfoLookup[tagId]?.color"
             />
           </div>
-          <span v-else class="text-grey">—</span>
+          <span v-else class="no-value fuse-text-muted">—</span>
         </q-td>
       </template>
       <template #body-cell-assignments="props">
@@ -54,16 +36,11 @@
       </template>
       <template #body-cell-actions="cellProps">
         <q-td :props="cellProps" class="text-right">
-          <q-btn aria-label="Edit identity"
-            flat 
-            dense 
-            round 
-            icon="edit" 
-            color="primary" 
-            :disable="!props.canModify"
+          <q-btn :aria-label="(canEdit ? 'Edit identity ' : 'View identity ') + cellProps.row.name"
+            flat dense no-caps :label="canEdit ? 'Edit' : 'View'" color="primary"
             @click="emit('edit', cellProps.row)" 
           />
-          <q-btn aria-label="Delete identity"
+          <q-btn :aria-label="'Delete identity ' + cellProps.row.name"
             flat
             dense
             round
@@ -76,13 +53,19 @@
         </q-td>
       </template>
       <template #no-data>
-        <div class="q-pa-md text-grey-7">No identities configured.</div>
+        <InventoryEmpty noun="identities" :query="filter" :loading="loading" :failed="!!failed"
+          @clear="filter = ''">
+          No identities configured.
+        </InventoryEmpty>
       </template>
-    </q-table>
+    </InventoryTable>
   </q-card>
 </template>
 
 <script setup lang="ts">
+import { tagNames } from '../../utils/inventorySearch'
+import InventoryTable from '../inventory/InventoryTable.vue'
+import InventoryEmpty from '../inventory/InventoryEmpty.vue'
 import { usePersistedTableState } from '../../composables/usePersistedTableState'
 import { computed, reactive, ref } from 'vue'
 import type { QTableColumn } from 'quasar'
@@ -93,10 +76,11 @@ import TagChip from '../tags/TagChip.vue'
 interface Props {
   identities: Identity[]
   loading: boolean
+  failed?: boolean
   pagination: { rowsPerPage: number }
   tagInfoLookup: Record<string, TagInfo>
   ownerInstanceResolver: (identity: Identity) => string
-  canModify: boolean
+  canEdit: boolean
   canDelete: boolean
 }
 
@@ -110,10 +94,10 @@ const rows = computed(() => props.identities ?? [])
 
 const columns: QTableColumn<Identity>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
-  { name: 'kind', label: 'Kind', field: 'kind', align: 'left' },
-  { name: 'ownerInstance', label: 'Owner Instance', field: 'ownerInstanceId', align: 'left' },
-  { name: 'assignments', label: 'Assignments', field: 'assignments', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'kind', label: 'Kind', field: row => formatIdentityKind(row.kind), align: 'left' },
+  { name: 'ownerInstance', label: 'Owner Instance', field: row => props.ownerInstanceResolver(row), align: 'left' },
+  { name: 'assignments', label: 'Assignments', field: row => (row.assignments?.length ?? 0) + ' assignments', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, props.tagInfoLookup), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

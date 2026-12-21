@@ -128,13 +128,20 @@
               Nothing was saved. Resolve the issues below and review again.
               <q-btn v-if="grantsOnly" flat dense no-caps color="primary" label="Refresh accounts" @click="refreshSelection" />
             </div>
-            <BulkAccountReview :rows="review" :saved="saved" :grants-only="grantsOnly" :cloning="mode === 'clone'" :skip-duplicates="skipDuplicates"
+            <BulkAccountReview ref="reviewList" :rows="review" :saved="saved" :grants-only="grantsOnly" :cloning="mode === 'clone'" :skip-duplicates="skipDuplicates"
               :tags="tagLookup" :providers="providers" :omitted="omitted" @restore="omitted.delete($event)" @edit="edit" />
           </div>
         </template>
       </div>
 
       <footer class="batch-footer">
+        <div v-if="reviewList && reviewList.visibleCount < review.length" class="review-scope" role="status">
+          Showing {{ reviewList.visibleCount }} of {{ review.length }}.
+          <template v-if="enabled && !saved && changes.length">
+            {{ changes.length > 1 ? 'All ' : '' }}{{ countLabel(changes.length, 'account') }} will be {{ grantsOnly ? 'updated' : 'created' }}.
+          </template>
+          <q-btn flat dense no-caps color="primary" label="Show all" @click="reviewList.showAll()" />
+        </div>
         <div class="inventory-note">
           <q-icon name="info_outline" size="17px" />
           <span>Only Fuse inventory is updated. Live access stays the same.</span>
@@ -170,9 +177,10 @@ const props = defineProps<{
   source?: Account
   unsavedSource?: boolean
   accounts?: Account[]
+  initialAccounts?: Account[]
   canSubmit: boolean
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; saved: [] }>()
 const grantsOnly = props.mode === 'grants'
 const title = { create: 'Create multiple accounts', clone: 'Clone account', grants: 'Add grants' }[props.mode]
 const steps = grantsOnly ? ['Accounts', 'Grants', 'Review'] : [props.source ? 'Environments' : 'Accounts', 'Review']
@@ -194,6 +202,8 @@ const {
   busy, error, saved, review, duplicates, skipDuplicates, blocked, changes, ready, preview, confirm, omitted, refreshAccounts
 } = useBulkAccounts(() => props.canSubmit, props.source)
 
+if (selected.value.length) step.value = 1
+const reviewList = ref<InstanceType<typeof BulkAccountReview>>()
 const selectedNames = computed(() => {
   const accounts = accountsOnTarget.value.filter(a => selected.value.includes(a.id!))
   return accounts.slice(0, 4).map(accountLabel).join(', ') + (accounts.length > 4 ? ' and ' + (accounts.length - 4) + ' more' : '')
@@ -292,7 +302,10 @@ async function next() {
     step.value++
   } else if (step.value === last && !editing.value) {
     await confirm()
-    if (saved.value) draft.markClean()
+    if (saved.value) {
+      draft.markClean()
+      if (grantsOnly) emit('saved')
+    }
   } else {
     const rows = buildRows()
     if (editing.value) {
@@ -321,6 +334,7 @@ async function next() {
   border-radius: 16px;
   color: var(--fuse-text);
 }
+.review-scope { flex-basis: 100%; font-weight: 500; }
 .batch-header, .batch-footer { flex-shrink: 0; }
 .batch-header { padding: 20px 26px 16px; border-bottom: 1px solid var(--fuse-panel-border); }
 h2, h3 { margin: 0; font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; }
@@ -353,7 +367,7 @@ p { margin: 5px 0 0; color: var(--fuse-text-muted); }
 .duplicates { background: var(--fuse-status-drift-bg); }
 .reuse-secret { margin-left: -10px; }
 .duplicates .q-checkbox { margin: -8px 0 0 -10px; font-weight: 500; }
-.batch-footer { justify-content: space-between; gap: 20px; padding: 16px 26px; border-top: 1px solid var(--fuse-panel-border); }
+.batch-footer { justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; padding: 16px 26px; border-top: 1px solid var(--fuse-panel-border); }
 .inventory-note { color: var(--fuse-text-muted); align-items: flex-start; gap: 8px; max-width: 320px; font-size: 12px; line-height: 1.5; }
 .controls, .review-heading { gap: 8px; }
 .controls { flex-shrink: 0; }

@@ -20,12 +20,17 @@
       </template>
     </q-banner>
     <q-form ref="formRef" @submit.prevent="handleSubmit(false)">
+      <DocumentationFields :values="form" v-if="missingFields?.length" :fields="missingFields" />
       <q-card-section>
         <div class="form-grid">
-          <q-input :readonly="disabled" v-model="form.name" label="Name" dense outlined />
-          <q-input :readonly="disabled" v-model="form.version" label="Version" dense outlined />
-          <q-input :readonly="disabled" v-model="form.owner" label="Owner" dense outlined />
-          <q-input :readonly="disabled" v-model="form.framework" label="Framework" dense outlined />
+          <q-input :readonly="disabled" v-model="form.name" label="Name" dense outlined
+            aria-required="true" lazy-rules hide-bottom-space :rules="[value => !!value?.trim() || 'Enter an application name']">
+            <template #append><span class="text-caption fuse-text-muted">Required</span></template>
+          </q-input>
+          <q-input :readonly="disabled" v-model="form.version" data-doc-field="version" label="Version" dense outlined />
+          <q-input :readonly="disabled" v-model="form.owner" data-doc-field="owner" label="Owner" dense outlined
+            hint="Used in documentation checks" />
+          <q-input :readonly="disabled" v-model="form.framework" data-doc-field="framework" label="Framework" dense outlined />
           <q-input :readonly="disabled" v-model="form.repositoryUri" label="Repository URI" dense outlined />
           <q-select
             :readonly="disabled"
@@ -55,7 +60,7 @@
           <TagSelect :readonly="disabled" v-model="form.tagIds" />
           <q-input
             :readonly="disabled"
-            v-model="form.description"
+            v-model="form.description" data-doc-field="description"
             type="textarea"
             label="Description"
             dense
@@ -80,7 +85,8 @@
         <q-btn flat label="Cancel" @click="cancelEdit" />
         <q-btn v-if="showDelete" flat label="Delete Application" color="negative" class="q-mr-auto" @click="emit('delete')" />
         <SaveStatus :dirty="draft.isDirty.value" :saving="loading" :saved="draft.hasSaved.value" />
-        <q-btn outline color="primary" label="Save and close" :loading="loading" :disable="disabled || conflict" @click="saveAndClose" />
+        <q-btn outline color="primary" label="Save and close" :loading="loading" :disable="disabled || conflict" @click="saveAndClose()" />
+        <q-btn v-if="hasNext" outline color="primary" label="Save and next" :loading="loading" :disable="disabled || conflict" @click="saveAndClose('next')" />
         <q-btn color="primary" type="submit" label="Save" :loading="loading" :disable="disabled || conflict" aria-keyshortcuts="Control+s Meta+s" title="Save (Ctrl/Cmd+S)" />
       </q-card-actions>
     </q-form>
@@ -88,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import DocumentationFields from './DocumentationFields.vue'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import { useSaveShortcut } from '../../composables/useSaveShortcut'
 import SaveStatus from '../shared/SaveStatus.vue'
@@ -115,10 +122,12 @@ interface Props {
   loading?: boolean
   showDelete?: boolean
   disabled?: boolean
+  missingFields?: string[]
+  hasNext?: boolean
 }
 
 interface Emits {
-  (e: 'submit', value: ApplicationFormModel & { expectedRevision?: string }, close: boolean): void
+  (e: 'submit', value: ApplicationFormModel & { expectedRevision?: string }, close: boolean | 'next'): void
   (e: 'cancel'): void
   (e: 'delete'): void
 }
@@ -204,11 +213,11 @@ watch(() => props.initialValue, () => {
   if (!draft.isDirty.value) useLatest(false)
 })
 
-async function saveAndClose() {
-  if (await formRef.value?.validate()) handleSubmit(true)
+async function saveAndClose(close: true | 'next' = true) {
+  if (await formRef.value?.validate()) handleSubmit(close)
 }
 
-function handleSubmit(close = false) {
+function handleSubmit(close: boolean | 'next' = false) {
   if (props.loading || props.disabled || conflict.value) return
   draft.captureSave()
   emit('submit', { ...form, expectedRevision: baseline.value?.revision }, close)

@@ -22,43 +22,33 @@
       {{ platformError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.PlatformsRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.PlatformsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view platforms. Please log in with appropriate credentials.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.PlatformsRead)" class="content-card">
-      <q-table
-        flat
-        bordered
+      <InventoryTable
+        :target="InventoryEditTarget.Platform"
+        :selectable="canEdit && fuseStore.hasPermission(Permission.TagsRead)"
+        v-model:filter="filter" :page-size="pagination.rowsPerPage"
+        noun="platforms"
+        :row-label="row => row.displayName ?? 'Platform'"
         :rows="platforms"
         :columns="columns"
-        row-key="id"
-        :loading="isLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
       >
-        <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </template>
-        <template #body-cell-environment="props">
+        <template #body-cell-name="props">
           <q-td :props="props">
-            {{ environmentLookup[props.row.environmentId ?? ''] ?? '—' }}
+            <div>{{ props.row.displayName }}</div>
+            <div v-if="props.row.dnsName" class="text-weight-regular fuse-text-muted">{{ props.row.dnsName }}</div>
           </q-td>
         </template>
         <template #body-cell-kind="props">
           <q-td :props="props">
-            {{ props.row.kind ?? '—' }}
+            {{ [props.row.kind, props.row.os].filter(Boolean).join(' · ') || '—' }}
           </q-td>
         </template>
         <template #body-cell-agent="props">
@@ -66,7 +56,7 @@
             <q-btn v-if="hasAgentTargets(props.row)" flat dense no-caps color="primary"
               icon="sensors" :label="props.row.kind === PlatformKind.Cluster ? 'Node agents' : 'Agent'"
               :aria-label="`View agent reporting for ${props.row.displayName}`" @click="openAgent(props.row)" />
-            <span v-else>—</span>
+            <span v-else class="no-value">—</span>
           </q-td>
         </template>
         <template #body-cell-tags="props">
@@ -75,25 +65,21 @@
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
-            <span v-else class="text-grey">—</span>
+            <span v-else class="no-value fuse-text-muted">—</span>
           </q-td>
         </template>
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn aria-label="Edit platform"
-              flat 
-              dense 
-              round 
-              icon="edit" 
-              color="primary" 
+            <q-btn :aria-label="(canEdit ? 'Edit platform ' : 'View platform ') + props.row.displayName"
+              flat dense no-caps :label="canEdit ? 'Edit' : 'View'" color="primary"
               :disable="!fuseStore.hasPermission(Permission.PlatformsRead)"
               @click="openEditDialog(props.row)" 
             />
-            <q-btn aria-label="Delete platform"
+            <q-btn :aria-label="'Delete platform ' + props.row.displayName"
               flat
               dense
               round
@@ -106,9 +92,12 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No platforms recorded.</div>
+          <InventoryEmpty noun="platforms" :query="filter" :loading="listLoading" :failed="!!platformError"
+            @clear="filter = ''">
+            No platforms recorded.
+          </InventoryEmpty>
         </template>
-      </q-table>
+      </InventoryTable>
     </q-card>
 
     <q-dialog v-model="isDialogOpen" persistent>
@@ -133,15 +122,18 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { tagNames } from '../utils/inventorySearch'
+import InventoryTable from '../components/inventory/InventoryTable.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { computed, reactive, ref } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import type { QTableColumn } from 'quasar'
-import { Platform, CreatePlatform, UpdatePlatform, PlatformNodeInput, PlatformKind } from 'api/client'
+import { InventoryEditTarget, Platform, CreatePlatform, UpdatePlatform, PlatformNodeInput, PlatformKind } from 'api/client'
 import { Permission } from 'permissions'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
-import { useEnvironments } from '../composables/useEnvironments'
 import { useTags } from '../composables/useTags'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { getErrorMessage } from '../utils/error'
@@ -152,8 +144,8 @@ import TagChip from '../components/tags/TagChip.vue'
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
-const environmentsStore = useEnvironments()
-const tagsStore = useTags()
+const canEdit = computed(() => fuseStore.hasPermission(Permission.PlatformsUpdate))
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
 
 // sessionStorage persistence for filter and pagination state
 const STORAGE_KEY_FILTER = 'PlatformsPage_filter'
@@ -172,24 +164,24 @@ usePersistedTableState({
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['platforms'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.PlatformsRead)),
   queryFn: () => client.platformAll()
 })
 
 const platforms = computed(() => data.value ?? [])
 const platformError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
-const environmentLookup = environmentsStore.lookup
+const lookups = [tagsStore]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const columns: QTableColumn<Platform>[] = [
-  { name: 'name', label: 'Name', field: 'displayName', align: 'left', sortable: true },
-  { name: 'dnsName', label: 'DNS Name', field: 'dnsName', align: 'left' },
-  { name: 'os', label: 'Operating System', field: 'os', align: 'left' },
-  { name: 'kind', label: 'Kind', field: 'kind', align: 'left' },
+  { name: 'name', label: 'Name / DNS', field: row => [row.displayName, row.dnsName].join(' '), align: 'left', sortable: true },
+  { name: 'kind', label: 'Kind / OS', field: row => [row.kind, row.os].join(' '), align: 'left' },
   { name: 'ipAddresses', label: 'IPs', field: row => row.ipAddresses?.join(', ') ?? '', align: 'left' },
   { name: 'nodes', label: 'Nodes', field: row => row.nodes?.length ?? 0, align: 'left', sortable: true },
-  { name: 'agent', label: 'Reporting', field: 'id', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'agent', label: 'Reporting', field: row => hasAgentTargets(row) ? (row.kind === PlatformKind.Cluster ? 'Node agents' : 'Agent') : '', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

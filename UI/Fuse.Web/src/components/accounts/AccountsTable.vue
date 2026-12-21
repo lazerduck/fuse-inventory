@@ -1,29 +1,17 @@
 <template>
   <q-card class="content-card">
-    <q-table
-      flat
-      bordered
+    <InventoryTable
+      v-model:selected="selected"
+      :selectable="!!canAddGrants"
+      v-model:filter="filter" :page-size="pagination.rowsPerPage"
+      noun="accounts"
+      :row-label="rowLabel"
       :rows="rows"
       :columns="columns"
-      row-key="id"
       :loading="loading"
       :pagination="pagination"
       @update:pagination="Object.assign(pagination, $event)"
-      :filter="filter"
     >
-      <template #top-right>
-        <q-input
-          v-model="filter"
-          dense
-          outlined
-          debounce="300"
-          placeholder="Search..."
-        >
-          <template #append>
-            <q-icon name="search" />
-          </template>
-        </q-input>
-      </template>
       <template #body-cell-userName="props">
         <q-td :props="props">
           <div class="text-weight-medium">{{ props.row.userName || authLabel(props.row.authKind) }}</div>
@@ -33,40 +21,35 @@
         </q-td>
       </template>
       <template #body-cell-target="props">
-        <q-td :props="props" class="account-target">
+        <q-td :props="props" data-label="Target">
           {{ targetResolver(props.row) }}
         </q-td>
       </template>
       <template #body-cell-tags="props">
-        <q-td :props="props" class="account-tags">
+        <q-td :props="props">
           <div v-if="props.row.tagIds?.length" class="tag-list">
             <TagChip
               v-for="tagId in props.row.tagIds"
               :key="tagId"
-              :label="tagInfoLookup[tagId]?.name ?? tagId"
+              :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
               :color="tagInfoLookup[tagId]?.color"
             />
           </div>
-          <span v-else class="text-grey">—</span>
+          <span v-else class="no-value fuse-text-muted">—</span>
         </q-td>
       </template>
       <template #body-cell-grants="props">
-        <q-td :props="props" class="account-grants">
+        <q-td :props="props">
           <q-badge color="secondary" :label="countLabel(props.row.grants?.length ?? 0, 'grant')" />
         </q-td>
       </template>
       <template #body-cell-actions="cellProps">
-        <q-td :props="cellProps" class="text-right account-actions">
-          <q-btn aria-label="Edit account"
-            flat 
-            dense 
-            round 
-            icon="edit" 
-            color="primary" 
-            :disable="!props.canModify"
+        <q-td :props="cellProps" class="text-right">
+          <q-btn :aria-label="(canAddGrants ? 'Edit account ' : 'View account ') + rowLabel(cellProps.row)"
+            flat dense no-caps :label="canAddGrants ? 'Edit' : 'View'" color="primary"
             @click="emit('edit', cellProps.row)" 
           />
-          <q-btn aria-label="Delete account"
+          <q-btn :aria-label="'Delete account ' + rowLabel(cellProps.row)"
             flat
             dense
             round
@@ -79,13 +62,19 @@
         </q-td>
       </template>
       <template #no-data>
-        <div class="q-pa-md text-grey-7">No accounts configured.</div>
+        <InventoryEmpty noun="accounts" :query="filter" :loading="loading" :failed="!!failed"
+          @clear="filter = ''">
+          No accounts configured.
+        </InventoryEmpty>
       </template>
-    </q-table>
+    </InventoryTable>
   </q-card>
 </template>
 
 <script setup lang="ts">
+import { tagNames } from '../../utils/inventorySearch'
+import InventoryTable from '../inventory/InventoryTable.vue'
+import InventoryEmpty from '../inventory/InventoryEmpty.vue'
 import { usePersistedTableState } from '../../composables/usePersistedTableState'
 import { computed, reactive, ref } from 'vue'
 import type { QTableColumn } from 'quasar'
@@ -97,16 +86,21 @@ import TagChip from '../tags/TagChip.vue'
 interface Props {
   accounts: Account[]
   loading: boolean
+  failed?: boolean
   pagination: { rowsPerPage: number }
   tagInfoLookup: Record<string, TagInfo>
   targetResolver: (account: Account) => string
-  canModify: boolean
+  canAddGrants?: boolean
   canDelete: boolean
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<{ (event: 'edit', account: Account): void; (event: 'delete', account: Account): void }>()
 
+const selected = defineModel<Account[]>('selected', { default: () => [] })
+function rowLabel(row: Account) {
+  return [row.userName || authLabel(row.authKind), props.targetResolver(row)].join(' — ')
+}
 const filter = ref('')
 const pagination = reactive({ page: 1, rowsPerPage: props.pagination.rowsPerPage })
 usePersistedTableState({ filter, pagination, filterStorageKey: 'AccountsTable_filter', pageStorageKey: 'AccountsTable_page' })
@@ -115,9 +109,9 @@ const rows = computed(() => props.accounts ?? [])
 const columns: QTableColumn<Account>[] = [
   { name: 'userName', label: 'Username', sortable: true, field: (row) => [row.userName, row.parameters?.authSource].filter(Boolean).join(' / '), align: 'left' },
   { name: 'target', label: 'Target', field: (row) => props.targetResolver(row), align: 'left', sortable: true },
-  { name: 'authKind', label: 'Authentication', field: (row) => authLabel(row.authKind), align: 'left', classes: 'account-auth' },
-  { name: 'grants', label: 'Grants', field: 'grants', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'authKind', label: 'Authentication', field: (row) => authLabel(row.authKind), align: 'left' },
+  { name: 'grants', label: 'Grants', field: row => countLabel(row.grants?.length ?? 0, 'grant'), align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, props.tagInfoLookup), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 </script>
@@ -137,30 +131,4 @@ const columns: QTableColumn<Account>[] = [
   gap: 0.25rem;
 }
 
-@media (max-width: 700px) {
-  :deep(.q-table thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  :deep(.q-table), :deep(.q-table tbody) { display: block; }
-  :deep(.q-table tbody tr) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 8px;
-    height: auto;
-    padding: 14px 16px;
-  }
-  :deep(.q-table tbody tr + tr) { border-top: 1px solid var(--fuse-panel-border); }
-  :deep(.q-table tbody td) {
-    height: auto;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  :deep(.account-actions) { grid-column: 2; grid-row: 1 / 3; align-self: center; }
-  :deep(.account-target) { grid-column: 1; }
-  :deep(.account-auth) { grid-column: 1; color: var(--fuse-text-muted); }
-  :deep(.account-grants) { justify-self: end; }
-  :deep(.account-tags) { grid-column: 1 / -1; }
-  :deep(.account-tags:not(:has(.tag-list))) { display: none; }
-}
 </style>

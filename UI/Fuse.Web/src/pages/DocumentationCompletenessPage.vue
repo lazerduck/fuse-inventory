@@ -3,93 +3,66 @@
     <div class="page-header">
       <div>
         <h1>Documentation Completeness</h1>
-        <p class="subtitle">Everything missing from application and instance documentation in one place.</p>
+        <p class="subtitle">Each row groups the missing fields for one application or deployment. Choose a field to open it.</p>
       </div>
-      <div class="row items-center q-gutter-sm">
-        <q-chip v-if="isFetching" dense icon="sync" color="primary" text-color="white" label="Refreshing..." />
-        <q-btn aria-label="Refresh" flat round dense icon="refresh" :loading="isFetching" @click="refresh" />
-      </div>
+      <q-btn aria-label="Refresh" flat round dense icon="refresh" :loading="isFetching" @click="refresh" />
     </div>
 
-    <q-banner v-if="!fuseStore.hasPermission(Permission.ApplicationsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
+    <q-banner v-if="!canRead" dense class="bg-orange-1 text-orange-9">
       You do not have permission to view documentation completeness. Please log in with appropriate credentials.
     </q-banner>
-
     <template v-else>
-      <q-banner v-if="errorMessage" dense class="bg-red-1 text-negative q-mb-md">
-        {{ errorMessage }}
-      </q-banner>
+      <q-banner v-if="errorMessage" dense class="bg-red-1 text-negative" role="alert">{{ errorMessage }}</q-banner>
 
-      <div class="row q-gutter-sm q-mb-md">
-        <q-chip icon="error" color="negative" text-color="white" :label="`Required: ${requiredCount}`" />
-        <q-chip icon="warning" color="warning" text-color="black" :label="`Recommended: ${recommendedCount}`" />
-        <q-chip icon="fact_check" color="primary" text-color="white" :label="`Total alerts: ${alerts.length}`" />
+      <InventoryLookupNotice :queries="[environments, platforms]" />
+      <div v-if="!isLoading && !errorMessage" class="gap-counts">
+        <span><strong>{{ alerts.length }}</strong> affected {{ alerts.length === 1 ? 'record' : 'records' }}</span>
+        <span>{{ requiredCount + recommendedCount }} missing fields</span>
+        <span><q-icon name="error_outline" color="negative" /> <span>Required: {{ requiredCount }}</span></span>
+        <span><q-icon name="info_outline" color="primary" /> <span>Recommended: {{ recommendedCount }}</span></span>
       </div>
 
       <q-card class="content-card">
-        <q-table
-          flat
-          bordered
-          :rows="alerts"
-          :columns="columns"
-          row-key="id"
-          :loading="isLoading"
-          :pagination="pagination"
-          @update:pagination="Object.assign(pagination, $event)"
-          :filter="filter"
-        >
-          <template #top-right>
-            <q-input
-              v-model="filter"
-              dense
-              outlined
-              debounce="250"
-              placeholder="Search alerts..."
-            >
-              <template #append>
-                <q-icon name="search" />
-              </template>
-            </q-input>
+        <q-table ref="table" flat bordered :rows="alerts" :columns="columns" row-key="id" class="gaps"
+          :loading="isLoading" :pagination="pagination" @update:pagination="Object.assign(pagination, $event)"
+          :rows-per-page-options="[10, 20, 50, 100, 0]" :filter-method="filterInventory" :filter="filter">
+          <template #top>
+            <div class="gap-tools">
+              <span role="status" class="fuse-text-muted">
+                {{ filter.trim() ? 'Showing ' + matches.length + ' of ' + alerts.length + ' records' : 'Applications and deployments' }}
+              </span>
+              <InventorySearch v-model="filter" label="Search documentation gaps" placeholder="Search alerts..." />
+            </div>
           </template>
 
-          <template #body-cell-severity="props">
+          <template #body-cell-record="props">
+            <q-td :props="props" class="record">
+              <div class="text-weight-medium" :title="props.row.instanceId">{{ props.row.deployment || props.row.applicationName }}</div>
+              <template v-if="props.row.instanceId">
+                <router-link class="text-primary"
+                  :to="{ name: 'applicationEdit', params: { id: props.row.applicationId } }">{{ props.row.applicationName }}</router-link>
+                <span v-if="props.row.version" class="fuse-text-muted"> · {{ props.row.version }}</span>
+              </template>
+              <span v-else class="fuse-text-muted">Application</span>
+            </q-td>
+          </template>
+
+          <template #body-cell-fields="props">
             <q-td :props="props">
-              <q-chip
-                dense
-                :icon="props.row.severity === 'required' ? 'error' : 'warning'"
-                :color="props.row.severity === 'required' ? 'negative' : 'warning'"
-                :text-color="props.row.severity === 'required' ? 'white' : 'black'"
-                :label="props.row.severity === 'required' ? 'Required' : 'Recommended'"
-              />
+              <GapFields :group="props.row" @open="open(props.row, $event)" />
             </q-td>
           </template>
 
           <template #body-cell-actions="props">
             <q-td :props="props" class="text-right">
-              <q-btn
-                v-if="props.row.applicationId"
-                flat
-                dense
-                color="primary"
-                label="Open Application"
-                @click="openApplication(props.row)"
-              />
-              <q-btn
-                v-if="props.row.applicationId && props.row.instanceId"
-                flat
-                dense
-                color="secondary"
-                label="Open Instance"
-                class="q-ml-xs"
-                @click="openInstance(props.row)"
-              />
+              <q-btn no-caps dense outline color="primary" :data-gap-id="props.row.id"
+                :label="actionLabel(props.row)" :aria-label="actionName(props.row)" @click="open(props.row)" />
             </q-td>
           </template>
 
           <template #no-data>
-            <div class="q-pa-md text-grey-7">
-              No documentation gaps found.
-            </div>
+            <InventoryEmpty noun="documentation gaps" :query="filter" :loading="isLoading" :failed="!!errorMessage"
+              @clear="filter = ''">No documentation gaps found.</InventoryEmpty>
           </template>
         </q-table>
       </q-card>
@@ -98,177 +71,177 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import type { QTableColumn } from 'quasar'
-import type { ApplicationHealth, ApplicationInstance } from 'api/client'
+import type { QTable, QTableColumn } from 'quasar'
 import { Permission } from 'permissions'
+import GapFields from '../components/applications/GapFields.vue'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useFuseStore } from '../stores/FuseStore'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useEnvironments } from '../composables/useEnvironments'
+import { usePlatforms } from '../composables/usePlatforms'
+import { gapEditor } from '../composables/useGapWorklist'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { getErrorMessage } from '../utils/error'
-import { documentationIssues } from '../utils/documentationIssues'
+import { deploymentLabels, documentationIssues, fieldLabel, issueText, type IssueGroup } from '../utils/documentationIssues'
+import { filterInventory, normalizeSearch, searchTerms } from '../utils/inventorySearch'
 
-interface CompletenessAlertRow {
+interface GapRow extends IssueGroup {
   id: string
-  severity: 'required' | 'recommended'
-  entityType: 'Application' | 'Instance'
-  issue: string
+  applicationId: string
   applicationName: string
-  applicationId?: string
-  instanceLabel?: string
-  instanceId?: string
+  deployment?: string
+  version?: string
 }
 
 const router = useRouter()
 const client = useFuseClient()
 const fuseStore = useFuseStore()
-
-// sessionStorage persistence for filter and pagination state
-const STORAGE_KEY_FILTER = 'DocumentationCompletenessPage_filter'
-const STORAGE_KEY_PAGE = 'DocumentationCompletenessPage_page'
-
+const canRead = computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+const table = ref<QTable>()
+const matches = computed<readonly GapRow[]>(() => table.value?.filteredSortedRows ?? [])
 const pagination = reactive({ rowsPerPage: 20, page: 1 })
 const filter = ref('')
-
 usePersistedTableState({
-  filterStorageKey: STORAGE_KEY_FILTER,
-  pageStorageKey: STORAGE_KEY_PAGE,
-  filter,
-  pagination
+  filterStorageKey: 'DocumentationCompletenessPage_filter', pageStorageKey: 'DocumentationCompletenessPage_page',
+  filter, pagination
 })
-
 
 const applicationsQuery = useQuery({
-  queryKey: ['applications'],
-  queryFn: () => client.applicationAll(),
-  enabled: computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+  queryKey: ['applications'], queryFn: () => client.applicationAll(), enabled: canRead
 })
-
-const environmentsQuery = useEnvironments()
-
 const completenessQuery = useQuery({
-  queryKey: ['applicationCompleteness'],
-  queryFn: () => client.applicationHealth(),
-  enabled: computed(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+  queryKey: ['applicationCompleteness'], queryFn: () => client.applicationHealth(), enabled: canRead
 })
-
-const environmentLookup = computed(() => {
-  const map = new Map<string, string>()
-  for (const env of environmentsQuery.data.value ?? []) {
-    if (env.id) {
-      map.set(env.id, env.name ?? env.id)
-    }
-  }
-  return map
-})
-
-const isLoading = computed(() => applicationsQuery.isLoading.value || completenessQuery.isLoading.value || environmentsQuery.isLoading.value)
-const isFetching = computed(() => applicationsQuery.isFetching.value || completenessQuery.isFetching.value)
-
+const environments = useEnvironments(() => canRead.value && fuseStore.hasPermission(Permission.EnvironmentsRead))
+const platforms = usePlatforms(() => canRead.value && fuseStore.hasPermission(Permission.PlatformsRead))
+const queries = [applicationsQuery, completenessQuery, environments, platforms]
+const isLoading = computed(() => queries.some(q => q.isLoading.value))
+const isFetching = computed(() => queries.some(q => q.isFetching.value))
+const assessments = computed(() => new Map(completenessQuery.data.value?.map(item => [item.applicationId, item])))
 const errorMessage = computed(() => {
-  const firstError = applicationsQuery.error.value ?? completenessQuery.error.value
-  return firstError ? getErrorMessage(firstError, 'Unable to load documentation completeness') : null
+  const error = applicationsQuery.error.value ?? completenessQuery.error.value
+  if (error) return getErrorMessage(error, 'Unable to load documentation completeness')
+  if (!isFetching.value && applicationsQuery.data.value?.some(app => !assessments.value.get(app.id)?.documentationGaps))
+    return 'Some applications could not be assessed. Refresh to check the missing records.'
+  return null
 })
 
-const completenessByAppId = computed(() => {
-  const map = new Map<string, ApplicationHealth>()
-  for (const entry of completenessQuery.data.value ?? []) {
-    if (entry.applicationId) map.set(entry.applicationId, entry)
-  }
-  return map
-})
-
-const alerts = computed<CompletenessAlertRow[]>(() => {
-  const rows: CompletenessAlertRow[] = []
-  const applications = applicationsQuery.data.value ?? []
-
-  for (const app of applications) {
+const severities = ['required', 'recommended'] as const
+const alerts = computed(() => {
+  const rows: GapRow[] = []
+  for (const app of applicationsQuery.data.value ?? []) {
     if (!app.id) continue
-
-    const appName = app.name ?? app.id
-    const completeness = completenessByAppId.value.get(app.id)
-
-    const { application, instances } = documentationIssues(completeness)
+    const versions = new Map(app.instances?.map(instance => [instance.id, instance.version]))
+    const names = deploymentLabels(app.instances, environments.lookup.value, platforms.lookup.value)
+    const { application, instances } = documentationIssues(assessments.value.get(app.id))
     for (const group of [application, ...instances]) {
-      const instanceId = group.instanceId
-      const instanceLabel = instanceId ? buildInstanceLabel(app.instances?.find(i => i.id === instanceId), instanceId) : undefined
-      for (const severity of ['required', 'recommended'] as const) {
-        for (const issue of group[severity]) {
-          rows.push({ id: `${instanceId ?? app.id}:${issue}`, severity, entityType: instanceId ? 'Instance' : 'Application',
-            issue, applicationName: appName, applicationId: app.id, instanceId, instanceLabel })
-        }
-      }
+      if (!group.required.length && !group.recommended.length) continue
+      const id = group.instanceId ?? app.id
+      const deployment = group.instanceId ? names.get(id) ?? 'Instance ' + id.slice(0, 8) : undefined
+      rows.push({ ...group, id, applicationId: app.id, applicationName: app.name ?? 'Application', deployment,
+        version: group.instanceId ? versions.get(id) : undefined })
     }
   }
-
-  return rows.sort((a, b) => {
-    const severitySort = severityWeight(a.severity) - severityWeight(b.severity)
-    if (severitySort !== 0) return severitySort
-
-    const appSort = a.applicationName.localeCompare(b.applicationName)
-    if (appSort !== 0) return appSort
-
-    const entitySort = a.entityType.localeCompare(b.entityType)
-    if (entitySort !== 0) return entitySort
-
-    return a.issue.localeCompare(b.issue)
-  })
+  return rows.sort((a, b) => Number(!a.required.length) - Number(!b.required.length) ||
+    a.applicationName.localeCompare(b.applicationName) || (a.deployment ?? '').localeCompare(b.deployment ?? ''))
 })
+const requiredCount = computed(() => alerts.value.reduce((total, row) => total + row.required.length, 0))
+const recommendedCount = computed(() => alerts.value.reduce((total, row) => total + row.recommended.length, 0))
 
-const requiredCount = computed(() => alerts.value.filter(a => a.severity === 'required').length)
-const recommendedCount = computed(() => alerts.value.filter(a => a.severity === 'recommended').length)
-
-const columns: QTableColumn<CompletenessAlertRow>[] = [
-  { name: 'severity', label: 'Severity', field: 'severity', align: 'left', sortable: true },
-  { name: 'entityType', label: 'Entity', field: 'entityType', align: 'left', sortable: true },
-  { name: 'applicationName', label: 'Application', field: 'applicationName', align: 'left', sortable: true },
-  { name: 'instanceLabel', label: 'Instance', field: 'instanceLabel', align: 'left' },
-  { name: 'issue', label: 'Missing Documentation', field: 'issue', align: 'left', sortable: true },
+const columns: QTableColumn<GapRow>[] = [
+  { name: 'record', label: 'Record', align: 'left', sortable: true, field: row => row.instanceId ?
+    [row.deployment, row.applicationName, row.version, 'Instance', 'Deployment'].join(' ') : row.applicationName + ' Application' },
+  { name: 'fields', label: 'Missing fields', align: 'left', field: row =>
+    severities.flatMap(severity => row[severity].map(field => severity + ' ' + issueText(field))).join(' ') },
   { name: 'actions', label: '', field: 'id', align: 'right' }
 ]
 
-function severityWeight(severity: 'required' | 'recommended'): number {
-  return severity === 'required' ? 0 : 1
+function canEdit(row: GapRow) {
+  return fuseStore.hasPermission(row.instanceId ? Permission.ApplicationInstancesUpdate : Permission.ApplicationsUpdate)
 }
 
-function buildInstanceLabel(instance: ApplicationInstance | undefined, instanceId?: string): string {
-  if (!instanceId) return 'Unknown instance'
-  if (!instance) return `Instance ${shortId(instanceId)}`
-
-  const parts: string[] = []
-  if (instance.environmentId) {
-    parts.push(environmentLookup.value.get(instance.environmentId) ?? `Env ${shortId(instance.environmentId)}`)
+const terms = computed(() => searchTerms(filter.value))
+function orderedFields(row: GapRow) {
+  const fields = [...row.required, ...row.recommended]
+  const score = (field: string) => {
+    const severity = row.required.includes(field) ? 'required' : 'recommended'
+    return terms.value.reduce((n, term) => n + (normalizeSearch(fieldLabel(field)).includes(term) ? 2 : severity.includes(term) ? 1 : 0), 0)
   }
-  if (instance.version) parts.push(`v${instance.version}`)
-
-  return parts.length ? `${shortId(instanceId)} (${parts.join(' / ')})` : `Instance ${shortId(instanceId)}`
+  return fields.sort((a, b) => score(b) - score(a))
 }
 
-function shortId(id: string): string {
-  return id.length > 8 ? id.slice(0, 8) : id
+function actionLabel(row: GapRow) {
+  if (!canEdit(row)) return row.instanceId ? 'View deployment' : 'View application'
+  const fields = orderedFields(row)
+  if (fields.length === 1 || terms.value.some(term => normalizeSearch(fieldLabel(fields[0]!)).includes(term))) {
+    return 'Set ' + fieldLabel(fields[0]!)
+  }
+  return 'Fix ' + fields.length + ' fields'
 }
 
-function openApplication(row: CompletenessAlertRow) {
-  if (!row.applicationId) return
-  void router.push({ name: 'applicationEdit', params: { id: row.applicationId } })
+function actionName(row: GapRow) {
+  return actionLabel(row) + ' · ' + (row.instanceId ? 'Open Instance ' + row.deployment + ' for ' : 'Open Application ') + row.applicationName
 }
 
-function openInstance(row: CompletenessAlertRow) {
-  if (!row.applicationId || !row.instanceId) return
-  void router.push({
-    name: 'instanceEdit',
-    params: { applicationId: row.applicationId, instanceId: row.instanceId }
+function open(row: GapRow, field?: string) {
+  const queue = matches.value.map(item => {
+    const fields = orderedFields(item)
+    return { applicationId: item.applicationId, instanceId: item.instanceId,
+      fields: item.id === row.id && field ? [field, ...fields.filter(key => key !== field)] : fields }
   })
+  const index = matches.value.findIndex(item => item.id === row.id)
+  if (index >= 0) void router.push(gapEditor(queue, index))
 }
+
+// On return, wait for the saved assessment and restore the next row even across a page boundary.
+const { focusGap, gapPosition } = window.history.state ?? {}
+let restored = false
+watch([table, isFetching], async () => {
+  if (restored || typeof focusGap !== 'string' || isFetching.value || !table.value) return
+  restored = true
+  const rows = matches.value
+  const found = rows.findIndex(row => row.id === focusGap)
+  const index = found >= 0 ? found : Math.min(typeof gapPosition === 'number' ? gapPosition : 0, rows.length - 1)
+  if (index >= 0 && pagination.rowsPerPage) pagination.page = Math.floor(index / pagination.rowsPerPage) + 1
+  await nextTick()
+  const root = table.value?.$el as HTMLElement | undefined
+  const buttons = Array.from(root?.querySelectorAll<HTMLElement>('[data-gap-id]') ?? [])
+  const target = buttons.find(btn => btn.dataset.gapId === rows[index]?.id)
+  const control = target ?? root?.querySelector('input')
+  control?.focus()
+  control?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 function refresh() {
-  void Promise.allSettled([applicationsQuery.refetch(), completenessQuery.refetch()])
+  for (const query of queries) if (query.isEnabled.value) void query.refetch()
 }
 </script>
 
 <style scoped>
 @import '../styles/pages.css';
+
+.gap-counts, .gap-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.gap-counts { color: var(--fuse-text-muted); }
+.gap-counts > :first-child { color: var(--fuse-text); }
+.gap-counts .q-icon { font-size: 18px; }
+.gap-tools { width: 100%; justify-content: space-between; }
+.gaps :deep(td) { white-space: normal; overflow-wrap: anywhere; padding-block: 12px; }
+.gaps :deep(td:last-child) { white-space: nowrap; width: 1%; }
+.record { width: 30%; }
+.record a { text-decoration: none; }
+.record a:hover { text-decoration: underline; }
+@media (max-width: 700px) {
+  .gaps :deep(.q-table), .gaps :deep(tbody) { display: block; }
+  .gaps :deep(thead) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .gaps :deep(tbody tr) { height: auto; display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 14px; }
+  .gaps :deep(tbody tr + tr) { border-top: 1px solid var(--fuse-panel-border); }
+  .gaps :deep(tbody tr td) { width: auto; border: 0; height: auto; padding: 0; min-width: 0; }
+  .gaps :deep(td:nth-child(2)) { grid-column: 1 / -1; }
+  .gaps :deep(td:last-child) { grid-column: 2; grid-row: 1; }
+}
 </style>
