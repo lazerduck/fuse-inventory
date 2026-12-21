@@ -11,7 +11,10 @@
       </q-input>
     </div>
     <div v-if="!items.length" class="empty-state">{{ emptyMessage }}</div>
-    <div v-else-if="!filteredItems.length" class="empty-state" role="status">No matching records.</div>
+    <div v-else-if="!filteredItems.length" class="empty-state" role="status">
+      <span>No matching records.</span>
+      <q-btn flat dense no-caps color="primary" label="Clear search" @click="filter = ''" />
+    </div>
     <q-list v-else class="item-list" separator>
       <q-item v-for="item in filteredItems" :key="`${item.type}:${item.id}`" :to="destination(item)" :clickable="!!item.route" v-ripple="!!item.route" class="context-item" :class="{ 'non-clickable': !item.route }">
         <q-item-section avatar class="item-icon"><q-icon :name="getIconForEntityType(item.type)" color="primary" size="20px" /></q-item-section>
@@ -27,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import type { HigherItem, LowerItem } from '../../types/readonly'
@@ -41,8 +45,8 @@ const route = useRoute()
 const router = useRouter()
 const filter = ref<string | null>('')
 const filteredItems = computed(() => {
-  const query = (filter.value ?? '').trim().toLocaleLowerCase()
-  return query ? props.items.filter(item => [item.name, item.subtitle, getLabelForEntityType(item.type)].some(value => value?.toLocaleLowerCase().includes(query))) : props.items
+  const terms = searchTerms(filter.value)
+  return props.items.filter(item => matchesSearch(terms, [item.name, item.subtitle, getLabelForEntityType(item.type)]))
 })
 watch(() => route.fullPath, () => { filter.value = '' })
 function destination(item: ContextItem): RouteLocationRaw | undefined {

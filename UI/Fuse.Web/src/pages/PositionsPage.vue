@@ -32,14 +32,10 @@
         :loading="isLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-right>
-          <q-input v-model="filter" dense outlined debounce="300" placeholder="Search...">
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search positions" />
         </template>
         <template #body-cell-tags="props">
           <q-td :props="props">
@@ -78,7 +74,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No positions defined yet.</div>
+          <InventoryEmpty noun="positions" :query="filter" :loading="isLoading" :failed="!!positionError"
+            @clear="filter = ''">
+            No positions defined yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -94,6 +93,9 @@
 </template>
 
 <script setup lang="ts">
+import { filterInventory, tagNames } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { computed, reactive, ref } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
@@ -146,7 +148,7 @@ const tagInfoLookup = tagsStore.tagInfoLookup
 const columns: QTableColumn<Position>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
   { name: 'description', label: 'Description', field: 'description', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

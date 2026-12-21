@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   messageBrokerAll: async () => [], externalResourceAll: async () => [], sqlIntegrationAll: async () => [],
   environmentAll: async () => [], secretProviderAll: async () => [], tagAll: async () => []
 }))
+vi.mock('../src/stores/FuseStore', () => ({ useFuseStore: () => ({ hasPermission: () => true }) }))
 vi.mock('../src/composables/useFuseClient', () => ({ useFuseClient: () => api }))
 const target = { id: 'target', kind: TargetKind.DataStore, label: 'Test SQL', storeKind: 'SQL Server' }
 const source = {
@@ -120,7 +121,8 @@ describe('account batches', () => {
     await render()
     await fill(Array.from({ length: 100 }, (_, i) => 'user-' + i).join('\n'))
     await click('Review accounts')
-    await field('Find by account or target', 'user-97')
+    await wrapper.get('input[aria-label="Find by account or target"]').setValue('user-97')
+    expect(wrapper.get('.review-scope').text().replace(/\s+/g, ' ')).toContain('Showing 1 of 100. All 100 accounts will be created.')
     expect(wrapper.findAll('article')).toHaveLength(1)
     await click('Edit')
     await click('Skip this account')

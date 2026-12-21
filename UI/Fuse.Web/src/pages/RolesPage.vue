@@ -35,20 +35,10 @@
         :loading="isLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search roles" />
         </template>
         <template #body-cell-permissions="props">
           <q-td :props="props">
@@ -93,7 +83,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No roles defined yet.</div>
+          <InventoryEmpty noun="roles" :query="filter" :loading="isLoading" :failed="!!roleError"
+            @clear="filter = ''">
+            No roles defined yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -219,6 +212,9 @@
 </template>
 
 <script setup lang="ts">
+import { filterInventory } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { computed, reactive, ref } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'

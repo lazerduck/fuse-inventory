@@ -201,3 +201,57 @@ test('a concurrent edit blocks the whole grant batch and refreshing keeps the dr
     expect(saved.find(a => a.id === second.id)!.grants).toHaveLength(2);
   } finally { await cleanup(); }
 });
+
+test('the accounts list carries one target into grants and explains a mixed selection', async ({ authenticatedPage: page, adminApi }) => {
+  const { db, second, env, add, accounts, cleanup } = await setup(adminApi);
+  try {
+    const chosen = await add('selected-reader', []);
+    await add('leave-alone', []);
+    await create(adminApi, 'account', {
+      userName: 'other-target', grants: [], targetId: second.id, targetKind: 'DataStore',
+      authKind: 'UserPassword', secretBinding: { kind: 'None' }
+    });
+    await page.goto('/accounts');
+    await page.getByRole('textbox', { name: 'Search accounts' }).fill(db.name);
+    await expect(page.locator('tbody tr')).toHaveCount(3);
+    const other = page.getByRole('checkbox', { name: /Select other-target/ });
+    await page.getByRole('checkbox', { name: /Select selected-reader/ }).click();
+    await other.click();
+    await expect(page.getByText(/selection spans multiple targets/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add grants (2)' })).toBeDisabled();
+    await other.click();
+    await page.getByRole('button', { name: 'Add grants (1)' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(env.name);
+    await expect(dialog.getByRole('paragraph').filter({ hasText: 'selected-reader' })).toBeVisible();
+    await expect(dialog.getByText('leave-alone', { exact: true })).not.toBeVisible();
+    await dialog.getByLabel('Databases', { exact: true }).fill('Orders');
+    await dialog.getByRole('checkbox', { name: 'Select', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Review grants' }).click();
+    await dialog.getByRole('button', { name: 'Add grants to 1 account' }).click();
+    await expect(dialog).toContainText('1 account updated');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Add grants', exact: true })).toBeEnabled();
+    expect((await accounts()).filter(a => a.grants.length).map(a => a.id)).toEqual([chosen.id]);
+  } finally { await cleanup(); }
+});
+
+test('filtering an account preview explains how many records will be created', async ({ authenticatedPage: page, adminApi }) => {
+  const { env, cleanup } = await setup(adminApi);
+  try {
+    await page.goto('/accounts');
+    await page.getByRole('button', { name: 'Create multiple', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Usernames', { exact: true }).fill(Array.from({ length: 100 }, (_, n) => 'batch-' + n).join('\n'));
+    await dialog.getByRole('combobox', { name: 'Targets' }).click();
+    await page.getByRole('option').filter({ hasText: env.name }).click();
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Review accounts' }).click();
+    await dialog.getByLabel('Find by account or target').fill('batch-77');
+    await expect(dialog.getByRole('article')).toHaveCount(1);
+    await expect(dialog).toContainText('Showing 1 of 100. All 100 accounts will be created.');
+    await expect(dialog.getByRole('button', { name: 'Create 100 accounts' })).toBeEnabled();
+    await dialog.getByRole('button', { name: 'Show all' }).click();
+    await expect(dialog.getByRole('article')).toHaveCount(100);
+  } finally { await cleanup(); }
+});

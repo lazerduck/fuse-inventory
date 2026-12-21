@@ -19,7 +19,7 @@
     </section>
 
     <section class="catalogue-search" aria-label="Search documentation">
-      <SearchBar v-model="searchQuery" :is-loading="isSearching" placeholder="Search by name, environment, owner, or tag…" @search="beginSearch" @clear="clearText" />
+      <SearchBar v-model="searchQuery" :is-loading="isSearching" :autofocus="route.hash === '#search'" placeholder="Search names, hosts, usernames, environments, owners or tags…" @search="beginSearch" @clear="clearText" />
       <q-select v-model="selectedType" :options="categoryOptions" emit-value map-options outlined dense label="Category" class="category-select" />
     </section>
 

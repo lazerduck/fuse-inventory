@@ -2,13 +2,19 @@
   <div class="page-container">
     <div class="page-header">
       <div>
-        <q-btn aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
+        <q-btn v-if="gaps" flat dense no-caps color="primary" :label="gaps.backLabel" icon="arrow_back"
+          @click="navigateBack" class="q-mr-md" />
+        <q-btn v-else aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
         <div class="application-title">
           <h1>{{ applicationName }}</h1>
           <p class="subtitle">Edit application details, instances, and pipelines.</p>
         </div>
       </div>
-      <div class="application-nav-buttons">
+      <span v-if="gaps" class="fuse-text-muted">{{ gaps.position }}</span>
+      <div v-else class="application-nav-buttons">
+        <span v-if="applicationIds && currentApplicationIndex >= 0" class="fuse-text-muted">
+          {{ currentApplicationIndex + 1 }} of {{ sortedApplications.length }}
+        </span>
         <q-btn aria-label="Previous application"
           flat
           round
@@ -40,7 +46,7 @@
       <q-tab name="details" label="Details" />
       <q-tab v-if="fuseStore.hasPermission('integrationreviews:read')" name="integration-reviews" label="Integration findings" />
       <q-tab name="instances" label="Instances" />
-      <q-tab name="ownership" label="Ownership" />
+      <q-tab name="ownership" label="Responsibilities" />
       <q-tab name="pipelines" label="Pipelines" />
       <q-tab name="risks" label="Risks" />
       <q-tab name="history" label="History" />
@@ -52,6 +58,8 @@
         <ApplicationDetailsForm
           ref="detailsForm"
           :initial-value="application"
+          :missing-fields="gaps?.fields"
+          :has-next="gaps ? gaps.hasNext : !!applicationIds && !!nextApplication"
           :tag-names="tagLookup"
           :show-delete="fuseStore.hasPermission(Permission.ApplicationsDelete)"
           :loading="updateApplicationMutation.isPending.value"
@@ -109,7 +117,7 @@
                     :key="tagId"
                     outline
                     color="secondary"
-                    :label="tagLookup[tagId] ?? tagId"
+                    :label="tagLookup[tagId] ?? 'Unavailable tag'"
                   />
                 </div>
                 <span v-else class="text-grey">—</span>
@@ -270,6 +278,7 @@ import {
   Risk
 } from 'api/client'
 import { Permission } from 'permissions'
+import { useGapWorklist } from '../composables/useGapWorklist'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
 import { useTags } from '../composables/useTags'
@@ -298,13 +307,15 @@ interface ApplicationInstanceFormModel {
 
 const route = useRoute()
 const router = useRouter()
+const gaps = useGapWorklist()
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
 
 const activeTab = ref('details')
 usePersistedFilter(`application_${route.params.id}_tab`, activeTab)
-if (typeof route.query.tab === 'string') activeTab.value = route.query.tab
+if (gaps) activeTab.value = 'details'
+else if (typeof route.query.tab === 'string') activeTab.value = route.query.tab
 
 watch(
   () => route.query.tab,
@@ -326,10 +337,15 @@ const application = computed(() =>
 
 const applicationName = computed(() => application.value?.name ?? 'Edit Application')
 
-// Sort applications by name for consistent navigation order
-// Note: Vue computed properties are cached, so this sort only re-runs when applicationsData changes
+// Preserve the table's filtered order, including records on other pages.
+const ids: unknown = window.history.state?.applicationIds
+const applicationIds = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : undefined
 const sortedApplications = computed(() => {
   const apps = applicationsData.value ?? []
+  if (applicationIds) {
+    const byId = new Map(apps.map(app => [app.id, app]))
+    return applicationIds.map(id => byId.get(id)).filter((app): app is Application => !!app)
+  }
   return [...apps].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
 })
 
@@ -399,23 +415,24 @@ const pipelineColumns: QTableColumn<ApplicationPipeline>[] = [
 ]
 
 function navigateBack() {
+  if (gaps) return gaps.returnToList()
   router.push({ name: 'applications' })
 }
 
 function navigateToPreviousApplication() {
   if (previousApplication.value?.id) {
-    router.push({ name: 'applicationEdit', params: { id: previousApplication.value.id } })
+    router.push({ name: 'applicationEdit', params: { id: previousApplication.value.id }, state: { applicationIds } })
   }
 }
 
 function navigateToNextApplication() {
   if (nextApplication.value?.id) {
-    router.push({ name: 'applicationEdit', params: { id: nextApplication.value.id } })
+    router.push({ name: 'applicationEdit', params: { id: nextApplication.value.id }, state: { applicationIds } })
   }
 }
 
 const detailsForm = ref<InstanceType<typeof ApplicationDetailsForm> | null>(null)
-const closeAfterSave = ref(false)
+const closeAfterSave = ref<boolean | 'next'>(false)
 
 const updateApplicationMutation = useMutation({
   mutationFn: ({ id, payload }: { id: string; payload: UpdateApplication }) => client.applicationPUT(id, payload),
@@ -425,7 +442,14 @@ const updateApplicationMutation = useMutation({
     if (saved.id !== applicationId.value) return
     detailsForm.value?.markSaved(saved)
     Notify.create({ type: 'positive', message: 'Application updated' })
-    if (closeAfterSave.value) navigateBack()
+    void queryClient.invalidateQueries({ queryKey: ['applicationCompleteness'] })
+    if (closeAfterSave.value === 'next') {
+      if (gaps) void gaps.advance()
+      else navigateToNextApplication()
+    } else if (closeAfterSave.value) {
+      if (gaps) gaps.returnToList(true)
+      else navigateBack()
+    }
   },
   onError: (error) => {
     if (error instanceof ApiException && error.status === 409) {
@@ -458,7 +482,7 @@ function handleSubmitApplication(model: {
   repositoryUri: string
   icon: string
   tagIds: string[]
-}, close = false) {
+}, close: boolean | 'next' = false) {
   if (updateApplicationMutation.isPending.value || !fuseStore.hasPermission(Permission.ApplicationsUpdate)) return
   closeAfterSave.value = close
   if (!application.value?.id) return
@@ -467,7 +491,7 @@ function handleSubmitApplication(model: {
     name: model.name || undefined,
     version: model.version || undefined,
     description: model.description || undefined,
-    owner: model.owner || undefined,
+    owner: model.owner.trim() || undefined,
     notes: model.notes || undefined,
     framework: model.framework || undefined,
     repositoryUri: model.repositoryUri || undefined,

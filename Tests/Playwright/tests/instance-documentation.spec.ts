@@ -115,6 +115,18 @@ test('instance documentation puts operating details first and keeps the catalogu
 
     await related.locator(`a[href^="/view/dependency/${dependency.id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/view/dependency/${dependency.id}`));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(origin);
+    const match = page.locator(`.search-results a[href^="/view/app/${app.id}"]`);
+    await match.click();
+    await page.getByRole('region', { name: 'Deployments' }).getByRole('link', { name: /Production/ }).click();
+    await access.getByRole('link', { name: 'payments_app' }).click();
+    await expect(page).toHaveURL(url => url.pathname === `/view/account/${account.id}` && url.searchParams.get('from') === origin);
+    await trail.getByRole('link', { name: 'Documentation' }).click();
+    await expect(page).toHaveURL(origin);
+    await expect(page.getByRole('textbox', { name: 'Search documentation' })).toHaveValue('Payments');
+    await expect(match).toBeVisible();
   } finally {
     await adminApi.delete('/api/application/' + app.id);
     await adminApi.delete('/api/account/' + account.id);

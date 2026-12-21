@@ -2,10 +2,12 @@
   <div class="page-container">
     <div class="page-header">
       <div>
-        <q-btn aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
+        <q-btn v-if="gaps" flat dense no-caps color="primary" :label="gaps.backLabel" icon="arrow_back"
+          @click="navigateBack" class="q-mr-md" />
+        <q-btn v-else aria-label="Go back" flat round dense icon="arrow_back" @click="navigateBack" class="q-mr-md" />
         <div style="display: inline-block">
           <h1>{{ pageTitle }}</h1>
-          <p class="subtitle">Manage instance details and dependencies.</p>
+          <p class="subtitle">{{ gaps ? 'Documentation gaps · ' + gaps.position : 'Manage instance details and dependencies.' }}</p>
         </div>
       </div>
       <div class="row items-center q-gutter-xs">
@@ -50,6 +52,8 @@
           </q-card-section>
           <q-separator />
           <q-form ref="instanceDetailsForm" @submit.prevent="handleSubmitInstance(false)">
+            <DocumentationFields :values="form" v-if="gaps && instance && !platformsStore.isLoading.value" :fields="gaps.fields"
+              :platform-available="platformOptions.length > 0" />
             <q-card-section>
               <div class="form-grid">
                 <q-select
@@ -66,7 +70,7 @@
                 />
                 <q-select
                   :readonly="!canUpdateInstance"
-                  v-model="form.platformId"
+                  v-model="form.platformId" data-doc-field="platformId"
                   label="Platform"
                   dense
                   outlined
@@ -76,10 +80,10 @@
                   :options="platformOptions"
                   :disable="platformOptions.length === 0"
                 />
-                <q-input :readonly="!canUpdateInstance" v-model="form.version" label="Version" dense outlined />
-                <q-input :readonly="!canUpdateInstance" v-model="form.baseUri" label="Base URI" dense outlined />
-                <q-input :readonly="!canUpdateInstance" v-model="form.healthUri" label="Health URI" dense outlined />
-                <q-input :readonly="!canUpdateInstance" v-model="form.openApiUri" label="OpenAPI URI" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.version" data-doc-field="version" label="Version" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.baseUri" data-doc-field="baseUri" label="Base URI" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.healthUri" data-doc-field="healthUri" label="Health URI" dense outlined />
+                <q-input :readonly="!canUpdateInstance" v-model="form.openApiUri" data-doc-field="openApiUri" label="OpenAPI URI" dense outlined />
                 <TagSelect :readonly="!canUpdateInstance" v-model="form.tagIds" label="Tags" />
               </div>
 
@@ -219,7 +223,9 @@
                 @click="confirmInstanceDelete"
               />
               <SaveStatus :dirty="draft.isDirty.value" :saving="updateInstanceMutation.isPending.value" :saved="draft.hasSaved.value" />
-              <q-btn outline color="primary" label="Save and close" :disable="!canUpdateInstance" :loading="updateInstanceMutation.isPending.value" @click="saveAndClose" />
+              <q-btn outline color="primary" label="Save and close" :disable="!canUpdateInstance" :loading="updateInstanceMutation.isPending.value" @click="saveAndClose()" />
+              <q-btn v-if="gaps?.hasNext" outline color="primary" label="Save and next" :disable="!canUpdateInstance"
+                :loading="updateInstanceMutation.isPending.value" @click="saveAndClose('next')" />
               <q-btn
                 color="primary"
                 type="submit"
@@ -271,12 +277,14 @@ import {
   SecretBindingKind
 } from 'api/client'
 import { Permission } from 'permissions'
+import { useGapWorklist } from '../composables/useGapWorklist'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
 import TagSelect from '../components/tags/TagSelect.vue'
 import { useEnvironments } from '../composables/useEnvironments'
 import { usePlatforms } from '../composables/usePlatforms'
 import { getErrorMessage } from '../utils/error'
+import DocumentationFields from '../components/applications/DocumentationFields.vue'
 import InstanceCredentials from '../components/applications/InstanceCredentials.vue'
 import DependencyInlineTable from '../components/applications/DependencyInlineTable.vue'
 import { useSecretProviders } from '../composables/useSecretProviders'
@@ -285,6 +293,7 @@ import { useAppConfigurationEntries } from '../composables/useAppConfigurationEn
 
 const route = useRoute()
 const router = useRouter()
+const gaps = useGapWorklist()
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
@@ -325,6 +334,7 @@ const access = useInstanceAccess(applicationId, () => instance.value?.id, () => 
 const { rows: accessRows, visible: showAccess } = access
 const selectedTab = ref('details')
 usePersistedFilter(`instance_${instanceId.value}_tab`, selectedTab)
+if (gaps) selectedTab.value = 'details'
 watch(() => route.query.tab, (tab, previous) => {
   if (tab === 'access' || tab === 'details' || tab === 'dependencies' || tab === 'integration-reviews') selectedTab.value = tab
   else if (previous) selectedTab.value = 'details'
@@ -431,7 +441,7 @@ const appConfigurationEntriesError = computed(() =>
 )
 
 const draft = useUnsavedChanges(form)
-const closeAfterSave = ref(false)
+const closeAfterSave = ref<boolean | 'next'>(false)
 const instanceDetailsForm = ref<QForm | null>(null)
 
 watch(instance, (inst) => {
@@ -501,6 +511,7 @@ function buildApiKeyBinding(): SecretBinding | undefined {
 }
 
 function navigateBack() {
+  if (gaps) return gaps.returnToList()
   router.push({ name: 'applicationEdit', params: { id: applicationId.value } })
 }
 
@@ -511,7 +522,12 @@ const updateInstanceMutation = useMutation({
     queryClient.invalidateQueries({ queryKey: ['applications'] })
     draft.markSaved()
     Notify.create({ type: 'positive', message: 'Instance updated' })
-    if (closeAfterSave.value) navigateBack()
+    void queryClient.invalidateQueries({ queryKey: ['applicationCompleteness'] })
+    if (closeAfterSave.value === 'next' && gaps) void gaps.advance()
+    else if (closeAfterSave.value) {
+      if (gaps) gaps.returnToList(true)
+      else navigateBack()
+    }
   },
   onError: (error) => {
     Notify.create({ type: 'negative', message: getErrorMessage(error, 'Unable to update instance') })
@@ -530,15 +546,15 @@ const deleteInstanceMutation = useMutation({
   }
 })
 
-async function saveAndClose() {
-  if (await instanceDetailsForm.value?.validate()) handleSubmitInstance(true)
+async function saveAndClose(close: true | 'next' = true) {
+  if (await instanceDetailsForm.value?.validate()) handleSubmitInstance(close)
 }
 
 useSaveShortcut(instanceDetailsForm, async () => {
   if (await instanceDetailsForm.value?.validate()) handleSubmitInstance(false)
 }, () => !!instance.value && !updateInstanceMutation.isPending.value && canUpdateInstance.value)
 
-function handleSubmitInstance(close = false) {
+function handleSubmitInstance(close: boolean | 'next' = false) {
   if (updateInstanceMutation.isPending.value || !canUpdateInstance.value) return
   closeAfterSave.value = close
   draft.captureSave()

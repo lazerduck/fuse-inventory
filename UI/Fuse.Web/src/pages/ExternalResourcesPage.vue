@@ -18,60 +18,38 @@
       {{ resourceError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.ExternalResourcesRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.ExternalResourcesRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view external resources. Please log in with appropriate credentials.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.ExternalResourcesRead)" class="content-card">
-      <q-table
-        flat
-        bordered
-        :rows="resources"
-        :columns="columns"
-        row-key="id"
-        :loading="isLoading"
-        :pagination="pagination"
-        @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+      <InventoryTable
+        noun="external resources" :selectable="false" :row-label="row => row.name ?? ''"
+        v-model:filter="filter" :page-size="pagination.rowsPerPage"
+        :rows="resources" :columns="columns" :loading="listLoading"
+        :pagination="pagination" @update:pagination="Object.assign(pagination, $event)"
       >
-        <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </template>
         <template #body-cell-tags="props">
           <q-td :props="props">
             <div v-if="props.row.tagIds?.length" class="tag-list">
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
-            <span v-else class="text-grey">—</span>
+            <span v-else class="no-value fuse-text-muted">—</span>
           </q-td>
         </template>
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn aria-label="Edit external resource"
-              flat 
-              dense 
-              round 
-              icon="edit" 
-              color="primary" 
-              :disable="!fuseStore.hasPermission(Permission.ExternalResourcesRead)"
+            <q-btn :aria-label="(canEdit ? 'Edit external resource ' : 'View external resource ') + props.row.name"
+              flat dense no-caps :label="canEdit ? 'Edit' : 'View'" color="primary"
               @click="openEditDialog(props.row)" 
             />
-            <q-btn aria-label="Delete external resource"
+            <q-btn :aria-label="'Delete external resource ' + props.row.name"
               flat
               dense
               round
@@ -84,9 +62,12 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No external resources yet.</div>
+          <InventoryEmpty noun="external resources" :query="filter" :loading="listLoading" :failed="!!resourceError"
+            @clear="filter = ''">
+            No external resources yet.
+          </InventoryEmpty>
         </template>
-      </q-table>
+      </InventoryTable>
     </q-card>
 
     <q-dialog v-model="isDialogOpen" persistent>
@@ -103,6 +84,10 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { tagNames } from '../utils/inventorySearch'
+import InventoryTable from '../components/inventory/InventoryTable.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { computed, reactive, ref } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
@@ -127,7 +112,8 @@ interface ExternalResourceFormModel {
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
-const tagsStore = useTags()
+const canEdit = computed(() => fuseStore.hasPermission(Permission.ExternalResourcesUpdate))
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
 
 // sessionStorage persistence for filter and pagination state
 const STORAGE_KEY_FILTER = 'ExternalResourcesPage_filter'
@@ -146,19 +132,22 @@ usePersistedTableState({
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['externalResources'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.ExternalResourcesRead)),
   queryFn: () => client.externalResourceAll()
 })
 
 const resources = computed(() => data.value ?? [])
 const resourceError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
+const lookups = [tagsStore]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const columns: QTableColumn<ExternalResource>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
   { name: 'resourceUri', label: 'Resource URI', field: 'resourceUri', align: 'left' },
   { name: 'description', label: 'Description', field: 'description', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

@@ -31,6 +31,7 @@ Fuse Inventory lets development and DevOps teams:
 * Visualise applications and dependencies in a graph view with highlightable nodes
 * Explore the blast radius of a change across connected systems
 * Track risks, responsibilities, and documentation completeness
+* [Find records and review bulk edits](docs/inventory-editing.md) for tags, missing application owners and account grants
 * Browse inventory in read-only documentation mode
 * Track changes with comprehensive audits
 * Review documented access and configuration across services, track drift, and see which applications are affected. See the [integration review guide](docs/integration-reviews.md).

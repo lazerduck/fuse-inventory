@@ -1,3 +1,4 @@
+import { normalizeSearch, searchTerms } from '../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useFuseClient } from './useFuseClient'
@@ -61,10 +62,6 @@ const typeOrder: SearchResultType[] = [
   'app', 'instance', 'platform', 'datastore', 'messagebroker', 'external',
   'risk', 'account', 'identity', 'position', 'tag', 'dependency'
 ]
-
-function normalize(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-}
 
 /** Catalogue summaries never include URL credentials, query values or fragments. */
 function publicAddress(value: string | undefined): string | undefined {
@@ -175,7 +172,7 @@ export function useReadonlySearch() {
 
     const entries: { result: SearchResult; text: string }[] = []
     function add(result: SearchResult, ...terms: (string | number | undefined)[]) {
-      entries.push({ result, text: normalize([
+      entries.push({ result, text: normalizeSearch([
         result.name, result.subtitle, result.environmentName, ...(result.tags ?? []), ...terms
       ].filter(value => value !== undefined).join(' ')) })
     }
@@ -268,7 +265,7 @@ export function useReadonlySearch() {
 
   const allResults = computed(() => index.value.map(entry => entry.result))
   const textResults = computed(() => {
-    const tokens = normalize(searchQuery.value).trim().split(/\s+/).filter(Boolean)
+    const tokens = searchTerms(searchQuery.value)
     return index.value.filter(entry => tokens.every(token => entry.text.includes(token))).map(entry => entry.result)
   })
   const searchResults = computed(() => textResults.value.filter(result =>

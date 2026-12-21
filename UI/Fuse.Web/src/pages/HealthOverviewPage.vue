@@ -41,7 +41,7 @@
 
     <q-card v-if="overview" flat bordered>
       <q-card-section class="filters">
-        <q-input v-model="search" dense outlined clearable placeholder="Search applications or instances" debounce="200"><template #prepend><q-icon name="search" /></template></q-input>
+        <InventorySearch v-model="search" label="Search applications or instances" placeholder="Search applications or instances" />
         <q-select v-model="status" dense outlined clearable emit-value map-options :options="statusOptions" label="Status" />
         <q-select v-model="environment" dense outlined clearable emit-value map-options :options="environmentOptions" label="Environment" />
       </q-card-section>
@@ -99,12 +99,19 @@
           </q-card>
         </q-expansion-item>
       </div>
-      <q-card-section v-else class="empty-state"><q-icon name="monitor_heart" size="40px" color="grey-5" /><div>{{ overview.results?.length ? 'No health results match these filters.' : 'No monitored instances.' }}</div></q-card-section>
+      <q-card-section v-else class="empty-state" role="status">
+        <q-icon name="monitor_heart" size="40px" color="grey-5" />
+        <div>{{ overview.results?.length ? 'No health results match these filters.' : 'No monitored instances.' }}</div>
+        <q-btn v-if="overview.results?.length" flat no-caps color="primary" label="Clear filters"
+          @click="search = ''; environment = null; status = null" />
+      </q-card-section>
     </q-card>
   </div>
 </template>
 
 <script setup lang="ts">
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import { computed, reactive, ref, watch } from 'vue'
 import { Permission } from 'permissions'
 import { useFuseStore } from '../stores/FuseStore'
@@ -137,7 +144,7 @@ async function retryOverview() {
   }
 }
 
-const search = ref<string | null>('')
+const search = ref('')
 const status = ref<InstanceHealthState | null>(null)
 const environment = ref<string | null>(null)
 const histories = reactive<Record<string, InstanceHealthTransition[]>>({})
@@ -153,10 +160,10 @@ const summaries = computed(() => [
 const statusOptions = Object.values(InstanceHealthState).map(value => ({ label: value, value }))
 const environmentOptions = computed(() => [...new Map((overview.value?.results ?? []).map(x => [x.environmentId, { label: x.environmentName || 'Unknown', value: x.environmentId }])).values()])
 const filtered = computed(() => {
-  const term = (search.value ?? '').toLowerCase().trim()
+  const terms = searchTerms(search.value)
   return (overview.value?.results ?? []).filter(x =>
     (!status.value || x.state === status.value) && (!environment.value || x.environmentId === environment.value) &&
-    (!term || `${x.applicationName} ${x.environmentName} ${x.healthUrl}`.toLowerCase().includes(term)))
+    matchesSearch(terms, [monitorLabel(x)]))
 })
 function stateColor(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'positive' : state === InstanceHealthState.Unhealthy ? 'negative' : 'warning' }
 function stateIcon(state?: InstanceHealthState) { return state === InstanceHealthState.Healthy ? 'check_circle' : state === InstanceHealthState.Unhealthy ? 'cancel' : 'help' }
