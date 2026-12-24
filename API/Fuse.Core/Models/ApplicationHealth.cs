@@ -23,7 +23,7 @@ public record ApplicationHealth
                 instance.BaseUri != null,
                 instance.HealthUri != null,
                 instance.OpenApiUri != null,
-                !string.IsNullOrEmpty(instance.Version),
+                !string.IsNullOrWhiteSpace(instance.Version),
                 instance.Dependencies.Count,
                 instance.TagIds.Count
             )
@@ -31,10 +31,10 @@ public record ApplicationHealth
 
         return new ApplicationHealth(
             application.Id,
-            !string.IsNullOrEmpty(application.Version),
-            !string.IsNullOrEmpty(application.Description),
-            !string.IsNullOrEmpty(application.Owner),
-            !string.IsNullOrEmpty(application.Framework),
+            !string.IsNullOrWhiteSpace(application.Version),
+            !string.IsNullOrWhiteSpace(application.Description),
+            !string.IsNullOrWhiteSpace(application.Owner),
+            !string.IsNullOrWhiteSpace(application.Framework),
             application.TagIds.Count,
             application.Pipelines.Count,
             instanceHealths

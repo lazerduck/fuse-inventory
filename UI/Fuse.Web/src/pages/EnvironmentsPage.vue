@@ -30,6 +30,7 @@
       {{ environmentError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.EnvironmentsRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.EnvironmentsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view environments. Please log in with appropriate credentials.
     </q-banner>
@@ -41,24 +42,14 @@
         :rows="environments"
         :columns="columns"
         row-key="id"
-        :loading="isLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
         data-tour-id="environments-table"
       >
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search environments" />
         </template>
         <template #body-cell-tags="props">
           <q-td :props="props">
@@ -66,7 +57,7 @@
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
@@ -97,7 +88,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No environments yet.</div>
+          <InventoryEmpty noun="environments" :query="filter" :loading="listLoading" :failed="!!environmentError"
+            @clear="filter = ''">
+            No environments yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -116,6 +110,10 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { filterInventory, tagNames } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { computed, reactive, ref } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
@@ -143,7 +141,7 @@ interface EnvironmentFormModel {
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
-const tagsStore = useTags()
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
 
 // sessionStorage persistence for filter and pagination state
 const STORAGE_KEY_FILTER = 'EnvironmentsPage_filter'
@@ -162,17 +160,20 @@ usePersistedTableState({
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['environments'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.EnvironmentsRead)),
   queryFn: () => client.environmentAll()
 })
 
 const environments = computed(() => data.value ?? [])
 const environmentError = computed(() => (error.value ? getErrorMessage(error.value) : null))
+const lookups = [tagsStore]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const columns: QTableColumn<EnvironmentInfo>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
   { name: 'description', label: 'Description', field: 'description', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

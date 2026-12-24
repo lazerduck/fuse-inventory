@@ -7,6 +7,7 @@ using Fuse.Core.Areas.DataStore;
 using Fuse.Core.Areas.Environment;
 using Fuse.Core.Areas.ExternalResource;
 using Fuse.Core.Areas.Identity;
+using Fuse.Core.Areas.Inventory;
 using Fuse.Core.Areas.KumaIntegration;
 using Fuse.Core.Areas.Logging;
 using Fuse.Core.Areas.MessageBroker;
@@ -71,6 +72,7 @@ public static class FuseCodeModule
         
         services.AddScoped<IEnvironmentService, EnvironmentService>();
         services.AddScoped<ITagService, TagService>();
+        services.AddScoped<InventoryEditService>();
         services.AddScoped<IPlatformService, PlatformService>();
         services.AddScoped<IDataStoreService, DataStoreService>();
         services.AddScoped<IExternalResourceService, ExternalResourceService>();

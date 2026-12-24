@@ -31,6 +31,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import type { Account } from 'api/client'
 import { accountLabel, authLabel, countLabel } from './bulkAccounts'
@@ -41,8 +42,10 @@ const search = ref('')
 function label(account: Account) {
   return accountLabel(account) + (!account.userName ? ' · ' + account.id?.slice(0, 8) : '')
 }
-const visible = computed(() => props.accounts.filter(a =>
-  label(a).toLowerCase().includes(search.value?.trim().toLowerCase() ?? '')))
+const visible = computed(() => {
+  const terms = searchTerms(search.value)
+  return props.accounts.filter(a => matchesSearch(terms, [label(a), authLabel(a.authKind)]))
+})
 const allSelected = computed(() => visible.value.every(a => selected.value.includes(a.id!)))
 function toggleAll() {
   const ids = visible.value.map(a => a.id!)

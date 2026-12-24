@@ -262,6 +262,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -413,12 +414,8 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
 })
 
 const filteredResourceOptions = computed<ResourceOption[]>(() => {
-  const q = resourceFilterQuery.value.toLowerCase()
-  if (!q) return allResourceOptions.value
-  return allResourceOptions.value.filter(
-    (opt) =>
-      opt.label.toLowerCase().includes(q) || (opt.caption ?? '').toLowerCase().includes(q)
-  )
+  const terms = searchTerms(resourceFilterQuery.value)
+  return allResourceOptions.value.filter(opt => matchesSearch(terms, [opt.label, opt.caption]))
 })
 
 // ── Pre-selection from query params ──────────────────────────────────────────

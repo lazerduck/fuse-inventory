@@ -67,7 +67,7 @@ test('documentation alerts link to the affected application', async ({ authentic
   const row = page.getByRole('row').filter({ hasText: name }).first();
   await expect(row).toBeVisible();
   await expect.poll(async () => (await page.locator('tbody tr').allTextContents()).every(text => text.includes(name))).toBe(true);
-  await row.getByRole('button', { name: 'Open Application', exact: true }).click();
+  await row.getByRole('button', { name: /Open Application/ }).click();
   await expect(page).toHaveURL(`/applications/${app.id}`);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
 });

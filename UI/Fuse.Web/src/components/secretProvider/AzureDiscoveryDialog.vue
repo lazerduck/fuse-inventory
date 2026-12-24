@@ -43,9 +43,7 @@
     <template v-if="hasScanned">
       <q-separator />
       <q-card-section class="row items-center q-gutter-md">
-        <q-input v-model="filter" outlined dense clearable placeholder="Search discovered resources" aria-label="Search discovered resources" class="col">
-          <template #prepend><q-icon name="search" /></template>
-        </q-input>
+        <InventorySearch v-model="filter" label="Search discovered resources" placeholder="Search discovered resources" class="col" />
         <q-toggle v-model="includeIgnored" label="Include ignored resources" :disable="importing" />
       </q-card-section>
       <q-table flat :rows="filteredResources" :columns="columns" row-key="resourceId"
@@ -66,7 +64,10 @@
           <q-td :props="slotProps">{{ slotProps.row.alreadyAdded ? 'Already added' : slotProps.row.ignored ? 'Ignored' : 'New' }}</q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">{{ resources.length ? 'No resources match the current filters.' : 'No discoverable resources in this scope. Check resource read permissions or add an integration manually using its endpoint.' }}</div>
+          <div v-if="!scanning" class="q-pa-md fuse-text-muted" role="status">
+            {{ resources.length ? 'No resources match the current filters.' : 'No discoverable resources in this scope. Check resource read permissions or add an integration manually using its endpoint.' }}
+            <q-btn v-if="resources.length" flat no-caps color="primary" label="Clear filters" @click="filter = ''; includeIgnored = true" />
+          </div>
         </template>
       </q-table>
       <q-card-section>
@@ -91,6 +92,8 @@
 </template>
 
 <script setup lang="ts">
+import InventorySearch from '../inventory/InventorySearch.vue'
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { QSelect, QTableColumn } from 'quasar'
 import { SecretProviderAuthMode } from '../../api/client'
@@ -136,10 +139,11 @@ const scanScope = ref<AzureDiscoveryScope | null>(null)
 let subscriptionRequest: AbortController | undefined
 let discoveryRequest: AbortController | undefined
 const visibleResources = computed(() => resources.value.filter(r => includeIgnored.value || !r.ignored))
-const filteredResources = computed(() => visibleResources.value.filter(r =>
-  [r.name, r.endpoint, kindLabel(r.kind), r.subscriptionId, subscriptions.value.find(s => s.id === r.subscriptionId)?.name ?? '',
-    r.resourceGroup, r.location, r.alreadyAdded ? 'Already added' : r.ignored ? 'Ignored' : 'New']
-    .some(v => v.toLowerCase().includes((filter.value ?? '').toLowerCase()))))
+const filteredResources = computed(() => {
+  const terms = searchTerms(filter.value)
+  return visibleResources.value.filter(r => matchesSearch(terms, [r.name, r.endpoint, kindLabel(r.kind), r.subscriptionId, subscriptions.value.find(s => s.id === r.subscriptionId)?.name ?? '',
+    r.resourceGroup, r.location, r.alreadyAdded ? 'Already added' : r.ignored ? 'Ignored' : 'New']))
+})
 const selectableRows = computed(() => filteredResources.value.filter(r => !r.alreadyAdded))
 const selectionState = computed(() => {
   const ids = new Set(selected.value.map(r => r.resourceId))

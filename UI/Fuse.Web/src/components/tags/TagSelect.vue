@@ -48,6 +48,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify } from 'quasar'
@@ -89,11 +90,11 @@ const tagOptions = computed<TagOption[]>(() =>
 )
 
 const filteredOptions = computed(() => {
-  const needle = filterText.value.toLowerCase()
-  if (!needle) {
+  const terms = searchTerms(filterText.value)
+  if (!terms.length) {
     return tagOptions.value
   }
-  return tagOptions.value.filter((opt) => opt.label.toLowerCase().includes(needle))
+  return tagOptions.value.filter((opt) => matchesSearch(terms, [opt.label]))
 })
 
 const isLoading = computed(() => tagsStore.isLoading.value || createMutation.isPending.value)

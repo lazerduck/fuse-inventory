@@ -8,7 +8,7 @@ import { useSqlIntegrations } from '../../composables/useSqlIntegrations'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import { copyAccount, parseNames, requestedGrants, type DraftRow, type GrantFields, type Mode } from './bulkAccounts'
 
-export function useAccountBatchDraft(props: { mode: Mode, source?: Account, accounts?: Account[] }) {
+export function useAccountBatchDraft(props: { mode: Mode, source?: Account, accounts?: Account[], initialAccounts?: Account[] }) {
   const { targets, lookup, resolveTargetName } = useAccountTargets()
   const integrations = useSqlIntegrations()
   const names = ref('')
@@ -57,6 +57,17 @@ export function useAccountBatchDraft(props: { mode: Mode, source?: Account, acco
   }) : destinations.value)
   const accountsOnTarget = computed(() => (props.accounts ?? []).filter(a =>
     a.targetId === chosen.value[0]?.id && a.targetKind === chosen.value[0]?.kind))
+  const initial = props.initialAccounts
+  if (grantsOnly && initial?.length) {
+    const target = options.value.find(t => t.id === initial[0]?.targetId && t.kind === initial[0]?.targetKind)
+    if (target) {
+      destinations.value = [target]
+      const available = new Set(accountsOnTarget.value.map(a => a.id))
+      // Never silently substitute or narrow the selection if the list changed.
+      if (initial.every(a => a.id && available.has(a.id))) selected.value = initial.map(a => a.id!)
+      draft.markClean()
+    }
+  }
   watch(() => destinations.value[0]?.id, () => {
     if (grantsOnly) selected.value = []
   })

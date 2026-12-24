@@ -50,7 +50,7 @@ test('a real read-only user can inspect graph resources and relationships withou
   await search.fill(applicationName);
   const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: applicationName, exact: true }) });
   await expect(row.getByRole('button', { name: 'Edit application' })).toHaveCount(0);
-  await row.getByRole('link', { name: applicationName }).click();
+  await row.getByRole('link', { name: applicationName, exact: true }).click();
   await expect(page).toHaveURL(`/view/app/${application.id}`);
 
   await page.goto('/graph');

@@ -30,7 +30,9 @@ test('tag search persists across reload and can recover from no matches', async 
   await page.reload();
   await expect(page.getByPlaceholder('Search...')).toHaveValue(name);
   await page.getByPlaceholder('Search...').fill('no-such-regression-record');
-  await expect(page.getByText('No tags defined yet.')).toBeVisible();
+  await expect(page.getByText('No tags match your search.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+  await expect(page.getByPlaceholder('Search...')).toHaveValue('');
   await page.getByPlaceholder('Search...').fill(name);
   await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible();
 });
