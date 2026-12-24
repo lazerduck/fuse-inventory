@@ -5,14 +5,14 @@
     </q-banner>
 
     <q-banner v-if="!fuseStore.hasPermission(Permission.ResponsibilitiesRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
-      You do not have permission to view ownership assignments. Please log in with appropriate credentials.
+      You do not have permission to view responsibility assignments. Please log in with appropriate credentials.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.ResponsibilitiesRead)" class="content-card">
       <q-card-section class="dialog-header">
         <div>
-          <div class="text-h6">Ownership</div>
-          <div class="text-caption text-grey-7">Define who owns this application across environments.</div>
+          <div class="text-h6">Responsibilities</div>
+          <div class="text-caption fuse-text-muted">Assign positions by environment. These assignments are separate from the Owner on Details.</div>
         </div>
         <q-btn
           color="primary"
@@ -32,20 +32,10 @@
         row-key="id"
         :loading="isLoading"
         :pagination="pagination"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search assignments" />
         </template>
         <template #body-cell-position="props">
           <q-td :props="props">
@@ -103,7 +93,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No ownership assignments yet.</div>
+          <InventoryEmpty noun="assignments" :query="filter" :loading="isLoading" :failed="!!assignmentError"
+            @clear="filter = ''">
+            No responsibility assignments yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -120,6 +113,9 @@
 </template>
 
 <script setup lang="ts">
+import { filterInventory } from '../../utils/inventorySearch'
+import InventorySearch from '../inventory/InventorySearch.vue'
+import InventoryEmpty from '../inventory/InventoryEmpty.vue'
 import { computed, ref } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
@@ -240,7 +236,7 @@ const columns: QTableColumn<ResponsibilityAssignment>[] = [
     align: 'left'
   },
   { name: 'notes', label: 'Notes', field: 'notes', align: 'left' },
-  { name: 'primary', label: 'Primary', field: 'primary', align: 'left' },
+  { name: 'primary', label: 'Primary', field: row => row.primary ? 'Primary' : '', align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

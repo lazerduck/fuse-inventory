@@ -1,8 +1,6 @@
 <template>
-  <q-input v-if="rows.length > 8" v-model="filter" dense outlined label="Find by account or target"
-    :suffix="visible.length + ' of ' + rows.length">
-    <template #prepend><q-icon name="search" /></template>
-  </q-input>
+  <InventorySearch v-if="rows.length > 8" v-model="filter" label="Find by account or target"
+    placeholder="Find by account or target" />
   <div class="review-list">
     <p v-if="!visible.length" class="q-pa-md q-ma-none">No matches. Clear the search to see all accounts.</p>
     <article v-for="row in visible" :key="row.id" class="review-item" :class="{ issue: issue(row) }">
@@ -26,7 +24,7 @@
             {{ secretLabel(row.account.secretBinding, providers) }}
           </div>
           <div v-else-if="cloning" class="fuse-text-muted">No secret reference</div>
-          <div v-if="row.account.tagIds?.length">Tags · {{ row.account.tagIds.map(id => tags[id] ?? id).join(', ') }}</div>
+          <div v-if="row.account.tagIds?.length">Tags · {{ row.account.tagIds.map(id => tags[id] ?? 'Unavailable tag').join(', ') }}</div>
           <div v-for="(grant, i) in row.account.grants" :key="i">
             <strong>{{ grant.database || 'All databases' }}{{ grant.schema ? '.' + grant.schema : '' }}</strong>
             · {{ grant.privileges?.join(', ') }}
@@ -50,6 +48,8 @@
 </template>
 
 <script setup lang="ts">
+import InventorySearch from '../inventory/InventorySearch.vue'
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import { BulkAccountStatus as Status, SecretBindingKind } from 'api/client'
 import { accountLabel, authLabel, secretLabel, type ReviewRow } from './bulkAccounts'
@@ -66,10 +66,12 @@ const props = defineProps<{
 const emit = defineEmits<{ edit: [row: ReviewRow], restore: [id: string] }>()
 const filter = ref('')
 const visible = computed(() => {
-  const query = filter.value.trim().toLowerCase()
-  return props.rows.filter(r => (accountLabel(r.account) + ' ' + r.target.label).toLowerCase().includes(query))
+  const terms = searchTerms(filter.value)
+  return props.rows.filter(r => matchesSearch(terms, [accountLabel(r.account), r.target.label]))
     .sort((a, b) => priority(b) - priority(a))
 })
+
+defineExpose({ visibleCount: computed(() => visible.value.length), showAll: () => { filter.value = '' } })
 
 function priority(row: ReviewRow) {
   if (props.rows.length <= 8) return 0

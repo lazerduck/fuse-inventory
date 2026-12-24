@@ -11,6 +11,9 @@
 
         <q-space />
 
+        <q-btn v-if="!fuseStore.requireSetup && route.name !== 'viewHome'" flat dense no-caps no-wrap
+          icon="search" aria-label="Find in inventory" :label="$q.screen.gt.sm ? 'Find in inventory' : undefined"
+          :to="{ name: 'viewHome', hash: '#search' }" />
         <InventoryNavigator
           v-if="showInventoryNavigator"
           :kind="navigatorKind"
@@ -933,6 +936,8 @@ h1 {
 /* Navigation shares a single accent; status colours belong to the content. */
 .app-header { background: var(--fuse-card-bg); color: var(--fuse-text); border-bottom: 1px solid var(--fuse-panel-border); }
 .app-header .q-toolbar { min-height: 68px; gap: 8px; padding: 0 20px; }
+.app-header .app-inventory-nav { min-width: 0; flex-wrap: nowrap; }
+.app-header .app-inventory-nav .navigator-select { min-width: 0; width: clamp(150px, 15vw, 260px); }
 .app-brand { display: flex; align-items: center; flex-shrink: 0; }
 .app-brand img { display: block; object-fit: contain; }
 .nav-list { padding: 16px 12px; }
@@ -944,14 +949,25 @@ h1 {
 .nav-group .q-expansion-item__content .q-item { margin-top: 2px; font-size: 13px; padding-left: 20px; }
 .nav-list .nav-active { color: var(--fuse-text); background: var(--fuse-accent-soft); box-shadow: inset 3px 0 var(--q-primary); font-weight: 600; }
 .nav-list .nav-active .q-item__section--avatar { color: var(--q-primary); }
+@media (min-width: 961px) and (max-width: 1120px) {
+  .app-header .q-toolbar { padding-inline: 12px; gap: 4px; }
+  .app-header .app-inventory-nav { margin-right: 4px; }
+}
+@media (max-width: 960px) {
+  .app-header .q-toolbar { flex-wrap: wrap; }
+  .app-inventory-nav { order: 2; flex-basis: 100%; margin: 0 0 8px; }
+  .app-inventory-nav .navigator-select { flex: 1; }
+}
 @media (max-width: 600px) {
   .app-header .q-toolbar { padding: 0 8px; gap: 2px; }
-  /* Reserve room for the five toolbar buttons and license chip on narrow phones. */
-  .app-brand img { width: clamp(72px, 100vw - 248px, 104px); height: 52px; }
-  .app-header .q-toolbar { flex-wrap: wrap; }
+  /* Reserve room for the six toolbar buttons and license chip on narrow phones. */
+  .app-brand img { width: clamp(72px, 100vw - 282px, 104px); height: 52px; }
   .app-header .license-status-label { display: none; }
   .app-header .license-chip { padding: 0 6px; margin: 0 2px; }
   .app-header .license-chip .q-chip__icon { margin: 0; }
-  .app-inventory-nav { order: 2; flex-basis: 100%; margin: 0 0 8px; }
+}
+@media (max-width: 354px) {
+  .app-header .q-toolbar { padding-inline: 4px; gap: 0; }
+  .app-brand img { width: 62px; }
 }
 </style>

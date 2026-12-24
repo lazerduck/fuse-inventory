@@ -21,15 +21,18 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import type { AccountTarget } from '../../composables/useAccountTargets'
 
 const props = defineProps<{ targets: AccountTarget[], single?: boolean }>()
 const selected = defineModel<AccountTarget[]>({ required: true })
 const search = ref('')
-const filtered = computed(() => props.targets.filter(t =>
-  (t.label + ' ' + t.description).toLowerCase().includes(search.value)))
+const filtered = computed(() => {
+  const terms = searchTerms(search.value)
+  return props.targets.filter(t => matchesSearch(terms, [t.label, t.description]))
+})
 function filter(value: string, update: (apply: () => void) => void) {
-  update(() => { search.value = value.toLowerCase().trim() })
+  update(() => { search.value = value })
 }
 </script>

@@ -21,7 +21,8 @@
           <p v-if="description" class="shell-description">{{ description }}</p>
         </div>
         <nav class="header-actions" aria-label="Documentation navigation">
-          <q-btn flat no-caps icon="arrow_back" label="Back to catalogue" :to="cataloguePath" />
+          <q-btn flat no-caps icon="arrow_back" :label="fromApplications ? 'Back to applications' : 'Back to catalogue'"
+            :to="fromApplications ? { name: 'applications' } : cataloguePath" />
           <q-btn v-if="graphNodeId" outline no-caps color="primary" icon="account_tree" label="View in graph" :to="{ name: 'graph', query: { node: graphNodeId } }" />
         </nav>
       </div>
@@ -68,6 +69,7 @@ const columnLayout = computed(() => {
   return 'details-only'
 })
 const route = useRoute()
+const fromApplications = computed(() => route.name === 'viewApp' && window.history.state?.fromApplications === true)
 const store = useFuseStore()
 const cataloguePath = computed(() => validateDocumentationOrigin(route.query.from) ?? '/view')
 const graphNodeId = computed(() => {

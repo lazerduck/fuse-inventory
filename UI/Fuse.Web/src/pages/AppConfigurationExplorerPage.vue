@@ -37,15 +37,15 @@
     <q-card v-if="isAppConfigurationProvider" class="content-card">
       <q-card-section class="row q-col-gutter-md">
         <div class="col-12 col-md-4">
-          <q-input v-model="keySearch" dense outlined clearable label="Search key" placeholder="Shared:ApiUrl">
+          <q-input :model-value="keySearch" dense outlined clearable @update:model-value="keySearch = String($event ?? '')" label="Search key" placeholder="Shared:ApiUrl">
             <template #prepend><q-icon name="search" /></template>
           </q-input>
         </div>
         <div class="col-12 col-md-4">
-          <q-input v-model="keyPrefix" dense outlined clearable label="Key prefix/section" placeholder="Shared:" />
+          <q-input :model-value="keyPrefix" dense outlined clearable @update:model-value="keyPrefix = String($event ?? '')" label="Key prefix/section" placeholder="Shared:" />
         </div>
         <div class="col-12 col-md-4">
-          <q-input v-model="label" dense outlined clearable label="Label filter" placeholder="prod" />
+          <q-input :model-value="label" dense outlined clearable @update:model-value="label = String($event ?? '')" label="Label filter" placeholder="prod" />
         </div>
       </q-card-section>
 
@@ -115,7 +115,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No matching configuration entries found.</div>
+          <InventoryEmpty noun="configuration entries" :query="keySearch" :filtered="!!(keyPrefix.trim() || label.trim())"
+            :loading="isLoading" :failed="!!errorMessage" @clear="keySearch = ''; keyPrefix = ''; label = ''">
+            No configuration entries found.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -180,6 +183,7 @@
 </template>
 
 <script setup lang="ts">
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import SecretReferenceButton from "../components/secretProvider/SecretReferenceButton.vue"
 import { usePersistedFilter } from '../composables/usePersistedTableState'
 import { computed, ref } from 'vue'

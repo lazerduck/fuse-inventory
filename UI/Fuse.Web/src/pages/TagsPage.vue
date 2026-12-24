@@ -32,29 +32,14 @@
         :loading="isLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search tags" />
         </template>
         <template #body-cell-color="props">
           <q-td :props="props">
-            <q-badge
-              v-if="props.row.color"
-              :label="props.row.color"
-              :color="badgeColor(props.row.color)"
-              class="uppercase"
-            />
+            <TagChip v-if="props.row.color" :label="props.row.color" :color="props.row.color" />
             <span v-else class="text-grey">—</span>
           </q-td>
         </template>
@@ -82,7 +67,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No tags defined yet.</div>
+          <InventoryEmpty noun="tags" :query="filter" :loading="isLoading" :failed="!!tagError"
+            @clear="filter = ''">
+            No tags defined yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -170,6 +158,10 @@
 </template>
 
 <script setup lang="ts">
+import TagChip from '../components/tags/TagChip.vue'
+import { filterInventory } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { computed, reactive, ref } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -323,27 +315,6 @@ function confirmDelete(tag: Tag) {
   })
 }
 
-function badgeColor(color: TagColor) {
-  switch (color) {
-    case TagColor.Red:
-      return 'red-6'
-    case TagColor.Green:
-      return 'green-6'
-    case TagColor.Blue:
-      return 'blue-6'
-    case TagColor.Yellow:
-      return 'yellow-7'
-    case TagColor.Purple:
-      return 'purple-5'
-    case TagColor.Orange:
-      return 'orange-6'
-    case TagColor.Teal:
-      return 'teal-5'
-    default:
-      return 'grey-7'
-  }
-}
-
 const createDraft = useDialogDraft(createForm, isCreateDialogOpen)
 const editDraft = useDialogDraft(editForm, isEditDialogOpen)
 </script>
@@ -353,9 +324,5 @@ const editDraft = useDialogDraft(editForm, isEditDialogOpen)
 
 .form-dialog {
   min-width: 440px;
-}
-
-.uppercase {
-  text-transform: uppercase;
 }
 </style>

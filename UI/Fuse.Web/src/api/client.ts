@@ -988,6 +988,15 @@ export interface IFuseApiClient {
   integrationsList(signal?: AbortSignal): Promise<ConfiguredIntegration[]>;
 
   /**
+   * @param body (optional)
+   * @return OK
+   */
+  inventoryBulkEdit(
+    body: BulkInventoryEdit | undefined,
+    signal?: AbortSignal,
+  ): Promise<InventoryEditResponse>;
+
+  /**
    * @return OK
    */
   keycloakIntegrationAll(
@@ -11543,6 +11552,113 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<ConfiguredIntegration[]>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  inventoryBulkEdit(
+    body: BulkInventoryEdit | undefined,
+    signal?: AbortSignal,
+  ): Promise<InventoryEditResponse> {
+    let url_ = this.baseUrl + "/api/Inventory/bulk-edit";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processInventoryBulkEdit(_response);
+    });
+  }
+
+  protected processInventoryBulkEdit(
+    response: Response,
+  ): Promise<InventoryEditResponse> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = InventoryEditResponse.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status === 400) {
+      return response.text().then((_responseText) => {
+        let result400: any = null;
+        let resultData400 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result400 = ProblemDetails.fromJS(resultData400);
+        return throwException(
+          "Bad Request",
+          status,
+          _responseText,
+          _headers,
+          result400,
+        );
+      });
+    } else if (status === 403) {
+      return response.text().then((_responseText) => {
+        let result403: any = null;
+        let resultData403 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result403 = ProblemDetails.fromJS(resultData403);
+        return throwException(
+          "Forbidden",
+          status,
+          _responseText,
+          _headers,
+          result403,
+        );
+      });
+    } else if (status === 409) {
+      return response.text().then((_responseText) => {
+        let result409: any = null;
+        let resultData409 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result409 = ProblemDetails.fromJS(resultData409);
+        return throwException(
+          "Conflict",
+          status,
+          _responseText,
+          _headers,
+          result409,
+        );
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<InventoryEditResponse>(null as any);
   }
 
   /**
@@ -29496,6 +29612,74 @@ export interface IBulkGrantAddition {
   privileges?: Privilege[] | undefined;
 }
 
+export class BulkInventoryEdit implements IBulkInventoryEdit {
+  target?: InventoryEditTarget;
+  action?: InventoryEditAction;
+  rows?: InventoryEditRow[] | undefined;
+  preview?: boolean;
+  tagId?: string | undefined;
+  tagName?: string | undefined;
+  owner?: string | undefined;
+
+  constructor(data?: IBulkInventoryEdit) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.target = _data["target"];
+      this.action = _data["action"];
+      if (Array.isArray(_data["rows"])) {
+        this.rows = [] as any;
+        for (let item of _data["rows"])
+          this.rows!.push(InventoryEditRow.fromJS(item));
+      }
+      this.preview = _data["preview"];
+      this.tagId = _data["tagId"];
+      this.tagName = _data["tagName"];
+      this.owner = _data["owner"];
+    }
+  }
+
+  static fromJS(data: any): BulkInventoryEdit {
+    data = typeof data === "object" ? data : {};
+    let result = new BulkInventoryEdit();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["target"] = this.target;
+    data["action"] = this.action;
+    if (Array.isArray(this.rows)) {
+      data["rows"] = [];
+      for (let item of this.rows)
+        data["rows"].push(item ? item.toJSON() : (undefined as any));
+    }
+    data["preview"] = this.preview;
+    data["tagId"] = this.tagId;
+    data["tagName"] = this.tagName;
+    data["owner"] = this.owner;
+    return data;
+  }
+}
+
+export interface IBulkInventoryEdit {
+  target?: InventoryEditTarget;
+  action?: InventoryEditAction;
+  rows?: InventoryEditRow[] | undefined;
+  preview?: boolean;
+  tagId?: string | undefined;
+  tagName?: string | undefined;
+  owner?: string | undefined;
+}
+
 export enum BulkPasswordSource {
   SecretProvider = "SecretProvider",
 }
@@ -34593,6 +34777,160 @@ export interface IInstanceHealthTransition {
   monitorName?: string | undefined;
   responseTruncated?: boolean;
   responseRedacted?: boolean;
+}
+
+export enum InventoryEditAction {
+  Unspecified = "Unspecified",
+  AddTag = "AddTag",
+  RemoveTag = "RemoveTag",
+  FillOwner = "FillOwner",
+}
+
+export class InventoryEditResponse implements IInventoryEditResponse {
+  results?: InventoryEditResult[] | undefined;
+
+  constructor(data?: IInventoryEditResponse) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      if (Array.isArray(_data["results"])) {
+        this.results = [] as any;
+        for (let item of _data["results"])
+          this.results!.push(InventoryEditResult.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): InventoryEditResponse {
+    data = typeof data === "object" ? data : {};
+    let result = new InventoryEditResponse();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    if (Array.isArray(this.results)) {
+      data["results"] = [];
+      for (let item of this.results)
+        data["results"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IInventoryEditResponse {
+  results?: InventoryEditResult[] | undefined;
+}
+
+export class InventoryEditResult implements IInventoryEditResult {
+  id?: string;
+  status?: InventoryEditStatus;
+
+  constructor(data?: IInventoryEditResult) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.status = _data["status"];
+    }
+  }
+
+  static fromJS(data: any): InventoryEditResult {
+    data = typeof data === "object" ? data : {};
+    let result = new InventoryEditResult();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["status"] = this.status;
+    return data;
+  }
+}
+
+export interface IInventoryEditResult {
+  id?: string;
+  status?: InventoryEditStatus;
+}
+
+export class InventoryEditRow implements IInventoryEditRow {
+  id?: string;
+  updatedAt?: Date;
+  revision?: string | undefined;
+
+  constructor(data?: IInventoryEditRow) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.updatedAt = _data["updatedAt"]
+        ? new Date(_data["updatedAt"].toString())
+        : (undefined as any);
+      this.revision = _data["revision"];
+    }
+  }
+
+  static fromJS(data: any): InventoryEditRow {
+    data = typeof data === "object" ? data : {};
+    let result = new InventoryEditRow();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["updatedAt"] = this.updatedAt
+      ? this.updatedAt.toISOString()
+      : (undefined as any);
+    data["revision"] = this.revision;
+    return data;
+  }
+}
+
+export interface IInventoryEditRow {
+  id?: string;
+  updatedAt?: Date;
+  revision?: string | undefined;
+}
+
+export enum InventoryEditStatus {
+  Ready = "Ready",
+  Updated = "Updated",
+  Unchanged = "Unchanged",
+  Stale = "Stale",
+  Missing = "Missing",
+}
+
+export enum InventoryEditTarget {
+  Unspecified = "Unspecified",
+  Application = "Application",
+  DataStore = "DataStore",
+  Platform = "Platform",
 }
 
 export class InventoryOrigin implements IInventoryOrigin {

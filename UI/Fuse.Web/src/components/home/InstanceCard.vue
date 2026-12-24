@@ -85,7 +85,7 @@
         <TagChip
           v-for="tagId in instance.tagIds"
           :key="tagId"
-          :label="tagInfoLookup[tagId]?.name ?? tagId"
+          :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
           :color="tagInfoLookup[tagId]?.color"
           size="xs"
         />

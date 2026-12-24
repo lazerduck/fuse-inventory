@@ -75,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../../../utils/inventorySearch'
 import { useDialogDraft } from '../../../composables/useDialogDraft'
 import { computed, reactive, ref, watch } from 'vue'
 import type { Privilege } from 'api/client'
@@ -146,10 +147,8 @@ function initializeForm() {
 
 function filterDatabaseOptions(value: string, update: (callback: () => void) => void) {
   update(() => {
-    const needle = value.toLowerCase()
-    filteredDatabaseOptions.value = props.databaseOptions.filter((option) =>
-      option.label.toLowerCase().includes(needle)
-    )
+    const terms = searchTerms(value)
+    filteredDatabaseOptions.value = props.databaseOptions.filter(option => matchesSearch(terms, [option.label]))
   })
 }
 
