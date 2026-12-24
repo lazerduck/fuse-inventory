@@ -18,7 +18,7 @@
     <PackageReference Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
     <!-- Keep SqlClient's cryptography dependencies on the supported, security-patched .NET 10 line. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.16" />
