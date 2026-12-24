@@ -18,6 +18,7 @@
       {{ brokerError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.MessageBrokersRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.MessageBrokersRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view message brokers. Please log in with appropriate credentials.
     </q-banner>
@@ -29,23 +30,13 @@
         :rows="brokers"
         :columns="columns"
         row-key="id"
-        :loading="isLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search message brokers" />
         </template>
         <template #body-cell-environment="props">
           <q-td :props="props">
@@ -58,7 +49,7 @@
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
@@ -89,7 +80,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No message brokers yet.</div>
+          <InventoryEmpty noun="message brokers" :query="filter" :loading="listLoading" :failed="!!brokerError"
+            @clear="filter = ''">
+            No message brokers yet.
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -108,6 +102,10 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { filterInventory, tagNames } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { usePersistedTableState } from '../composables/usePersistedTableState'
 import { computed, ref, reactive } from 'vue'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
@@ -126,8 +124,8 @@ import TagChip from '../components/tags/TagChip.vue'
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
-const tagsStore = useTags()
-const environmentsStore = useEnvironments()
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
+const environmentsStore = useEnvironments(() => fuseStore.hasPermission(Permission.EnvironmentsRead))
 
 const pagination = reactive({ rowsPerPage: 10, page: 1 })
 const filter = ref('')
@@ -135,22 +133,25 @@ usePersistedTableState({ filter, pagination, filterStorageKey: 'MessageBrokersPa
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['messageBrokers'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.MessageBrokersRead)),
   queryFn: () => client.messageBrokerAll()
 })
 
 const brokers = computed(() => data.value ?? [])
 const brokerError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
+const lookups = [tagsStore, environmentsStore]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 const environmentLookup = environmentsStore.lookup
 
 const columns: QTableColumn<MessageBroker>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
   { name: 'kind', label: 'Kind', field: 'kind', align: 'left', sortable: true },
-  { name: 'environment', label: 'Environment', field: 'environmentId', align: 'left', sortable: true },
+  { name: 'environment', label: 'Environment', field: row => environmentLookup.value[row.environmentId ?? ''], align: 'left', sortable: true },
   { name: 'connectionUri', label: 'Connection URI', field: 'connectionUri', align: 'left' },
   { name: 'description', label: 'Description', field: 'description', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

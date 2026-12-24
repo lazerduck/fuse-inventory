@@ -19,43 +19,32 @@
       {{ dataStoreError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.DataStoresRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.DataStoresRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view data stores. Please log in with appropriate credentials.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.DataStoresRead)" class="content-card">
-      <q-table
-        flat
-        bordered
+      <InventoryTable
+        :target="InventoryEditTarget.DataStore"
+        :selectable="canEdit && fuseStore.hasPermission(Permission.TagsRead)"
+        v-model:filter="filter" :page-size="pagination.rowsPerPage"
+        noun="data stores"
+        :row-label="row => [row.name, environmentLookup[row.environmentId ?? '']].filter(Boolean).join(' — ')"
         :rows="dataStores"
         :columns="columns"
-        row-key="id"
-        :loading="isLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
         data-tour-id="data-stores-table"
       >
-        <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </template>
         <template #body-cell-environment="props">
-          <q-td :props="props">
+          <q-td :props="props" data-label="Environment">
             {{ environmentLookup[props.row.environmentId ?? ''] ?? '—' }}
           </q-td>
         </template>
         <template #body-cell-platform="props">
-          <q-td :props="props">
+          <q-td :props="props" data-label="Platform">
             {{ platformLookup[props.row.platformId ?? ''] ?? '—' }}
           </q-td>
         </template>
@@ -65,21 +54,17 @@
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
-            <span v-else class="text-grey">—</span>
+            <span v-else class="no-value fuse-text-muted">—</span>
           </q-td>
         </template>
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn aria-label="Edit data store"
-              flat 
-              dense 
-              round 
-              icon="edit" 
-              color="primary" 
+            <q-btn :aria-label="(canEdit ? 'Edit data store ' : 'View data store ') + props.row.name"
+              flat dense no-caps :label="canEdit ? 'Edit' : 'View'" color="primary"
               :disable="!fuseStore.hasPermission(Permission.DataStoresRead)"
               @click="openEditDialog(props.row)" 
             />
@@ -87,13 +72,13 @@
               flat
               dense
               round
-              icon="history" aria-label="View data store history"
+              icon="history" :aria-label="'View data store history for ' + props.row.name"
               color="info"
               class="q-ml-xs"
               :disable="!props.row.id"
               @click="openHistoryDialog(props.row)"
             />
-            <q-btn aria-label="Delete data store"
+            <q-btn :aria-label="'Delete data store ' + props.row.name"
               flat
               dense
               round
@@ -106,9 +91,12 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">No data stores documented.</div>
+          <InventoryEmpty noun="data stores" :query="filter" :loading="listLoading" :failed="!!dataStoreError"
+            @clear="filter = ''">
+            No data stores documented.
+          </InventoryEmpty>
         </template>
-      </q-table>
+      </InventoryTable>
     </q-card>
 
     <q-dialog v-model="isFormDialogOpen" persistent>
@@ -146,11 +134,15 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { tagNames } from '../utils/inventorySearch'
+import InventoryTable from '../components/inventory/InventoryTable.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { computed, reactive, ref } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { Notify, Dialog } from 'quasar'
 import type { QTableColumn } from 'quasar'
-import { DataStore, CreateDataStore, UpdateDataStore, EntityType } from 'api/client'
+import { InventoryEditTarget, DataStore, CreateDataStore, UpdateDataStore, EntityType } from 'api/client'
 import { Permission } from 'permissions'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
@@ -176,9 +168,10 @@ interface DataStoreFormModel {
 const client = useFuseClient()
 const queryClient = useQueryClient()
 const fuseStore = useFuseStore()
-const environmentsStore = useEnvironments()
-const platformsStore = usePlatforms()
-const tagsStore = useTags()
+const canEdit = computed(() => fuseStore.hasPermission(Permission.DataStoresUpdate))
+const environmentsStore = useEnvironments(() => fuseStore.hasPermission(Permission.EnvironmentsRead))
+const platformsStore = usePlatforms(() => fuseStore.hasPermission(Permission.PlatformsRead))
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
 
 // sessionStorage persistence for filter and pagination state
 const STORAGE_KEY_FILTER = 'DataStoresPage_filter'
@@ -195,22 +188,24 @@ usePersistedTableState({
 })
 
 
-const { data, isLoading, error } = useDataStores()
+const { data, isLoading, error } = useDataStores(() => fuseStore.hasPermission(Permission.DataStoresRead))
 
 const dataStores = computed(() => data.value ?? [])
 const dataStoreError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
 const environmentLookup = environmentsStore.lookup
 const platformLookup = platformsStore.lookup
+const lookups = [tagsStore, environmentsStore, platformsStore]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const columns: QTableColumn<DataStore>[] = [
   { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
   { name: 'kind', label: 'Kind', field: 'kind', align: 'left' },
   { name: 'connectionUri', label: 'Connection URI', field: 'connectionUri', align: 'left' },
-  { name: 'environment', label: 'Environment', field: 'environmentId', align: 'left' },
-  { name: 'platform', label: 'Platform', field: 'platformId', align: 'left' },
-  { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+  { name: 'environment', label: 'Environment', field: row => environmentLookup.value[row.environmentId ?? ''], align: 'left' },
+  { name: 'platform', label: 'Platform', field: row => platformLookup.value[row.platformId ?? ''], align: 'left' },
+  { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
   { name: 'actions', label: '', field: (row) => row.id, align: 'right' }
 ]
 

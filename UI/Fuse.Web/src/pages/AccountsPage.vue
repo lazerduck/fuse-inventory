@@ -6,8 +6,8 @@
         <p class="subtitle">Manage credentials, authorisations, and grants for your targets.</p>
       </div>
       <div class="account-actions">
-        <q-btn v-if="canAddGrants" flat color="primary" icon="key" label="Add grants"
-          :disable="!accounts.length" @click="action = 'grants'" />
+        <q-btn v-if="canAddGrants" flat color="primary" icon="key" :label="selected.length ? 'Add grants (' + selected.length + ')' : 'Add grants'"
+          :disable="!accounts.length || mixedTargets || selected.length > 100" @click="action = 'grants'" />
         <q-btn outline color="primary" icon="group_add" label="Create multiple"
           :disable="!canCreate" @click="action = 'create'" />
         <q-btn color="primary" label="Create Account" icon="add"
@@ -19,6 +19,7 @@
       {{ accountError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.AccountsRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.AccountsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view accounts. Please log in with appropriate credentials.
     </q-banner>
@@ -27,17 +28,24 @@
       v-if="action"
       :mode="action"
       :accounts="accounts"
+      :initial-accounts="action === 'grants' ? selected : undefined"
+      @saved="selected = []"
       :can-submit="action === 'grants' ? canAddGrants : canCreate"
       @close="action = null"
     />
+    <q-banner v-if="mixedTargets" dense role="status" class="q-mb-sm">
+      Choose accounts on one target to add grants. Your selection spans multiple targets.
+    </q-banner>
     <AccountsTable
+      v-model:selected="selected"
+      :can-add-grants="canAddGrants"
       v-if="fuseStore.hasPermission(Permission.AccountsRead)"
       :accounts="accounts"
-      :loading="isLoading"
+      :loading="listLoading"
+      :failed="!!accountError"
       :pagination="pagination"
       :tag-info-lookup="tagInfoLookup"
       :target-resolver="resolveTargetName"
-      :can-modify="fuseStore.hasPermission(Permission.AccountsRead)"
       :can-delete="fuseStore.hasPermission(Permission.AccountsDelete)"
       @edit="(account) => router.push(`/accounts/${account.id}/edit`)"
       @delete="confirmDelete"
@@ -47,7 +55,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { computed, ref, shallowRef } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRouter } from 'vue-router'
 import { Notify, Dialog } from 'quasar'
@@ -65,21 +74,27 @@ const client = useFuseClient()
 const queryClient = useQueryClient()
 const router = useRouter()
 const fuseStore = useFuseStore()
-const tagsStore = useTags()
-const { resolveTargetName } = useAccountTargets()
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
+const { resolveTargetName, queries: targetQueries } = useAccountTargets()
 const canCreate = computed(() => fuseStore.hasPermission(Permission.AccountsCreate))
 const canAddGrants = computed(() => fuseStore.hasPermission(Permission.AccountsRead) && fuseStore.hasPermission(Permission.AccountsUpdate))
+const selected = shallowRef<Account[]>([])
+const mixedTargets = computed(() => selected.value.some(account =>
+  account.targetId !== selected.value[0]?.targetId || account.targetKind !== selected.value[0]?.targetKind))
 const action = ref<'create' | 'grants' | null>(null)
 const pagination = { rowsPerPage: 10 }
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['accounts'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.AccountsRead)),
   queryFn: () => client.accountAll()
 })
 
 const accounts = computed(() => data.value ?? [])
 const accountError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
+const lookups = [tagsStore, ...targetQueries]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const deleteMutation = useMutation({

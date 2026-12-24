@@ -42,7 +42,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/insights/documentation-completeness');
     await page.getByPlaceholder('Search alerts...').fill(suffix);
     const row = page.getByRole('row').filter({ hasText: app.name }).filter({ hasText: 'Health URI is not set' });
-    const action = row.getByRole('button', { name: 'Open Instance' });
+    const action = row.getByRole('button', { name: /Open Instance/ });
     await expect(action).toBeEnabled();
     await expect.soft.poll(() => contrastRatio(action), { timeout: 2000 }).toBeGreaterThanOrEqual(4.5);
     await action.focus();
@@ -50,3 +50,18 @@ for (const theme of ['light', 'dark']) {
     await expect(page).toHaveURL(new RegExp('/applications/' + app.id + '/instances/' + instance.id + '$'));
   });
 }
+
+test('a yellow tag uses readable text in both themes', async ({ authenticatedPage: page, adminApi }) => {
+  const name = 'Harness-' + randomUUID().slice(0, 8);
+  const tag = await (await adminApi.post('/api/tag', { data: { name, color: 'Yellow' } })).json();
+  const app = await adminApi.post('/api/application', { data: { name: 'Card reader ' + name, tagIds: [tag.id] } });
+  expect(app.ok()).toBeTruthy();
+  await page.goto('/applications');
+  await page.getByRole('textbox', { name: 'Search applications' }).fill(name);
+  const chip = page.locator('tbody .tag-chip').getByText(name, { exact: true });
+  await expect(chip).toBeVisible();
+  await expect.poll(() => contrastRatio(chip)).toBeGreaterThanOrEqual(4.5);
+  await page.getByRole('button', { name: 'Switch to dark theme', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+  await expect.poll(() => contrastRatio(chip)).toBeGreaterThanOrEqual(4.5);
+});

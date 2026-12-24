@@ -18,6 +18,7 @@
       {{ identityError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.IdentitiesRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.IdentitiesRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view identities. Please log in with appropriate credentials.
     </q-banner>
@@ -25,11 +26,12 @@
     <IdentitiesTable
       v-if="fuseStore.hasPermission(Permission.IdentitiesRead)"
       :identities="identities"
-      :loading="isLoading"
+      :loading="listLoading"
+      :failed="!!identityError"
       :pagination="pagination"
       :tag-info-lookup="tagInfoLookup"
       :owner-instance-resolver="resolveOwnerInstance"
-      :can-modify="fuseStore.hasPermission(Permission.IdentitiesRead)"
+      :can-edit="fuseStore.hasPermission(Permission.IdentitiesUpdate)"
       :can-delete="fuseStore.hasPermission(Permission.IdentitiesDelete)"
       @edit="(identity) => router.push(`/identities/${identity.id}/edit`)"
       @delete="confirmDelete"
@@ -39,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
 import { computed } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRouter } from 'vue-router'
@@ -57,20 +60,23 @@ const client = useFuseClient()
 const queryClient = useQueryClient()
 const router = useRouter()
 const fuseStore = useFuseStore()
-const tagsStore = useTags()
-const applicationsQuery = useApplications()
-const environmentsQuery = useEnvironments()
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
+const applicationsQuery = useApplications(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+const environmentsQuery = useEnvironments(() => fuseStore.hasPermission(Permission.EnvironmentsRead))
 
 const pagination = { rowsPerPage: 10 }
 
 const { data, isLoading, error } = useQuery({
   queryKey: ['identities'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.IdentitiesRead)),
   queryFn: () => client.identityAll()
 })
 
 const identities = computed(() => data.value ?? [])
 const identityError = computed(() => (error.value ? getErrorMessage(error.value) : null))
 
+const lookups = [tagsStore, applicationsQuery, environmentsQuery]
+const listLoading = computed(() => isLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const deleteMutation = useMutation({
@@ -94,23 +100,21 @@ function confirmDelete(identity: Identity) {
   }).onOk(() => deleteMutation.mutate(identity.id!))
 }
 
-function resolveOwnerInstance(identity: Identity) {
-  const ownerId = identity.ownerInstanceId
-  if (!ownerId) return '—'
-  
-  const apps = applicationsQuery.data.value ?? []
-  const environments = environmentsQuery.data.value ?? []
-  
-  for (const app of apps) {
-    const inst = (app.instances ?? []).find((i) => i.id === ownerId)
-    if (inst) {
-      const appName = app.name ?? app.id ?? 'Application'
-      const envName = environments.find((e) => e.id === inst.environmentId)?.name ?? inst.environmentId ?? '—'
-      return `${appName} — ${envName}`
+const ownerInstances = computed(() => {
+  const names = new Map<string, string>()
+  for (const app of applicationsQuery.data.value ?? []) {
+    for (const instance of app.instances ?? []) {
+      if (!instance.id) continue
+      const env = environmentsQuery.lookup.value[instance.environmentId ?? ''] ?? 'Unknown environment'
+      names.set(instance.id, (app.name ?? 'Application') + ' — ' + env)
     }
   }
-  
-  return ownerId
+  return names
+})
+
+function resolveOwnerInstance(identity: Identity) {
+  if (!identity.ownerInstanceId) return '—'
+  return ownerInstances.value.get(identity.ownerInstanceId) ?? 'Unavailable instance'
 }
 </script>
 

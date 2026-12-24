@@ -1,5 +1,6 @@
 import { computed, type Ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import { useApplications } from './useApplications'
 import { useKumaIntegrations } from './useKumaIntegrations'
 import type { HealthStatusResponse } from '../types/health'
@@ -34,13 +35,11 @@ export function useApplicationHealth(options?: UseApplicationHealthOptions) {
     queryFn: async (): Promise<ApplicationHealthStats> => {
       const applications = applicationsQuery.data.value ?? []
       const filterEnvIds = options?.environmentIds?.value ?? []
-      const searchText = (options?.searchText?.value ?? '').toLowerCase().trim()
+      const terms = searchTerms(options?.searchText?.value)
       const includeInstances = options?.includeInstances?.value ?? true
       
       // Filter applications by search text first
-      const filteredApps = searchText 
-        ? applications.filter(app => (app.name ?? '').toLowerCase().includes(searchText))
-        : applications
+      const filteredApps = applications.filter(app => matchesSearch(terms, [app.name]))
       
       // If instances are not included in the filter, don't show health stats
       if (!includeInstances) {

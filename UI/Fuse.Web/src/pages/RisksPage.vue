@@ -22,6 +22,7 @@
       You do not have permission to view risks. Please log in with appropriate credentials.
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.RisksRead)" :queries="lookups" />
     <q-card v-if="fuseStore.hasPermission(Permission.RisksRead)" class="content-card">
       <q-table
         flat
@@ -29,10 +30,10 @@
         :rows="filteredRisks"
         :columns="columns"
         row-key="id"
-        :loading="risksLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
+        :filter-method="filterInventory" :filter="filter"
       >
         <template #top-left>
           <q-select
@@ -49,21 +50,11 @@
           />
         </template>
         <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            debounce="300"
-            placeholder="Search by title..."
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search risks" />
         </template>
         <template #body-cell-targetType="props">
           <q-td :props="props">
-            <q-badge :label="props.row.targetType" color="grey-7" />
+            <q-badge :label="props.value" color="grey-7" />
           </q-td>
         </template>
         <template #body-cell-targetName="props">
@@ -124,9 +115,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">
+          <InventoryEmpty noun="risks" :query="filter" :loading="listLoading" :failed="!!risksError" :filtered="!!targetTypeFilter"
+            @clear="filter = ''; targetTypeFilter = null">
             No risks found. Create one to get started.
-          </div>
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -134,6 +126,11 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { useEnvironments } from '../composables/useEnvironments'
+import { filterInventory } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { usePersistedFilter } from '../composables/usePersistedTableState'
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -158,18 +155,23 @@ const queryClient = useQueryClient()
 
 const { data: risks, isLoading: risksLoading, error: risksError } = useQuery({
   queryKey: ['risks'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.RisksRead)),
   queryFn: () => client.riskAll()
 })
 
-const { data: positions } = useQuery({
+const positions = useQuery({
   queryKey: ['positions'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.PositionsRead)),
   queryFn: () => client.positionAll()
 })
-const { data: applications } = useApplications()
-const { data: accounts } = useAccounts()
-const { data: identities } = useIdentities()
-const { data: dataStores } = useDataStores()
-const { data: externalResources } = useExternalResources()
+const applications = useApplications(() => fuseStore.hasPermission(Permission.ApplicationsRead))
+const accounts = useAccounts(() => fuseStore.hasPermission(Permission.AccountsRead))
+const identities = useIdentities(() => fuseStore.hasPermission(Permission.IdentitiesRead))
+const dataStores = useDataStores(() => fuseStore.hasPermission(Permission.DataStoresRead))
+const externalResources = useExternalResources(() => fuseStore.hasPermission(Permission.ExternalResourcesRead))
+const environments = useEnvironments(() => fuseStore.hasPermission(Permission.EnvironmentsRead))
+const lookups = [positions, applications, accounts, identities, dataStores, externalResources, environments]
+const listLoading = computed(() => risksLoading.value || lookups.some(q => q.isLoading.value))
 
 // sessionStorage persistence for filter and pagination state
 const STORAGE_KEY_FILTER = 'RisksPage_filter'
@@ -210,14 +212,14 @@ const columns: QTableColumn[] = [
   {
     name: 'targetType',
     label: 'Target Type',
-    field: 'targetType',
+    field: (row: Risk) => targetTypeOptions.find(option => option.value === row.targetType)?.label ?? row.targetType,
     align: 'left',
     sortable: true
   },
   {
     name: 'targetName',
     label: 'Target',
-    field: 'targetId',
+    field: (row: Risk) => getTargetName(row.targetType ?? '', row.targetId ?? ''),
     align: 'left',
     sortable: false
   },
@@ -245,7 +247,7 @@ const columns: QTableColumn[] = [
   {
     name: 'owner',
     label: 'Owner',
-    field: 'ownerPositionId',
+    field: (row: Risk) => positionLookup.value[row.ownerPositionId ?? ''],
     align: 'left',
     sortable: false
   },
@@ -260,10 +262,8 @@ const columns: QTableColumn[] = [
 
 const positionLookup = computed(() => {
   const lookup: Record<string, string> = {}
-  if (positions.value) {
-    positions.value.forEach((p: any) => {
-      lookup[p.id] = p.name
-    })
+  for (const p of positions.data.value ?? []) {
+    if (p.id && p.name) lookup[p.id] = p.name
   }
   return lookup
 })
@@ -280,34 +280,33 @@ const filteredRisks = computed(() => {
   return filtered
 })
 
-function getTargetName(targetType: string, targetId: string): string {
-  switch (targetType) {
-    case 'Application':
-      if (!applications.value) return targetId
-      return (applications.value as any[]).find((a: any) => a.id === targetId)?.name ?? targetId
-    case 'ApplicationInstance': {
-      if (!applications.value) return targetId
-      for (const app of (applications.value as any[])) {
-        const instance = app.instances?.find((i: any) => i.id === targetId)
-        if (instance) return `${app.name} - ${instance.friendlyName || instance.name || 'Instance'}`
-      }
-      return targetId
+const targetNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const app of applications.data.value ?? []) {
+    if (app.id && app.name) names.set('Application/' + app.id, app.name)
+    for (const instance of app.instances ?? []) {
+      if (!instance.id) continue
+      const env = environments.lookup.value[instance.environmentId ?? ''] ?? 'Unknown environment'
+      names.set('ApplicationInstance/' + instance.id, (app.name ?? 'Application') + ' — ' + env)
     }
-    case 'Account':
-      if (!accounts.value) return targetId
-      return (accounts.value as any[]).find((a: any) => a.id === targetId)?.userName ?? targetId
-    case 'Identity':
-      if (!identities.value) return targetId
-      return (identities.value as any[]).find((i: any) => i.id === targetId)?.name ?? targetId
-    case 'DataStore':
-      if (!dataStores.value) return targetId
-      return (dataStores.value as any[]).find((d: any) => d.id === targetId)?.name ?? targetId
-    case 'ExternalResource':
-      if (!externalResources.value) return targetId
-      return (externalResources.value as any[]).find((e: any) => e.id === targetId)?.name ?? targetId
-    default:
-      return targetId
   }
+  for (const account of accounts.data.value ?? []) {
+    if (account.id && account.userName) names.set('Account/' + account.id, account.userName)
+  }
+  for (const identity of identities.data.value ?? []) {
+    if (identity.id && identity.name) names.set('Identity/' + identity.id, identity.name)
+  }
+  for (const store of dataStores.data.value ?? []) {
+    if (store.id && store.name) names.set('DataStore/' + store.id, store.name)
+  }
+  for (const resource of externalResources.data.value ?? []) {
+    if (resource.id && resource.name) names.set('ExternalResource/' + resource.id, resource.name)
+  }
+  return names
+})
+
+function getTargetName(targetType: string, targetId: string) {
+  return targetNames.value.get(targetType + '/' + targetId) ?? 'Unavailable target'
 }
 
 function getImpactColor(impact: string): string {

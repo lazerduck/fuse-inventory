@@ -58,7 +58,7 @@
         <TagChip
           v-for="tagId in dataStore.tagIds"
           :key="tagId"
-          :label="tagInfoLookup[tagId]?.name ?? tagId"
+          :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
           :color="tagInfoLookup[tagId]?.color"
           size="xs"
         />

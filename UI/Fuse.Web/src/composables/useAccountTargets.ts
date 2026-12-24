@@ -1,4 +1,6 @@
 import { computed } from 'vue'
+import { Permission } from 'permissions'
+import { useFuseStore } from '../stores/FuseStore'
 import { TargetKind, type IAccount } from 'api/client'
 import { useApplications } from './useApplications'
 import { useDataStores } from './useDataStores'
@@ -16,14 +18,15 @@ export interface AccountTarget {
 
 // Use the same names in the account table, the target picker and the final review.
 export function useAccountTargets() {
-  const apps = useApplications()
-  const stores = useDataStores()
-  const brokers = useMessageBrokers()
-  const external = useExternalResources()
-  const envs = useEnvironments()
+  const store = useFuseStore()
+  const apps = useApplications(() => store.hasPermission(Permission.ApplicationsRead))
+  const stores = useDataStores(() => store.hasPermission(Permission.DataStoresRead))
+  const brokers = useMessageBrokers(() => store.hasPermission(Permission.MessageBrokersRead))
+  const external = useExternalResources(() => store.hasPermission(Permission.ExternalResourcesRead))
+  const envs = useEnvironments(() => store.hasPermission(Permission.EnvironmentsRead))
   const targets = computed<AccountTarget[]>(() => {
     function name(resource: string | undefined, id?: string) {
-      return [resource, id && (envs.lookup.value[id] ?? id)].filter(Boolean).join(' — ')
+      return [resource, id && (envs.lookup.value[id] ?? 'Unknown environment')].filter(Boolean).join(' — ')
     }
     return [
       ...(apps.data.value ?? []).flatMap(app => (app.instances ?? []).map(i => ({
@@ -36,7 +39,7 @@ export function useAccountTargets() {
         id: b.id!, kind: TargetKind.MessageBroker, label: name(b.name, b.environmentId), description: b.kind || 'Message broker'
       })),
       ...(external.data.value ?? []).map(e => ({
-        id: e.id!, kind: TargetKind.External, label: e.name ?? e.id!, description: 'External resource'
+        id: e.id!, kind: TargetKind.External, label: e.name ?? 'External resource', description: 'External resource'
       }))
     ].filter(t => !!t.id).sort((a, b) => a.label.localeCompare(b.label))
   })
@@ -45,7 +48,7 @@ export function useAccountTargets() {
     if (!account.targetId) return '—'
     const legacy = account.targetKind === TargetKind.Application
       ? apps.data.value?.find(a => a.id === account.targetId)?.name : undefined
-    return lookup.value.get(account.targetId)?.label ?? legacy ?? account.targetId
+    return lookup.value.get(account.targetId)?.label ?? legacy ?? 'Unavailable target'
   }
-  return { targets, lookup, resolveTargetName }
+  return { targets, lookup, resolveTargetName, queries: [apps, stores, brokers, external, envs] }
 }

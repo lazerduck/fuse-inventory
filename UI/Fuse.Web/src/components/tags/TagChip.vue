@@ -1,12 +1,10 @@
 <template>
   <q-chip
     dense
-    outline
-    :color="chipColor"
-    :text-color="chipColor"
-    :size="size"
+    class="tag-chip"
+    :size="size === 'sm' || size === 'xs' ? '12px' : size"
   >
-    {{ label }}
+    <span class="tag-dot" :class="'bg-' + chipColor" aria-hidden="true" />{{ label }}
   </q-chip>
 </template>
 
@@ -47,3 +45,9 @@ const chipColor = computed(() => {
   }
 })
 </script>
+
+<style scoped>
+.tag-chip { background: var(--fuse-card-bg); color: var(--fuse-text); border: 1px solid var(--fuse-panel-border); height: auto; min-height: 24px; }
+.tag-chip :deep(.q-chip__content) { white-space: normal; overflow-wrap: anywhere; }
+.tag-dot { width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1px #0002; }
+</style>

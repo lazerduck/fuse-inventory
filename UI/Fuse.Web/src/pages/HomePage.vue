@@ -117,9 +117,8 @@
       <q-slide-transition>
         <div v-show="explorerExpanded" class="explorer-content">
           <div class="filters">
-            <q-input v-model="searchText" dense outlined clearable debounce="150" class="filter-control" placeholder="Search names, URIs, platforms, tags…">
-              <template #prepend><q-icon name="search" /></template>
-            </q-input>
+            <InventorySearch v-model="searchText" class="filter-control" label="Search inventory explorer"
+              placeholder="Search names, URIs, platforms, tags…" />
             <q-select v-model="selectedEnvironments" dense outlined multiple emit-value map-options clearable :options="environmentOptions" class="filter-control" label="Environments" :display-value="environmentDisplay" />
             <q-select v-model="selectedItemTypes" dense outlined multiple emit-value map-options clearable :options="itemTypeOptions" class="filter-control" label="Item types" :display-value="itemTypeDisplay" />
           </div>
@@ -132,7 +131,9 @@
               <InventoryExternalResourceCard v-else :external-resource="item.data.externalResource" :tag-info-lookup="tagInfoLookup" />
             </template>
           </div>
-          <div v-else class="empty-panel"><q-icon name="search_off" color="grey-5" size="36px" /><span>{{ inventoryIncomplete ? 'Some inventory is unavailable. No matches in the available data.' : 'No inventory items match these filters.' }}</span></div>
+          <div v-else class="empty-panel"><q-icon name="search_off" color="grey-5" size="36px" /><span>{{ inventoryIncomplete ? 'Some inventory is unavailable. No matches in the available data.' : 'No inventory items match these filters.' }}</span>
+            <q-btn v-if="searchText || selectedEnvironments?.length || selectedItemTypes?.length" flat no-caps color="primary" label="Clear filters" @click="searchText = ''; selectedEnvironments = []; selectedItemTypes = []" />
+          </div>
 
           <q-pagination v-if="pageCount > 1" v-model="inventoryPage" :max="pageCount" :max-pages="7" boundary-numbers direction-links class="pagination" />
         </div>
@@ -143,6 +144,8 @@
 </template>
 
 <script setup lang="ts">
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import { matchesSearch, searchTerms, tagNames } from '../utils/inventorySearch'
 import { computed, ref, watch, type Ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { HealthCheckProvider, InstanceHealthState, RiskImpact, RiskStatus, SecurityPosture, TargetKind, type ActivityFeedItem } from 'api/client'
@@ -161,7 +164,7 @@ import InventoryDataStoreCard from '../components/home/InventoryDataStoreCard.vu
 import InventoryExternalResourceCard from '../components/home/InventoryExternalResourceCard.vue'
 import { getErrorMessage, isAuthOrPermissionError } from '../utils/error'
 import { useFuseStore } from '../stores/FuseStore'
-import { documentationIssues } from '../utils/documentationIssues'
+import { deploymentLabels, documentationIssues, issueText } from '../utils/documentationIssues'
 
 type InventoryType = 'instance' | 'datastore' | 'external'
 interface InventoryItem { key: string; type: InventoryType; name: string; searchText: string; data: any }
@@ -173,7 +176,7 @@ const ALL_ITEM_TYPES: InventoryType[] = ['instance', 'datastore', 'external']
 const client = useFuseClient()
 const fuseStore = useFuseStore()
 
-const searchText = ref<string | null>('')
+const searchText = ref('')
 const selectedEnvironments = ref<string[] | null>([])
 const selectedItemTypes = ref<InventoryType[] | null>([])
 const inventoryPage = ref(1)
@@ -241,7 +244,7 @@ const summaries = computed(() => {
         to: canReadApps && healthMonitoringEnabled.value ? '/health' : undefined },
     { label: 'Required gaps', value: requiredGapCount.value ?? '—', detail: requiredGapCount.value === undefined
       ? missingDetail('documentation', canReadApps, completenessQuery.isLoading.value || applicationsQuery.isLoading.value)
-      : 'Missing required documentation', icon: 'fact_check', color: requiredGapCount.value === undefined ? 'grey-7' : requiredGapCount.value ? 'warning' : 'positive',
+      : `Missing fields across ${documentationGaps.value?.length} ${documentationGaps.value?.length === 1 ? 'record' : 'records'}`, icon: 'fact_check', color: requiredGapCount.value === undefined ? 'grey-7' : requiredGapCount.value ? 'warning' : 'positive',
       to: canReadApps ? '/insights/documentation-completeness' : undefined },
     { label: 'High risks', value: riskCount ?? '—', detail: riskCount === undefined
       ? missingDetail('risks', canReadRisks, risksQuery.isLoading.value) : 'Open high or critical risks',
@@ -258,14 +261,16 @@ const documentationGaps = computed(() => {
     if (!app.id) continue
     const name = app.name || 'Application'
     const appUrl = `/applications/${app.id}`
-    const { application, instances } = documentationIssues(byApp.get(app.id))
-    if (application.required.length) gaps.push({ key: `docs-${app.id}`, title: name, detail: application.required.join(' · '), to: appUrl, count: application.required.length })
+    const assessment = byApp.get(app.id)
+    if (!assessment?.documentationGaps) return undefined
+    const { application, instances } = documentationIssues(assessment)
+    const names = deploymentLabels(app.instances, environmentLookup.value, platformLookup.value)
+    if (application.required.length) gaps.push({ key: `docs-${app.id}`, title: name, detail: application.required.map(issueText).join(' · '), to: appUrl, count: application.required.length })
     for (const { instanceId, required } of instances) {
       if (!required.length) continue
-      const instance = app.instances?.find(i => i.id === instanceId)
-      const environment = environmentLookup.value[instance?.environmentId ?? '']
+      const environment = instanceId && names.get(instanceId)
       gaps.push({ key: `docs-${app.id}-${instanceId}`, title: `${name} — ${environment || 'Instance'}`,
-        detail: required.join(' · '), to: instanceId ? `${appUrl}/instances/${instanceId}` : appUrl, count: required.length })
+        detail: required.map(issueText).join(' · '), to: instanceId ? `${appUrl}/instances/${instanceId}` : appUrl, count: required.length })
     }
   }
   return gaps
@@ -312,22 +317,19 @@ const filteredInventoryItems = computed<InventoryItem[]>(() => {
     const environmentName = environmentLookup.value[instance.environmentId ?? ''] ?? 'Unknown'
     const platformName = platformLookup.value[instance.platformId ?? ''] ?? 'Unknown'
     const dependencies = (instance.dependencies ?? []).map(formatDependencyLabel).join(' ')
-    const tagNames = (instance.tagIds ?? []).map(id => tags[id]?.name ?? id).join(' ')
-    items.push({ key: `instance-${app.id}-${instance.id}`, type: 'instance', name: `${app.name ?? 'Unknown'} — ${environmentName}`, searchText: `${app.name} ${environmentName} ${platformName} ${instance.baseUri} ${instance.healthUri} ${instance.openApiUri} ${instance.version} ${dependencies} ${tagNames}`, data: { instance, applicationId: app.id ?? '', applicationName: app.name ?? 'Unknown', applicationIcon: app.icon, environmentName, platformName } })
+    items.push({ key: `instance-${app.id}-${instance.id}`, type: 'instance', name: `${app.name ?? 'Unknown'} — ${environmentName}`, searchText: [app.name, environmentName, platformName, instance.baseUri, instance.healthUri, instance.openApiUri, instance.version, dependencies, tagNames(instance.tagIds, tags)].join(' '), data: { instance, applicationId: app.id ?? '', applicationName: app.name ?? 'Unknown', applicationIcon: app.icon, environmentName, platformName } })
   }
   if (types.includes('datastore')) for (const store of dataStores.value ?? []) {
     if (envs.length && !envs.includes(store.environmentId ?? '')) continue
     const environmentName = environmentLookup.value[store.environmentId ?? ''] ?? 'Unknown'
     const platformName = platformLookup.value[store.platformId ?? ''] ?? 'Unknown'
-    const tagNames = (store.tagIds ?? []).map(id => tags[id]?.name ?? id).join(' ')
-    items.push({ key: `datastore-${store.id}`, type: 'datastore', name: store.name ?? 'Unknown', searchText: `${store.name} ${store.description} ${store.connectionUri} ${store.kind} ${environmentName} ${platformName} ${tagNames}`, data: { dataStore: store, environmentName, platformName } })
+    items.push({ key: `datastore-${store.id}`, type: 'datastore', name: store.name ?? 'Unknown', searchText: [store.name, store.description, store.connectionUri, store.kind, environmentName, platformName, tagNames(store.tagIds, tags)].join(' '), data: { dataStore: store, environmentName, platformName } })
   }
   if (types.includes('external')) for (const resource of externalResources.value ?? []) {
-    const tagNames = (resource.tagIds ?? []).map(id => tags[id]?.name ?? id).join(' ')
-    items.push({ key: `external-${resource.id}`, type: 'external', name: resource.name ?? 'Unknown', searchText: `${resource.name} ${resource.description} ${resource.resourceUri} ${tagNames}`, data: { externalResource: resource } })
+    items.push({ key: `external-${resource.id}`, type: 'external', name: resource.name ?? 'Unknown', searchText: [resource.name, resource.description, resource.resourceUri, tagNames(resource.tagIds, tags)].join(' '), data: { externalResource: resource } })
   }
-  const term = (searchText.value ?? '').toLowerCase().trim()
-  return items.filter(item => !term || item.searchText.toLowerCase().includes(term)).sort((a, b) => a.name.localeCompare(b.name))
+  const terms = searchTerms(searchText.value)
+  return items.filter(item => matchesSearch(terms, [item.searchText])).sort((a, b) => a.name.localeCompare(b.name))
 })
 const pageCount = computed(() => Math.ceil(filteredInventoryItems.value.length / INVENTORY_PAGE_SIZE))
 const pagedInventoryItems = computed(() => filteredInventoryItems.value.slice((inventoryPage.value - 1) * INVENTORY_PAGE_SIZE, inventoryPage.value * INVENTORY_PAGE_SIZE))

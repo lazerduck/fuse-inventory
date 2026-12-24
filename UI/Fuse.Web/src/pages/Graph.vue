@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -192,8 +193,11 @@ const canvas = useInventoryGraphCanvas(graphEl, {
 })
 
 const searchText = ref('')
-const searchOptions = computed(() => model.value.nodes.filter(n => `${resourceLabel(n)} ${kindLabel(n.kind)}`.toLowerCase().includes(searchText.value.toLowerCase()))
-  .map(n => ({ label: resourceLabel(n), value: n.id, kind: n.kind })).sort((a, b) => a.label.localeCompare(b.label)))
+const searchOptions = computed(() => {
+  const terms = searchTerms(searchText.value)
+  return model.value.nodes.filter(n => matchesSearch(terms, [resourceLabel(n), kindLabel(n.kind)]))
+    .map(n => ({ label: resourceLabel(n), value: n.id, kind: n.kind })).sort((a, b) => a.label.localeCompare(b.label))
+})
 function resourceLabel(node: GraphResourceNode) { return `${node.name}${node.environmentName ? ` — ${node.environmentName}` : ''}` }
 function kindLabel(kind: GraphResourceNode['kind']) { return { Application: 'Application instance', DataStore: 'Data store', External: 'External resource', MessageBroker: 'Message broker' }[kind] ?? kind }
 function kindIcon(kind: GraphResourceNode['kind']) { return { Application: 'apps', DataStore: 'storage', External: 'language', MessageBroker: 'hub' }[kind] ?? 'circle' }

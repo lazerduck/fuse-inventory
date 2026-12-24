@@ -23,43 +23,36 @@
       {{ applicationCompletenessError }}
     </q-banner>
 
+    <InventoryLookupNotice v-if="fuseStore.hasPermission(Permission.ApplicationsRead)" :queries="lookups" />
     <q-banner v-if="!fuseStore.hasPermission(Permission.ApplicationsRead)" dense class="bg-orange-1 text-orange-9 q-mb-md">
       You do not have permission to view applications. Please log in with appropriate credentials.
     </q-banner>
 
     <q-card v-if="fuseStore.hasPermission(Permission.ApplicationsRead)" class="content-card">
-      <q-table
-        flat
-        bordered
-        :rows="applications ?? []"
+      <InventoryTable
+        :target="InventoryEditTarget.Application"
+        :selectable="fuseStore.hasPermission(Permission.ApplicationsUpdate)"
+        ref="applicationTable" placeholder="Search applications"
+        v-model:filter="filter" :page-size="pagination.rowsPerPage"
+        noun="applications"
+        :row-label="row => row.name ?? 'Application'"
+        :rows="applications"
         :columns="columns"
-        row-key="id"
-        :loading="applicationsLoading || applicationCompletenessLoading"
+        :loading="listLoading"
         :pagination="pagination"
         @update:pagination="Object.assign(pagination, $event)"
-        :filter="filter"
         data-tour-id="applications-table"
       >
-        <template #top-right>
-          <q-input
-            v-model="filter"
-            dense
-            outlined
-            aria-label="Search applications"
-            placeholder="Search applications"
-          >
-            <template #append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </template>
         <template #body-cell-name="props">
           <q-td :props="props">
-            <router-link v-if="props.row.id" class="text-primary" :to="{ name: 'viewApp', params: { id: props.row.id } }">
+            <router-link v-if="props.row.id" class="text-primary text-weight-medium" :to="viewApplication(props.row)">
               {{ props.value }}
             </router-link>
             <span v-else>{{ props.value }}</span>
           </q-td>
+        </template>
+        <template #body-cell-owner="props">
+          <q-td :props="props" :data-label="props.row.owner?.trim() ? 'Owner' : undefined" :class="{ 'fuse-text-muted': !props.row.owner?.trim() }">{{ props.value }}</q-td>
         </template>
         <template #body-cell-tags="props">
           <q-td :props="props">
@@ -67,11 +60,11 @@
               <TagChip
                 v-for="tagId in props.row.tagIds"
                 :key="tagId"
-                :label="tagInfoLookup[tagId]?.name ?? tagId"
+                :label="tagInfoLookup[tagId]?.name ?? 'Unavailable tag'"
                 :color="tagInfoLookup[tagId]?.color"
               />
             </div>
-            <span v-else class="text-grey">—</span>
+            <span v-else class="no-value fuse-text-muted">—</span>
           </q-td>
         </template>
 
@@ -79,6 +72,8 @@
           <q-td :props="props">
             <ApplicationCompletenessIndicator
               :app="props.row"
+              :environments="environments"
+              :platforms="platforms"
               :completeness="applicationCompletenessLookup.get(props.row.id ?? '')"
             />
           </q-td>
@@ -86,15 +81,14 @@
 
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
-            <q-btn v-if="canOpenEditor" aria-label="Edit application"
-              flat
-              dense
-              round
-              icon="edit"
+            <q-btn v-if="props.row.id" flat dense no-caps color="primary" label="View"
+              :aria-label="'View application ' + props.row.name" :to="viewApplication(props.row)" />
+            <q-btn v-if="canOpenEditor" :aria-label="'Edit application ' + props.row.name"
+              flat dense no-caps label="Edit"
               color="primary"
               @click="navigateToEdit(props.row)"
             />
-            <q-btn aria-label="Delete application"
+            <q-btn :aria-label="'Delete application ' + props.row.name"
               flat
               dense
               round
@@ -108,18 +102,12 @@
         </template>
 
         <template #no-data>
-          <div v-if="!applicationsLoading && !applicationsError" class="q-pa-md">
-            <template v-if="filter">
-              No applications match your search.
-              <q-btn flat dense no-caps color="primary" label="Clear search" @click="filter = ''" />
-            </template>
-            <template v-else>
-              No applications yet.
-              <span v-if="fuseStore.hasPermission(Permission.ApplicationsCreate)">Create one to get started.</span>
-            </template>
-          </div>
+          <InventoryEmpty noun="applications" :query="filter" :loading="listLoading" :failed="!!applicationsError"
+            @clear="filter = ''">
+            No applications yet. <span v-if="fuseStore.hasPermission(Permission.ApplicationsCreate)">Create one to get started.</span>
+          </InventoryEmpty>
         </template>
-      </q-table>
+      </InventoryTable>
     </q-card>
 
     <q-dialog v-model="isCreateDialogOpen" persistent>
@@ -132,9 +120,13 @@
         <q-form @submit.prevent="submitCreate">
           <q-card-section>
             <div class="form-grid">
-              <q-input v-model="createForm.name" label="Name" dense outlined />
+              <q-input v-model="createForm.name" label="Name" dense outlined
+                aria-required="true" lazy-rules hide-bottom-space :rules="[value => !!value?.trim() || 'Enter an application name']">
+                <template #append><span class="text-caption fuse-text-muted">Required</span></template>
+              </q-input>
               <q-input v-model="createForm.version" label="Version" dense outlined />
-              <q-input v-model="createForm.owner" label="Owner" dense outlined />
+              <q-input v-model="createForm.owner" label="Owner" dense outlined
+                hint="Used in documentation checks" />
               <q-input v-model="createForm.framework" label="Framework" dense outlined />
               <q-input v-model="createForm.repositoryUri" label="Repository URI" dense outlined />
               <q-select
@@ -204,6 +196,13 @@
 </template>
 
 <script setup lang="ts">
+import InventoryLookupNotice from '../components/inventory/InventoryLookupNotice.vue'
+import { documentationSummary } from '../utils/documentationIssues'
+import { useEnvironments } from '../composables/useEnvironments'
+import { usePlatforms } from '../composables/usePlatforms'
+import { tagNames } from '../utils/inventorySearch'
+import InventoryTable from '../components/inventory/InventoryTable.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useDialogDraft } from '../composables/useDialogDraft'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -214,6 +213,7 @@ import type { QTableColumn } from 'quasar'
 import {
   Application,
   ApplicationHealth,
+  InventoryEditTarget,
   CreateApplication,
 } from 'api/client'
 import { Permission } from 'permissions'
@@ -255,6 +255,7 @@ const STORAGE_KEY_FILTER = 'fuse_applications_filter'
 const STORAGE_KEY_PAGE = 'fuse_applications_page'
 
 const pagination = reactive({ rowsPerPage: 10, page: 1 })
+const applicationTable = ref<{ matches: readonly Application[] }>()
 const filter = ref('')
 
 usePersistedTableState({
@@ -268,11 +269,11 @@ const iconOptions = APPLICATION_ICON_OPTIONS
 
 const { data: applicationsData, isLoading, error: applicationsErrorRef } = useQuery({
   queryKey: ['applications'],
+  enabled: computed(() => fuseStore.hasPermission(Permission.ApplicationsRead)),
   queryFn: () => client.applicationAll()
 })
 
 const applications = computed(() => applicationsData.value ?? [])
-const applicationsLoading = computed(() => isLoading.value)
 const applicationsError = computed(() =>
   applicationsErrorRef.value ? getErrorMessage(applicationsErrorRef.value) : null
 )
@@ -298,19 +299,25 @@ const applicationCompletenessLookup = computed(() => {
   return map
 })
 
-const tagsStore = useTags()
+const tagsStore = useTags(() => fuseStore.hasPermission(Permission.TagsRead))
+const environmentsStore = useEnvironments(() => fuseStore.hasPermission(Permission.EnvironmentsRead))
+const platformsStore = usePlatforms(() => fuseStore.hasPermission(Permission.PlatformsRead))
 
+const environments = environmentsStore.lookup
+const platforms = platformsStore.lookup
 const tagOptions = tagsStore.options
+const lookups = [tagsStore, environmentsStore, platformsStore]
+const listLoading = computed(() => isLoading.value || applicationCompletenessLoading.value || lookups.some(q => q.isLoading.value))
 const tagInfoLookup = tagsStore.tagInfoLookup
 
 const columns = computed<QTableColumn<Application>[]>(() => {
   const output: QTableColumn<Application>[] = [
     { name: 'name', label: 'Name', field: 'name', align: 'left', sortable: true },
-    { name: 'completeness', label: 'Completeness', field: 'id', align: 'left' },
+    { name: 'completeness', label: 'Documentation', field: row => documentationSummary(applicationCompletenessLookup.value.get(row.id ?? '')), align: 'left' },
     { name: 'version', label: 'Version', field: 'version', align: 'left', sortable: true },
-    { name: 'owner', label: 'Owner', field: 'owner', align: 'left' },
+    { name: 'owner', label: 'Owner', field: row => row.owner?.trim() || 'Owner missing', align: 'left' },
     { name: 'repositoryUri', label: 'Repository', field: 'repositoryUri', align: 'left' },
-    { name: 'tags', label: 'Tags', field: 'tagIds', align: 'left' },
+    { name: 'tags', label: 'Tags', field: row => tagNames(row.tagIds, tagInfoLookup.value), align: 'left' },
     { name: 'actions', label: '', field: (row: Application) => row.id, align: 'right' }
   ];
 
@@ -349,9 +356,23 @@ function openCreateDialog() {
   isCreateDialogOpen.value = true
 }
 
+const focusWarning = window.history.state?.focusWarning
+if (typeof focusWarning === 'string') {
+  watch([applicationTable, listLoading], ([table, loading]) => {
+    if (!table || loading) return
+    const buttons = document.querySelectorAll<HTMLElement>('[data-application-warning]')
+    Array.from(buttons).find(button => button.dataset.applicationWarning === focusWarning)?.focus()
+  }, { flush: 'post' })
+}
+
+function viewApplication(app: Application) {
+  return { name: 'viewApp', params: { id: app.id }, state: { fromApplications: true } }
+}
+
 function navigateToEdit(app: Application) {
   if (!app.id) return
-  router.push({ name: 'applicationEdit', params: { id: app.id } })
+  const applicationIds = applicationTable.value?.matches.flatMap(row => row.id ? [row.id] : [])
+  router.push({ name: 'applicationEdit', params: { id: app.id }, state: { applicationIds } })
 }
 
 watch(() => [route.query.create, fuseStore.hasPermission(Permission.ApplicationsCreate)], ([create, allowed]) => {
@@ -400,7 +421,7 @@ function submitCreate() {
     name: createForm.name || undefined,
     version: createForm.version || undefined,
     description: createForm.description || undefined,
-    owner: createForm.owner || undefined,
+    owner: createForm.owner.trim() || undefined,
     notes: createForm.notes || undefined,
     framework: createForm.framework || undefined,
     repositoryUri: createForm.repositoryUri || undefined,
@@ -429,7 +450,7 @@ const createDraft = useDialogDraft(createForm, isCreateDialogOpen)
 @import '../styles/pages.css';
 
 .form-dialog {
-  min-width: 500px;
+  width: min(600px, 100%);
   max-width: 700px;
 }
 </style>

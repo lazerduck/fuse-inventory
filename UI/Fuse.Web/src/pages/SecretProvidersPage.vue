@@ -46,12 +46,10 @@
           <div class="text-caption text-grey-7">{{ activeKind === 'KeyVault' ? 'Browse secret metadata and manage secret values.' : 'Browse and update configuration entries.' }}</div>
         </div>
         <div class="col-12 col-md-5">
-          <q-input v-model="filter" dense outlined clearable placeholder="Search by name or endpoint" aria-label="Search Azure integrations">
-            <template #prepend><q-icon name="search" /></template>
-          </q-input>
+          <InventorySearch v-model="filter" label="Search Azure integrations" placeholder="Search by name or endpoint" v-if="!pageLink.connectionId" />
         </div>
       </q-card-section>
-      <q-table flat :rows="linkedConnections" :columns="columns" :filter="pageLink.connectionId ? '' : filter" row-key="id" :loading="isLoading" :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)">
+      <q-table flat :rows="linkedConnections" :columns="columns" :filter-method="filterInventory" :filter="pageLink.connectionId ? '' : filter" row-key="id" :loading="isLoading" :pagination="pageLink.connectionId ? { page: 1, rowsPerPage: 0 } : pagination" @update:pagination="Object.assign(pagination, $event)">
         <template #body-cell-name="props">
           <q-td :props="props"><div class="text-weight-medium">{{ props.row.name }}</div><div class="text-caption text-grey-7">{{ props.row.vaultUri }}</div></q-td>
         </template>
@@ -75,7 +73,10 @@
           </q-td>
         </template>
         <template #no-data>
-          <div class="q-pa-md text-grey-7">{{ filter ? 'No integrations match your search.' : activeKind === 'KeyVault' ? 'No Key Vaults configured. Add a Key Vault or discover Azure resources.' : 'No App Configuration stores configured. Add a store or discover Azure resources.' }}</div>
+          <InventoryEmpty noun="integrations" :query="pageLink.connectionId ? '' : filter" :loading="isLoading" :failed="!!secretProviderError"
+            @clear="filter = ''">
+            {{ activeKind === 'KeyVault' ? 'No Key Vaults configured. Add a Key Vault or discover Azure resources.' : 'No App Configuration stores configured. Add a store or discover Azure resources.' }}
+          </InventoryEmpty>
         </template>
       </q-table>
     </q-card>
@@ -113,6 +114,9 @@
 </template>
 
 <script setup lang="ts">
+import { filterInventory } from '../utils/inventorySearch'
+import InventorySearch from '../components/inventory/InventorySearch.vue'
+import InventoryEmpty from '../components/inventory/InventoryEmpty.vue'
 import { useIntegrationPageLink, type IntegrationPageLink } from '../composables/useIntegrationPageLink'
 import { computed, ref, reactive, watch } from 'vue'
 import AzureProfilePanel from '../components/secretProvider/AzureProfilePanel.vue'

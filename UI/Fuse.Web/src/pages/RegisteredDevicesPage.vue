@@ -88,7 +88,10 @@
               </tbody>
             </table>
           </div>
-          <p v-else class="empty" role="status">No devices match these filters.</p>
+          <div v-else class="empty" role="status">
+            <span>No devices match these filters.</span>
+            <q-btn flat no-caps color="primary" label="Clear filters" @click="search = ''; filter = 'all'" />
+          </div>
         </template>
         <PlatformAgentDialog v-if="selected?.platformId" :model-value="true" :platform-id="selected.platformId"
           :platform-name="selected.platformName" :node-id="selected.nodeId ?? undefined" :node-name="selected.nodeName"
@@ -99,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
@@ -151,9 +155,10 @@ const orderedDevices = computed(() => [...(data.value ?? [])].sort((a, b) =>
   collator.compare(deviceName(a), deviceName(b)) || collator.compare(a.platformName ?? '', b.platformName ?? '') ||
   collator.compare(a.platformId ?? '', b.platformId ?? '') || collator.compare(a.nodeId ?? '', b.nodeId ?? '')))
 const visibleDevices = computed(() => {
-  const needle = search.value?.trim().toLocaleLowerCase() ?? ''
+  const terms = searchTerms(search.value)
   return orderedDevices.value.filter(device => matchesFilter(device, filter.value) &&
-    (!needle || [device.platformName, device.nodeName, device.hostname].some(name => name?.toLocaleLowerCase().includes(needle))))
+    matchesSearch(terms, [deviceName(device), device.platformName, device.hostname, stateLabels[device.state ?? ''] ?? 'Unknown',
+      device.assessmentError ? 'Check failed' : device.pendingCount == null ? 'Unknown' : device.pendingCount + ' pending']))
 })
 function deviceName(device: AgentFleetDevice) {
   return device.nodeName || device.platformName || device.hostname || 'Unnamed device'

@@ -1,5 +1,17 @@
 import { test, expect } from '../fixtures/auth';
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
+
+async function chooseByName(page: Page, label: string, name: string) {
+  const picker = page.getByLabel(label, { exact: true });
+  await picker.click();
+  await expect(page.getByRole('option').first()).toBeVisible();
+  // Quasar only renders part of a long list. Type ahead to bring the exact match into view.
+  await picker.pressSequentially(name);
+  await page.getByRole('option', { name, exact: true }).click();
+  await expect(page.getByRole('option')).toHaveCount(0);
+}
+
 for (const delayedSave of [false, true]) {
   const title = delayedSave
     ? 'risk save waits for a delayed acknowledgement and preserves mitigation'
@@ -12,17 +24,15 @@ for (const delayedSave of [false, true]) {
     await page.getByLabel('Title *', { exact: true }).fill(name);
     await page.getByLabel('Target Type *', { exact: true }).click();
     await page.getByRole('option', { name: 'Application', exact: true }).click();
-    await page.getByLabel('Target *', { exact: true }).click();
-    await page.getByRole('option', { name: `${name}-app`, exact: true }).click();
     await expect(page.getByRole('option')).toHaveCount(0);
+    await chooseByName(page, 'Target *', `${name}-app`);
     for (const label of ['Impact *', 'Likelihood *']) {
       await page.getByLabel(label, { exact: true }).click();
       await page.getByRole('option', { name: 'Low', exact: true }).click();
       await expect(page.getByLabel(label, { exact: true })).toHaveValue('Low');
       await expect(page.getByRole('option')).toHaveCount(0);
     }
-    await page.getByLabel('Owner Position *', { exact: true }).click();
-    await page.getByRole('option', { name: `${name}-owner`, exact: true }).click();
+    await chooseByName(page, 'Owner Position *', `${name}-owner`);
     // Wait for persistence separately from the following UI transition. A slow
     // successful write must not consume the navigation assertion's time budget.
     const [createResponse] = await Promise.all([
