@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`ds-${id}`"
     :title="pageTitle"
     resource-label="Data store"
     :description="datastore?.description"

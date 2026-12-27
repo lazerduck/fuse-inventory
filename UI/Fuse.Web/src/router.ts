@@ -133,6 +133,7 @@ const router = createRouter({
       name: 'roles',
       component: () => import('./pages/RolesPage.vue')
     },
+    { path: '/relationships', name: 'relationships', component: () => import('./pages/RelationshipsPage.vue') },
     {
       path: '/graph',
       name: 'graph',

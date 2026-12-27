@@ -263,6 +263,11 @@
               </q-item-section>
             </q-item>
 
+            <q-item clickable v-ripple :to="{ name: 'relationships' }" active-class="nav-active" v-if="canExplore">
+              <q-item-section avatar><q-icon name="account_tree" /></q-item-section>
+              <q-item-section>Relationships</q-item-section>
+            </q-item>
+
             <q-item clickable v-ripple :to="{ name: 'graph' }" active-class="nav-active"
               data-tour-id="nav-tags">
               <q-item-section avatar>
@@ -542,6 +547,8 @@ const pageKey = computed(() => {
   if (editorRoutes.has(name) || integrationRoutes.has(name)) return route.path
   return undefined
 })
+const canExplore = computed(() => ['application', 'datastores', 'platforms', 'messagebrokers', 'externalresources',
+  'accounts', 'identities', 'positions', 'risks', 'secretproviders'].some(key => fuseStore.hasPermission(key + ':read')))
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?

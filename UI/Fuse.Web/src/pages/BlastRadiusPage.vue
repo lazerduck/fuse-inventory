@@ -188,7 +188,7 @@
               </div>
               <div class="impact-label" :class="item.impact === 'Unavailable' ? 'text-negative' : 'text-warning'">
                 <q-icon :name="item.impact === 'Unavailable' ? 'block' : 'warning_amber'" />
-                {{ item.impact }}
+                <span>{{ item.impact }}</span>
               </div>
               <div class="affected-card-reasons">
                 <div v-for="(reason, i) in item.reasons" :key="i" class="affected-reason">
@@ -246,7 +246,7 @@
               </div>
               <div class="impact-label" :class="item.impact === 'Unavailable' ? 'text-negative' : 'text-warning'">
                 <q-icon :name="item.impact === 'Unavailable' ? 'block' : 'warning_amber'" />
-                {{ item.impact }}
+                <span>{{ item.impact }}</span>
               </div>
               <div class="affected-card-reasons">
                 <div v-for="(reason, i) in item.reasons" :key="i" class="affected-reason">

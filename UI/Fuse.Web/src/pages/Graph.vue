@@ -6,6 +6,8 @@
         <p class="subtitle">Explore your inventory, follow its dependencies, and update relationships in place.</p>
       </div>
       <div class="row q-gutter-sm">
+        <q-btn v-if="selectedNode" flat color="primary" icon="hub" label="All relationships"
+          :to="{ name: 'relationships', query: { focus: selectedNode.id } }" />
         <q-btn flat color="primary" icon="link" label="Copy view link" @click="copyViewLink" />
         <q-btn outline color="primary" icon="image" label="Export PNG" :disable="!visibleGraph.nodes.length" @click="downloadGraph" />
       </div>

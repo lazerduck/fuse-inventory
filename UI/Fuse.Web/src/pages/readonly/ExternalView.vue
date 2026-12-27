@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`ext-${id}`"
     :title="pageTitle"
     resource-label="External resource"
     :description="externalResource?.description"

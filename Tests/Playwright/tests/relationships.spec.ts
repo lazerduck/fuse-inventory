@@ -1,0 +1,64 @@
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '../fixtures/auth';
+
+test('a scoped publish link can be followed from graph to queue to impact', async ({ authenticatedPage: page, adminApi }) => {
+  const create = async (path: string, data: object) => {
+    const response = await adminApi.post('/api/' + path, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const suffix = randomUUID().slice(0, 8);
+  const env = await create('environment', { name: 'Channels ' + suffix });
+  const broker = await create('messageBroker', {
+    name: 'Events ' + suffix, kind: 'RabbitMQ', environmentId: env.id, queues: [{ name: 'orders.created' }, { name: 'invoices.created' }]
+  });
+  const app = await create('application', { name: 'Publisher ' + suffix });
+  const instance = await create('application/' + app.id + '/instances', { environmentId: env.id });
+  const worker = await create('application', { name: 'Billing ' + suffix });
+  const other = await create('application/' + worker.id + '/instances', { environmentId: env.id });
+  await create('application/' + worker.id + '/instances/' + other.id + '/dependencies', {
+    targetKind: 'MessageBroker', targetId: broker.id, channelId: broker.queues[1].id, interaction: 'Consumes', authKind: 'None'
+  });
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.goto('/graph?node=appi-' + instance.id);
+  await page.getByRole('button', { name: 'Add dependency', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  for (const [field, option] of [
+    ['Target kind', 'Message broker'], ['Target resource', broker.name], ['Interaction', 'Publishes to'],
+    ['Queue or topic', 'orders.created'], ['Dependency severity', 'Partial']
+  ]) {
+    await dialog.getByRole('combobox', { name: field, exact: true }).click();
+    await page.getByRole('option').filter({ hasText: option }).click();
+  }
+  await dialog.getByRole('textbox', { name: 'Purpose (optional)' }).fill('Sends a receipt');
+  await dialog.getByRole('button', { name: 'Add dependency', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const inspector = page.getByRole('complementary', { name: 'Graph inspector' });
+  await expect(inspector).toContainText('orders.created');
+  await expect(inspector).toContainText('Sends a receipt');
+  const saved = await (await adminApi.get('/api/application/' + app.id)).json();
+  expect(saved.instances[0].dependencies[0]).toMatchObject({
+    channelId: broker.queues[0].id, interaction: 'Publishes', severity: 'Partial', purpose: 'Sends a receipt'
+  });
+
+  await page.goto('/view/instance/' + instance.id);
+  const explorer = page.getByRole('region', { name: 'Inventory relationships' });
+  await explorer.getByRole('button', { name: /Relationships.*Explore/ }).click();
+  await explorer.getByRole('button', { name: /Explore orders.created/ }).click();
+  await expect(explorer.getByRole('heading', { name: 'orders.created' })).toBeVisible();
+  await expect(explorer).not.toContainText(worker.name);
+  await explorer.getByRole('link', { name: 'Full explorer' }).click();
+  await expect(page).toHaveURL(/\/relationships\?focus=channel-/);
+  await page.reload();
+  await expect(explorer.getByRole('heading', { name: 'orders.created' })).toBeVisible();
+  await expect(explorer.getByRole('button', { name: 'Explore ' + app.name })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await explorer.getByRole('link', { name: 'Preview impact' }).click();
+  await expect(page.getByText('Degraded', { exact: true })).toBeVisible();
+  await expect(page.locator('.affected-card')).toHaveCount(1);
+  await expect(page.locator('.affected-card')).toContainText(app.name);
+  expect(errors).toEqual([]);
+});

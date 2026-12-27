@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`mb-${id}`"
     :title="pageTitle"
     resource-label="Message broker"
     :description="messageBroker?.description"
