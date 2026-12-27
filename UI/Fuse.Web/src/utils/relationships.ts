@@ -27,7 +27,7 @@ const captions: Record<RelationshipType, [string, string]> = {
   AuthenticatesAs: ['Access', 'Authenticates as'], AccountFor: ['Access', 'Account for'],
   OwnsIdentity: ['Access', 'Owns'], AssignedTo: ['Access', 'Assigned to'], UsesVault: ['Access', 'Uses credentials from'],
   ResponsibleFor: ['Ownership', 'Responsible for'], Affects: ['Risks', 'Affects'],
-  Inspects: ['Checks', 'Inspects'], Checks: ['Checks', 'Checks']
+  Inspects: ['Checks', 'Inspects'], Checks: ['Checks', 'Checks'], ImportedFrom: ['Checks', 'Imported from']
 }
 
 export function recordRoute(node: RelationshipResource, from?: string): RouteLocationRaw | undefined {

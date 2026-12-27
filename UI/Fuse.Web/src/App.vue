@@ -294,6 +294,10 @@
             </q-item>
           </q-expansion-item>
 
+          <q-item v-if="canSeeDiscovery" clickable v-ripple :to="{ name: 'discovery' }" active-class="nav-active">
+            <q-item-section avatar><q-icon name="radar" /></q-item-section>
+            <q-item-section>Discovery</q-item-section>
+          </q-item>
           <q-item v-if="canSeeIntegrations" clickable v-ripple :to="{ name: 'integrations' }"
             :active="integrationRoutes.has(String(route.name))" active-class="nav-active" data-tour-id="nav-integrations">
             <q-item-section avatar><q-icon name="cloud_sync" /></q-item-section>
@@ -549,6 +553,7 @@ const pageKey = computed(() => {
 })
 const canExplore = computed(() => ['application', 'datastores', 'platforms', 'messagebrokers', 'externalresources',
   'accounts', 'identities', 'positions', 'risks', 'secretproviders'].some(key => fuseStore.hasPermission(key + ':read')))
+const canSeeDiscovery = computed(() => fuseStore.hasPermission('integrationreviews:read') && fuseStore.hasPermission('integrationreviews:import'))
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?

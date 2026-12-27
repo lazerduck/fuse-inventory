@@ -24,7 +24,7 @@ public enum ResourceType
 public enum RelationshipType
 {
     InstanceOf, HostedOn, DependsOn, UsesChannel, ChannelOf, AuthenticatesAs, AccountFor,
-    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks
+    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks, ImportedFrom
 }
 
 // Keys are type-scoped. Existing graph deep links keep their appi-, ds-, mb- and ext- prefixes.
@@ -279,6 +279,19 @@ public sealed class InventoryRelationships
             if (s.TargetId is Guid id)
                 Link(key, s.Provider is "rabbitmq" or "servicebus" ? $"mb-{id}" : $"ds-{id}", RelationshipType.Inspects);
         }
+        // Provenance is a historical link, not a live dependency. Only return it
+        // when the caller can see both the inventory item and the source.
+        void Origin(string item, InventoryOrigin? origin)
+        {
+            if (origin is not null)
+                Link(item, $"integration-{origin.Provider}-{origin.IntegrationId}", RelationshipType.ImportedFrom);
+        }
+        if (readable.Contains(ResourceType.Account))
+            foreach (var account in snapshot.Accounts) Origin($"account-{account.Id}", account.ImportedFrom);
+        if (readable.Contains(ResourceType.MessageBroker))
+            foreach (var broker in snapshot.MessageBrokers)
+                foreach (var queue in broker.Queues ?? []) Origin($"channel-{broker.Id}-{queue.Id}", queue.ImportedFrom);
+
         foreach (var review in snapshot.IntegrationReviews)
         {
             if (!ReviewView.CanRead(review.Input, can)) continue;

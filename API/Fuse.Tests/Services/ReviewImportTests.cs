@@ -75,6 +75,61 @@ public class ReviewImportTests
     private ImportSelection Queue() => new("rabbitmq", integration, new("queue", "orders", vhost), instance);
 
     [Fact]
+    public async Task ComparisonFiltersAccountsAndClassifiesExistingNewAndUnobservedWithoutWriting()
+    {
+        await Seed();
+        var controller = Controller();
+        await Grant();
+        async Task<DiscoveryReport> Compare() => Assert.IsType<DiscoveryReport>(
+            Assert.IsType<OkObjectResult>((await controller.Compare("rabbitmq", integration, default)).Result).Value);
+        var before = store.Current;
+        var first = await Compare();
+        Assert.Equal(DiscoveryMatch.New, Assert.Single(first.Candidates).Match);
+        Assert.Same(before, store.Current);
+        var id = Guid.NewGuid();
+        await store.UpdateAsync(s => s with { MessageBrokers = [s.MessageBrokers.Single() with {
+            Queues = [new(id, "orders", null)] }] });
+        var documented = Assert.Single((await Compare()).Candidates);
+        Assert.Equal(id, documented.InventoryId);
+        Assert.Equal(DiscoveryMatch.Documented, documented.Match);
+        var preview = (await service.PreviewAsync(Queue(), default)).Value!;
+        Assert.True((await service.ApplyAsync(preview, default)).IsSuccess);
+        Assert.Equal(DiscoveryMatch.Linked, Assert.Single((await Compare()).Candidates).Match);
+        await Grant(AccountPermissions.ReadKey);
+        var both = await Compare();
+        Assert.Equal(2, both.Candidates.Count);
+        hasQueue = false;
+        coverage = "partial";
+        var missing = await Compare();
+        Assert.Equal("limited", missing.Coverage);
+        Assert.Equal(id, Assert.Single(missing.Candidates, x => x.Match == DiscoveryMatch.Unobserved).InventoryId);
+        rabbit.Setup(r => r.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(
+            Result<RabbitMqDiscoveryResponse>.Failure("internal connection error"));
+        var failed = await Compare();
+        Assert.Empty(failed.Candidates);
+        Assert.Equal("unavailable", failed.Coverage);
+        Assert.Equal(id, Assert.Single(store.Current!.MessageBrokers.Single().Queues!).Id);
+        Assert.Single(audit.Logs);
+    }
+
+    [Fact]
+    public async Task ComparisonDetectsAnIncompatibleVhostAndRequiresImportPermission()
+    {
+        await Seed();
+        var controller = Controller();
+        await Grant();
+        var preview = (await service.PreviewAsync(Queue(), default)).Value!;
+        Assert.True((await service.ApplyAsync(preview, default)).IsSuccess);
+        vhost = "west";
+        await store.UpdateAsync(s => s with { RabbitMqIntegrations = [s.RabbitMqIntegrations.Single() with { VirtualHost = vhost }] });
+        var result = (await controller.Compare("rabbitmq", integration, default)).Result;
+        var report = Assert.IsType<DiscoveryReport>(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Equal(DiscoveryMatch.Conflict, Assert.Single(report.Candidates).Match);
+        await store.UpdateAsync(s => s with { SecurityContext = s.SecurityContext with { Roles = [] } });
+        Assert.Equal(403, Assert.IsType<StatusCodeResult>((await controller.Compare("rabbitmq", integration, default)).Result).StatusCode);
+    }
+
+    [Fact]
     public async Task QueueLinksAreScopedToTheChannelAndDirectionAndCanBeReplayed()
     {
         await Seed();
@@ -197,5 +252,25 @@ public class ReviewImportTests
         }).ToArray() });
         var reused = await service.PreviewAsync(new("keycloak", realms[0].Id, new("client", "inventory", realms[0].Issuer.AbsoluteUri), instance), default);
         Assert.Equal(alpha.Id, reused.Value!.ExistingId);
+
+        var source = ReviewSources.All(store.Current!).Single(x => x.Id == realms[0].Id);
+        async Task<DiscoveryCandidate> Scan() =>
+            Assert.Single((await service.CompareAsync(source, (_, _) => true, default)).Value!.Candidates);
+        Assert.Equal(DiscoveryMatch.Linked, (await Scan()).Match);
+        nativeId = "replaced";
+        Assert.Equal(DiscoveryMatch.Conflict, (await Scan()).Match);
+        nativeId = "alpha-client";
+        await store.UpdateAsync(s => s with { Accounts = s.Accounts.Select(a => a.Id == alpha.Id
+            ? a with { ImportedFrom = null } : a).ToArray() });
+        var manual = await Scan();
+        Assert.Equal(DiscoveryMatch.Documented, manual.Match);
+        Assert.Equal(instance, manual.OwnerInstanceId);
+        var another = Guid.NewGuid();
+        await store.UpdateAsync(s => s with { Applications = [s.Applications.Single() with {
+            Instances = [s.Applications.Single().Instances.Single(), s.Applications.Single().Instances.Single() with { Id = another }] }] });
+        var wrong = await service.PreviewAsync(new("keycloak", source.Id, manual.Item, another), default);
+        Assert.Equal(ErrorType.Conflict, wrong.ErrorType);
+        await store.UpdateAsync(s => s with { Accounts = [] });
+        Assert.Equal(DiscoveryMatch.SelectOwner, (await Scan()).Match);
     }
 }

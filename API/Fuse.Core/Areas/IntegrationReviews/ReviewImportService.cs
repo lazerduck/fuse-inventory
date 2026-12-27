@@ -18,23 +18,52 @@ public sealed record ImportPreview(ImportSelection Selection, DateTime Connectio
     Guid DestinationId, string ResourceFingerprint, bool RecordOrigin, string? Application, Guid? ApplicationId, Guid? EnvironmentId, string? ConfirmationToken = null);
 public sealed record ImportReceipt(Guid InventoryId, bool Created, bool Linked);
 
-public sealed class ReviewImportService(IFuseStore store, IAuditService audit, ICurrentUser user,
+public sealed partial class ReviewImportService(IFuseStore store, IAuditService audit, ICurrentUser user,
     IPostgreSqlIntegrationService postgres, IRedisIntegrationService redis, IMongoDbIntegrationService mongo,
     IRabbitMqIntegrationService rabbit, IKeycloakIntegrationService keycloak, IServiceBusIntegrationService bus)
 {
-    public async Task<IReadOnlyList<ObservedItem>> DiscoverAsync(string provider, Guid id, CancellationToken ct)
+    public async Task<IReadOnlyList<ObservedItem>> DiscoverAsync(string provider, Guid id, CancellationToken ct) =>
+        (await ObserveAsync(provider, id, ct)).Items;
+
+    private sealed record Observation(IReadOnlyList<ObservedItem> Items, string Coverage, DateTimeOffset CheckedAt);
+
+    // Preserve the difference between a successful empty list and a failed inspection,
+    // even for providers that report failures in a successful transport response.
+    private async Task<Observation> ObserveAsync(string provider, Guid id, CancellationToken ct)
     {
-        IEnumerable<ObservedItem>? items = provider switch
+        static Observation Read(DateTimeOffset at, string status, IEnumerable<ObservedItem> rows)
         {
-            "postgresql" => (await postgres.DiscoverAsync(id, ct)).Value is {} postgresData ? postgresData.Roles.Where(r => r.CanLogin).Select(r => new ObservedItem("account", r.Name, "cluster", Coverage(postgresData.RolesStatus))) : [],
-            "redis" => (await redis.DiscoverAsync(id, ct)).Value is {} redisData ? redisData.Users.Select(r => new ObservedItem("account", r.Username, "server", Coverage(redisData.AclStatus))) : [],
-            "mongodb" => (await mongo.DiscoverAsync(id, ct)).Value is {} mongoData ? mongoData.Users.Select(r => new ObservedItem("account", r.Username, r.AuthenticationDatabase, Coverage(mongoData.UserScopes.FirstOrDefault(u => u.AuthenticationDatabase == r.AuthenticationDatabase)?.Status))) : [],
-            "servicebus" => (await bus.DiscoverAsync(id, ct)).Value is {} busData ? busData.Queues.Select(q => new ObservedItem("queue", q.Name, "namespace", Coverage(busData.QueueVisibility))) : [],
-            "rabbitmq" => RabbitItems((await rabbit.DiscoverAsync(id, ct)).Value),
-            "keycloak" => ClientItems((await keycloak.DiscoverAsync(id, ct)).Value),
-            _ => []
-        };
-        return (items ?? []).Distinct().OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal).ThenBy(i => i.Scope).ToArray();
+            var items = rows.Distinct().OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal)
+                .ThenBy(i => i.Scope, StringComparer.Ordinal).ToArray();
+            var coverage = status == "unavailable" && items.Length == 0 ? "unavailable" : Coverage(status);
+            return new(items, coverage, at);
+        }
+
+        switch (provider)
+        {
+            case "postgresql" when (await postgres.DiscoverAsync(id, ct)).Value is {} pg:
+                return Read(pg.ObservedAt, pg.ConnectionStatus == "connected" ? pg.RolesStatus : "unavailable",
+                    pg.Roles.Where(r => r.CanLogin).Select(r => new ObservedItem("account", r.Name, "cluster", Coverage(pg.RolesStatus))));
+            case "redis" when (await redis.DiscoverAsync(id, ct)).Value is {} cache:
+                var acl = cache.AclComplete ? cache.AclStatus : "limited";
+                return Read(cache.ObservedAt, cache.ConnectionStatus == "connected" ? acl : "unavailable",
+                    cache.Users.Select(r => new ObservedItem("account", r.Username, "server", Coverage(acl))));
+            case "mongodb" when (await mongo.DiscoverAsync(id, ct)).Value is {} db:
+                var complete = db.UserScopes.Count > 0 && db.UserScopes.All(u => u.Status == "complete");
+                return Read(db.ObservedAt, db.ConnectionStatus != "authenticated" ? "unavailable" : complete ? "complete" : "limited",
+                    db.Users.Select(r => new ObservedItem("account", r.Username, r.AuthenticationDatabase,
+                        Coverage(db.UserScopes.FirstOrDefault(u => u.AuthenticationDatabase == r.AuthenticationDatabase)?.Status))));
+            case "servicebus" when (await bus.DiscoverAsync(id, ct)).Value is {} serviceBus:
+                return Read(serviceBus.ObservedAt, serviceBus.QueueVisibility is "visible" or "limited" ? serviceBus.QueueVisibility : "unavailable",
+                    serviceBus.Queues.Select(q => new ObservedItem("queue", q.Name, "namespace", Coverage(serviceBus.QueueVisibility))));
+            case "rabbitmq" when (await rabbit.DiscoverAsync(id, ct)).Value is {} mq:
+                var scope = mq.TopologyStatus == "complete" && mq.UsersStatus == "complete" ? "complete" : "limited";
+                return Read(mq.ObservedAt, mq.ConnectionStatus == "connected" ? scope : "unavailable", RabbitItems(mq));
+            case "keycloak" when (await keycloak.DiscoverAsync(id, ct)).Value is {} kc:
+                return Read(kc.ObservedAt, kc.ConnectionStatus == "authenticated" ? kc.ClientsStatus : "unavailable", ClientItems(kc));
+            default:
+                return new([], "unavailable", DateTimeOffset.UtcNow);
+        }
     }
 
     private static string Coverage(string? status) => status is "complete" or "visible" ? "complete" : "limited";
@@ -77,6 +106,12 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
         var existing = Existing(s, selection, target.Value);
         if (existing.Length > 1) return Result<ImportPreview>.Failure("Several inventory records match this identity. Resolve the duplicates before importing.", ErrorType.Conflict);
         var origin = Origin(s, selection);
+        if (item.Kind != "queue" && s.Accounts.Any(a => a.ImportedFrom is {} previous &&
+            previous.Provider == origin.Provider && previous.ResourceFingerprint == origin.ResourceFingerprint &&
+            previous.Scope == origin.Scope && previous.ExternalName == origin.ExternalName && !existing.Contains(a.Id)))
+            return Result<ImportPreview>.Failure("This observed identity is already linked to another account. Check its owner and name.", ErrorType.Conflict);
+        if (item.Kind == "client" && s.Accounts.Any(a => MatchesClient(a, item) && a.TargetId != target))
+            return Result<ImportPreview>.Failure("This client is already documented for another owner.", ErrorType.Conflict);
         var needsOrigin = false;
         if (existing.Length == 1)
         {
@@ -118,14 +153,18 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
         return new(selection.Provider, selection.IntegrationId, fingerprint, selection.Item.Scope, selection.Item.Name, selection.Item.Coverage, selection.Item.NativeId);
     }
 
+    private static bool MatchesClient(Models.Account a, ObservedItem item) =>
+        a.TargetKind == TargetKind.Application && a.AuthKind == AuthKind.OAuthClient &&
+        a.Parameters?.GetValueOrDefault("keycloakClientId") == item.Name &&
+        Uri.TryCreate(a.Parameters?.GetValueOrDefault("keycloakIssuer"), UriKind.Absolute, out var issuer) &&
+        KeycloakRealm.Valid(issuer) && KeycloakRealm.Identity(issuer) == item.Scope;
+
     private static Guid[] Existing(Snapshot s, ImportSelection selection, Guid target)
     {
         var item = selection.Item;
         if (item.Kind == "queue") return s.MessageBrokers.First(b => b.Id == target).Queues?.Where(q => q.Name == item.Name).Select(q => q.Id).ToArray() ?? [];
         return s.Accounts.Where(a => a.TargetId == target && a.TargetKind == Kind(selection) && (item.Kind == "client"
-                ? a.AuthKind == AuthKind.OAuthClient && Uri.TryCreate(a.Parameters?.GetValueOrDefault("keycloakIssuer"), UriKind.Absolute, out var issuer)
-                  && KeycloakRealm.Valid(issuer) && KeycloakRealm.Identity(issuer) == item.Scope
-                  && a.Parameters?.GetValueOrDefault("keycloakClientId") == item.Name
+                ? MatchesClient(a, item)
                 : a.AuthKind == AuthKind.UserPassword && a.UserName == item.Name && (selection.Provider != "mongodb" || a.Parameters?.GetValueOrDefault("authSource") == item.Scope)))
             .Select(a => a.Id).ToArray();
     }
@@ -197,7 +236,7 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
         }, ct);
         if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin))
             await audit.LogAsync(AuditHelper.CreateLog(AuditAction.IntegrationReviewImported, AuditArea.IntegrationReview,
-                user.UserName, user.UserId, receipt.InventoryId, new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId }), ct);
+                user.UserName, user.UserId, receipt.InventoryId, new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction }), ct);
         return result;
     }
 }

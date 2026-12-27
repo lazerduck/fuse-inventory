@@ -1759,6 +1759,17 @@ export interface IFuseApiClient {
   ): Promise<ObservedItem[]>;
 
   /**
+   * @param provider (optional)
+   * @param integrationId (optional)
+   * @return OK
+   */
+  discoveryCompare(
+    provider: string | undefined,
+    integrationId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<DiscoveryReport>;
+
+  /**
    * @param body (optional)
    * @return OK
    */
@@ -19173,6 +19184,73 @@ export class FuseApiClient implements IFuseApiClient {
   }
 
   /**
+   * @param provider (optional)
+   * @param integrationId (optional)
+   * @return OK
+   */
+  discoveryCompare(
+    provider: string | undefined,
+    integrationId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<DiscoveryReport> {
+    let url_ = this.baseUrl + "/api/IntegrationReviews/imports/compare?";
+    if (provider === null)
+      throw new globalThis.Error("The parameter 'provider' cannot be null.");
+    else if (provider !== undefined)
+      url_ += "provider=" + encodeURIComponent("" + provider) + "&";
+    if (integrationId === null)
+      throw new globalThis.Error(
+        "The parameter 'integrationId' cannot be null.",
+      );
+    else if (integrationId !== undefined)
+      url_ += "integrationId=" + encodeURIComponent("" + integrationId) + "&";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "GET",
+      signal,
+      headers: {
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoveryCompare(_response);
+    });
+  }
+
+  protected processDiscoveryCompare(
+    response: Response,
+  ): Promise<DiscoveryReport> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = DiscoveryReport.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<DiscoveryReport>(null as any);
+  }
+
+  /**
    * @param body (optional)
    * @return OK
    */
@@ -33112,6 +33190,125 @@ export interface IDiscoveredAzureResource {
   ignored?: boolean;
 }
 
+export class DiscoveryCandidate implements IDiscoveryCandidate {
+  item?: ObservedItem;
+  match?: DiscoveryMatch;
+  inventoryId?: string | undefined;
+  reason?: string | undefined;
+  ownerInstanceId?: string | undefined;
+
+  constructor(data?: IDiscoveryCandidate) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.item = _data["item"]
+        ? ObservedItem.fromJS(_data["item"])
+        : (undefined as any);
+      this.match = _data["match"];
+      this.inventoryId = _data["inventoryId"];
+      this.reason = _data["reason"];
+      this.ownerInstanceId = _data["ownerInstanceId"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryCandidate {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryCandidate();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["item"] = this.item ? this.item.toJSON() : (undefined as any);
+    data["match"] = this.match;
+    data["inventoryId"] = this.inventoryId;
+    data["reason"] = this.reason;
+    data["ownerInstanceId"] = this.ownerInstanceId;
+    return data;
+  }
+}
+
+export interface IDiscoveryCandidate {
+  item?: ObservedItem;
+  match?: DiscoveryMatch;
+  inventoryId?: string | undefined;
+  reason?: string | undefined;
+  ownerInstanceId?: string | undefined;
+}
+
+export enum DiscoveryMatch {
+  New = "New",
+  Documented = "Documented",
+  Linked = "Linked",
+  SelectOwner = "SelectOwner",
+  Conflict = "Conflict",
+  Unobserved = "Unobserved",
+}
+
+export class DiscoveryReport implements IDiscoveryReport {
+  checkedAt?: Date;
+  coverage?: string | undefined;
+  candidates?: DiscoveryCandidate[] | undefined;
+
+  constructor(data?: IDiscoveryReport) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.checkedAt = _data["checkedAt"]
+        ? new Date(_data["checkedAt"].toString())
+        : (undefined as any);
+      this.coverage = _data["coverage"];
+      if (Array.isArray(_data["candidates"])) {
+        this.candidates = [] as any;
+        for (let item of _data["candidates"])
+          this.candidates!.push(DiscoveryCandidate.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): DiscoveryReport {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryReport();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["checkedAt"] = this.checkedAt
+      ? this.checkedAt.toISOString()
+      : (undefined as any);
+    data["coverage"] = this.coverage;
+    if (Array.isArray(this.candidates)) {
+      data["candidates"] = [];
+      for (let item of this.candidates)
+        data["candidates"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IDiscoveryReport {
+  checkedAt?: Date;
+  coverage?: string | undefined;
+  candidates?: DiscoveryCandidate[] | undefined;
+}
+
 export class DocumentationGap implements IDocumentationGap {
   scope?: string | undefined;
   field?: string | undefined;
@@ -39182,6 +39379,7 @@ export enum RelationshipType {
   Affects = "Affects",
   Inspects = "Inspects",
   Checks = "Checks",
+  ImportedFrom = "ImportedFrom",
 }
 
 export class ResetPasswordRequest implements IResetPasswordRequest {

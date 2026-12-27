@@ -1,55 +1,147 @@
 <template>
-  <q-dialog :model-value="open" @update:model-value="v => { if (!v) emit('close') }" :persistent="busy"><q-card class="import-dialog">
-    <q-card-section><h2 class="text-h6 q-ma-none">Import observed inventory</h2><p>{{ source.name }}</p>
+  <q-dialog :model-value="open" :persistent="busy" @update:model-value="v => { if (!v) emit('close') }">
+    <q-card class="import-dialog">
+      <q-card-section class="heading">
+        <div>
+          <h2>{{ receipt ? 'Inventory updated' : preview ? 'Review changes' : 'Import observed inventory' }}</h2>
+          <div class="muted">{{ sourceName(source) }}</div>
+        </div>
+        <q-btn flat dense round icon="close" aria-label="Close" :disable="busy" @click="emit('close')" />
+      </q-card-section>
       <q-linear-progress v-if="busy" indeterminate />
-      <p v-if="error" role="alert">{{ error }}</p>
-      <template v-if="!preview">
-        <q-select v-model="selected" label="Observed item" :options="items" :option-label="itemLabel" :disable="busy" />
-        <p v-if="!busy && !items.length">No importable items are visible with this connection and your permissions.</p>
-        <q-select v-model="instanceId" label="Application instance" :options="instances" map-options emit-value clearable
-          :hint="selected?.kind === 'client' ? 'Choose the application that owns this client.' : 'Optional. Link the imported inventory to this instance.'" />
-      </template>
-      <template v-else>
-        <h3 class="text-subtitle1">Preview</h3>
-        <p>{{ preview.existingId ? 'Reuse existing inventory' : 'Create inventory record' }} · {{ itemLabel(preview.selection?.item) }}</p>
-        <p>Inventory destination · {{ preview.destination }}</p>
-        <p v-if="preview.recordOrigin">Record the observed identity on the existing inventory record.</p>
-        <p v-if="preview.selection?.item?.coverage === 'limited'">The inspector observed this item with limited visibility.</p>
-        <p v-if="preview.linkDependency">Add a dependency on this inventory target to {{ preview.application }}.</p>
-      </template>
-      <p v-if="receipt" role="status">{{ receipt }}</p>
-    </q-card-section>
-    <q-card-actions align="right">
-      <q-btn flat label="Close" :disable="busy" @click="emit('close')" />
-      <q-btn v-if="preview" flat label="Back" :disable="busy" @click="preview=undefined" />
-      <q-btn v-if="preview" color="primary" label="Confirm import" :loading="busy" @click="confirm" />
-      <q-btn v-else color="primary" label="Preview import" :disable="!selected || (selected.kind === 'client' && !instanceId)" :loading="busy" @click="inspect" />
-    </q-card-actions>
-  </q-card></q-dialog>
+      <q-card-section class="content">
+        <div class="observed" v-if="selected && (item || preview || receipt)">
+          <q-icon :name="selected.kind === 'queue' ? 'inbox' : 'person_outline'" size="24px" color="primary" />
+          <div><strong>{{ selected.name }}</strong><div class="muted">{{ selected.kind }} · {{ selected.scope }}</div></div>
+        </div>
+        <p v-if="error" role="alert" class="text-negative">{{ error }}</p>
+        <template v-if="receipt">
+          <p role="status"><q-icon color="positive" name="check_circle" size="20px" />
+            {{ receipt.created ? 'Inventory record created.' : 'Existing inventory record reused.' }}
+            {{ receipt.linked ? 'Application dependency added.' : '' }}</p>
+        </template>
+        <template v-else-if="!preview">
+          <template v-if="!item">
+            <q-select v-model="selected" outlined label="Observed item" :options="items" :option-label="itemLabel" :disable="busy" />
+            <p v-if="!busy && !items.length && !error">No importable items are visible with this connection and your permissions.</p>
+          </template>
+          <q-select v-if="showInstance && instances.length" v-model="instanceId" outlined label="Application instance"
+            :options="instances" map-options emit-value clearable :disable="busy || !!ownerInstanceId"
+            :hint="selected?.kind === 'client' ? 'Choose the application that owns this client.' : requireInstance ? 'Choose the instance to link.' : 'Optional. Add a dependency to an application instance.'" />
+          <p v-else-if="needsInstance">No application instances are available. Add an instance or check your permissions first.</p>
+          <q-select v-if="withQueue" v-model="interaction" outlined label="Queue interaction" :options="directions" map-options emit-value :disable="busy" />
+          <p class="muted">Preview checks the live connection again. Changes are saved only when you confirm.</p>
+        </template>
+        <template v-else>
+          <div class="changes">
+            <div><q-icon name="inventory_2" /> {{ preview.existingId ? 'Reuse existing inventory' : 'Create inventory record' }} in <b>{{ preview.destination }}</b>.</div>
+            <div v-if="preview.recordOrigin"><q-icon name="link" /> Attach the observed identity to this record.</div>
+            <div v-if="preview.linkDependency"><q-icon name="account_tree" /> {{ chosenInstance }} <b>{{ verb }}</b> {{ preview.selection?.item?.name }}.</div>
+            <div v-else-if="instanceId && selected?.kind !== 'client'"><q-icon name="done" /> The dependency is already documented.</div>
+            <div v-else-if="selected?.kind === 'client'"><q-icon name="badge" /> Owner · {{ chosenInstance }}</div>
+          </div>
+          <p v-if="preview.selection?.item?.coverage === 'limited'">The inspector observed this item with limited visibility.</p>
+          <p class="muted">This updates Fuse inventory only. Provider access and credentials stay unchanged.</p>
+        </template>
+      </q-card-section>
+      <q-separator />
+      <q-card-actions align="right" class="q-pa-md">
+        <q-btn flat no-caps :label="receipt ? 'Done' : 'Cancel'" :disable="busy" @click="emit('close')" />
+        <q-btn v-if="receipt && focus" no-caps unelevated color="primary" label="Explore relationships"
+          :to="{ name: 'relationships', query: { focus } }" />
+        <template v-else-if="preview">
+          <q-btn flat no-caps label="Back" :disable="busy" @click="preview = undefined; error = ''" />
+          <q-btn no-caps unelevated color="primary" label="Confirm import" :loading="busy" @click="confirm" />
+        </template>
+        <q-btn v-else-if="!receipt" no-caps unelevated color="primary" label="Preview import"
+          :disable="!selected || (needsInstance && !instanceId)" :loading="busy" @click="inspect" />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
 </template>
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
-import { ImportSelection, ImportPreview, type ObservedItem, type ReviewSource } from 'api/client'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
+import { DependencyInteraction, ImportSelection, TargetKind, type ImportPreview, type ImportReceipt, type ObservedItem, type ReviewSource } from 'api/client'
 import { useFuseClient } from '../../composables/useFuseClient'
+import { useFuseStore } from '../../stores/FuseStore'
+import { interactionLabels, interactionsFor } from '../../utils/dependencyIntent'
+import { inventoryKey, sourceName } from '../../utils/discovery'
 import { reviewError } from './reviewDisplay'
-const props = defineProps<{open:boolean; source:ReviewSource; instances:{value:string;label:string}[]}>()
-const emit=defineEmits<{close:[]; imported:[]}>()
-const client=useFuseClient(), ctl=new AbortController()
-onBeforeUnmount(()=>ctl.abort())
-const items=ref<ObservedItem[]>([]),selected=ref<ObservedItem>(),instanceId=ref<string>()
-const preview=ref<ImportPreview>(), receipt=ref(''), busy=ref(false), error=ref('')
-const itemLabel=(item?:ObservedItem)=>item ? `${item.name} · ${item.kind} · ${item.scope}` : ''
-async function run(action:()=>Promise<void>) {
-  error.value=''; busy.value=true
-  try { await action() } catch(e) { if (!ctl.signal.aborted) error.value=reviewError(e) } finally { busy.value=false }
+
+const props = defineProps<{
+  open: boolean
+  source: ReviewSource
+  instances: { value: string; label: string }[]
+  item?: ObservedItem
+  requireInstance?: boolean
+  ownerInstanceId?: string
+}>()
+const emit = defineEmits<{ close: []; imported: [] }>()
+const client = useFuseClient()
+const store = useFuseStore()
+const cache = useQueryClient()
+const ctl = new AbortController()
+onBeforeUnmount(() => ctl.abort())
+const items = ref<ObservedItem[]>([])
+const selected = ref<ObservedItem | undefined>(props.item)
+const instanceId = ref<string | undefined>(props.ownerInstanceId)
+const interaction = ref(DependencyInteraction.DependsOn)
+const directions = interactionsFor(TargetKind.MessageBroker)
+const preview = ref<ImportPreview>()
+const receipt = ref<ImportReceipt>()
+const busy = ref(false)
+const error = ref('')
+const focus = computed(() => inventoryKey(props.source, selected.value?.kind, receipt.value?.inventoryId))
+const needsInstance = computed(() => selected.value?.kind === 'client' || !!props.requireInstance)
+const showInstance = computed(() => needsInstance.value || store.hasPermission('application:instance:update'))
+const chosenInstance = computed(() => props.instances.find(i => i.value === instanceId.value)?.label ?? preview.value?.application)
+const withQueue = computed(() => selected.value?.kind === 'queue' && !!instanceId.value)
+const verb = computed(() => interactionLabels[preview.value?.selection?.interaction ?? DependencyInteraction.DependsOn].toLowerCase())
+const itemLabel = (item?: ObservedItem) => item ? [item.name, item.kind, item.scope].join(' · ') : ''
+watch(selected, () => { interaction.value = DependencyInteraction.DependsOn; instanceId.value = undefined })
+
+async function run(action: () => Promise<void>) {
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try { await action() }
+  catch (e) {
+    if (!ctl.signal.aborted) error.value = (e as { status?: number })?.status === 403
+      ? 'Your permissions do not allow this import.' : reviewError(e)
+  } finally { busy.value = false }
 }
-onMounted(()=>run(async()=>{items.value=await client.reviewImportChoices(props.source.provider!, props.source.id!,ctl.signal)}))
-function inspect(){void run(async()=>{receipt.value=''; preview.value=await client.reviewImportPreview(new ImportSelection({
-  provider:props.source.provider,integrationId:props.source.id,item:selected.value,instanceId:instanceId.value ?? undefined
-}),ctl.signal)})}
-function confirm(){void run(async()=>{const result=await client.reviewImportConfirm(preview.value!,ctl.signal)
-  receipt.value=result.created ? 'Inventory record created.' : 'Existing inventory record linked or reused.'
-  preview.value=undefined; selected.value=undefined; emit('imported')
-})}
+onMounted(() => {
+  if (!props.item) void run(async () => {
+    items.value = await client.reviewImportChoices(props.source.provider!, props.source.id!, ctl.signal)
+  })
+})
+function inspect() {
+  void run(async () => {
+    preview.value = await client.reviewImportPreview(new ImportSelection({
+      provider: props.source.provider, integrationId: props.source.id, item: selected.value,
+      instanceId: instanceId.value ?? undefined, interaction: withQueue.value ? interaction.value : DependencyInteraction.DependsOn
+    }), ctl.signal)
+  })
+}
+function confirm() {
+  void run(async () => {
+    receipt.value = await client.reviewImportConfirm(preview.value!, ctl.signal)
+    for (const key of ['relationships', 'applications', 'messageBrokers', 'accounts'])
+      void cache.invalidateQueries({ queryKey: [key] })
+    emit('imported')
+  })
+}
 </script>
-<style scoped>.import-dialog { width: 34rem; max-width: 95vw; overflow-wrap: anywhere; }</style>
+<style scoped>
+.import-dialog { width: 35rem; max-width: 95vw; overflow-wrap: anywhere; background: var(--fuse-card-bg); border-radius: 16px; }
+.heading, .observed { display: flex; align-items: center; justify-content: space-between; gap: .9rem; }
+h2 { font-size: 1.2rem; line-height: 1.5; font-weight: 650; margin: 0 0 .2rem; }
+.content, .changes { display: grid; gap: 1rem; padding-top: .25rem; }
+.content > * { min-width: 0; }
+.observed { justify-content: flex-start; padding: .85rem 1rem; border-radius: 10px; background: var(--fuse-accent-soft); }
+.changes { gap: .7rem; }
+.changes .q-icon { font-size: 18px; color: var(--q-primary); margin-right: .3rem; }
+.muted { color: var(--fuse-text-muted); font-size: .85rem; }
+p { margin: 0; }
+</style>

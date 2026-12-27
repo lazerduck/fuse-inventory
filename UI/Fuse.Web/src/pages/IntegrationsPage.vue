@@ -3,6 +3,8 @@
     <div class="page-header">
       <h1>Integrations</h1>
       <div class="header-actions">
+        <q-btn v-if="canReadReviews && store.hasPermission('integrationreviews:import')" flat no-caps icon="radar"
+          label="Discovery" :to="{ name: 'discovery' }" />
         <q-btn-dropdown v-if="canViewAzure" flat no-caps label="Tools">
           <q-list>
             <q-item v-if="canReadReviews" clickable v-close-popup :to="{ name: 'integrationReviews' }">

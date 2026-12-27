@@ -55,6 +55,20 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
         return Ok(items.Where(i => CanRead(s, new(provider, integrationId, i))));
     }
 
+    [HttpGet("compare"), SwaggerOperation(OperationId = "discoveryCompare"), RequirePermissionKey(IntegrationReviewPermissions.ImportKey)]
+    public async Task<ActionResult<DiscoveryReport>> Compare([FromQuery] string provider, [FromQuery] Guid integrationId, CancellationToken ct)
+    {
+        var s = await store.GetAsync(ct);
+        var kind = provider is "rabbitmq" or "servicebus" ? "queue" : provider == "keycloak" ? "client" : "account";
+        var probe = new ImportSelection(provider, integrationId, new(kind, "", ""));
+        if (!CanRead(s, probe)) return StatusCode(403);
+        var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
+        if (source is null) return NotFound();
+        var result = await imports.CompareAsync(source, CanRead, ct);
+        if (!CanRead(await store.GetAsync(ct), probe)) return StatusCode(403);
+        return result.IsSuccess ? Ok(result.Value) : Failed(result);
+    }
+
     [HttpPost("preview"), SwaggerOperation(OperationId = "reviewImportPreview"), RequirePermissionKey(IntegrationReviewPermissions.ImportKey)]
     public async Task<ActionResult<ImportPreview>> Preview(ImportSelection selection, CancellationToken ct)
     {

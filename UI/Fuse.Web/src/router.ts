@@ -181,6 +181,7 @@ const router = createRouter({
       component: () => import('./pages/SqlPermissionsOverviewPage.vue')
     },
     { path: '/rabbitmq-integrations', name: 'rabbitMqIntegrations', props: integrationPageProps, component: () => import('./pages/RabbitMqIntegrationsPage.vue') },
+    { path: '/discovery', name: 'discovery', component: () => import('./pages/DiscoveryPage.vue') },
     { path: '/integration-reviews', name: 'integrationReviews', component: () => import('./pages/IntegrationReviewsPage.vue') },
     { path: '/postgresql-integrations', name: 'postgreSqlIntegrations', props: integrationPageProps, component: () => import('./pages/PostgreSqlIntegrationsPage.vue') },
     { path: '/mongodb-integrations', name: 'mongoDbIntegrations', props: integrationPageProps, component: () => import('./pages/MongoDbIntegrationsPage.vue') },

@@ -64,6 +64,24 @@ public class InventoryRelationshipTests
     }
 
     [Fact]
+    public void ProvenanceRequiresBothPermissionsAndDoesNotCarryInspectionDetails()
+    {
+        var sourceId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var data = snapshot with {
+            RedisIntegrations = [new(sourceId, "Source", database, new("redis://hidden-address"), "hidden-user", null, now, now)],
+            Accounts = [snapshot.Accounts.Single() with { ImportedFrom = new("redis", sourceId, "hidden-scope", "hidden-db", "hidden-external-id") }]
+        };
+        var all = InventoryRelationships.Build(data, _ => true);
+        var link = Assert.Single(all.Links, l => l.Type == RelationshipType.ImportedFrom);
+        Assert.Equal($"account-{account}", link.Source);
+        Assert.Equal($"integration-redis-{sourceId}", link.Target);
+        Assert.DoesNotContain("hidden-", JsonSerializer.Serialize(all));
+        foreach (var excluded in new[] { "accounts:read", "redisintegrations:read" })
+            Assert.DoesNotContain(InventoryRelationships.Build(data, k => k != excluded).Links, l => l.Type == RelationshipType.ImportedFrom);
+    }
+
+    [Fact]
     public void RestrictedCallersCannotLearnAboutHiddenTargetsOrAuthenticationReferences()
     {
         var map = InventoryRelationships.Build(snapshot, k => k is ApplicationPermissions.ReadKey or DataStorePermissions.ReadKey);
