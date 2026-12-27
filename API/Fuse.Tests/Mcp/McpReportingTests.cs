@@ -14,6 +14,53 @@ namespace Fuse.Tests.Mcp;
 public sealed partial class McpEndpointTests
 {
     [Fact]
+    public async Task RelationshipReportAndRestShareTheSamePermissionFilteredLinks()
+    {
+        using var admin = await CreateAdminMcpClient();
+        var store = fixture.Services.GetRequiredService<IFuseStore>();
+        var before = await store.GetAsync();
+        var role = (await fixture.Services.GetRequiredService<IFuseRoleService>()
+            .CreateRole($"Relationships {Guid.NewGuid():N}", "", [ApplicationPermissions.ReadKey])).Value!;
+        var key = (await fixture.Services.GetRequiredService<IFuseAPIKeyService>().GenerateNewAPIKey(
+            $"Relationships {Guid.NewGuid():N}", before.SecurityContext.Users.First(u => u.IsAdmin).Id, [role.Id])).Value;
+        using var reader = fixture.CreateUnauthenticatedHttpClient();
+        reader.DefaultRequestHeaders.Add("x-api-key", key.RawKey);
+        reader.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        reader.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        try
+        {
+            var hostId = Guid.NewGuid();
+            var env = new EnvironmentInfo(Guid.NewGuid(), $"Environment {hostId}", null, []);
+            var instanceId = Guid.NewGuid();
+            var app = new Application(Guid.NewGuid(), $"Relations {Guid.NewGuid():N}", null, null, null, null,
+                null, null, null, [], [new(instanceId, env.Id, hostId, null, null, null, null,
+                    [], [], default, default)], [], default, default);
+            await store.UpdateAsync(s => s with {
+                Applications = [..s.Applications, app], Environments = [..s.Environments, env],
+                Platforms = [..s.Platforms, new(hostId, "Private platform", null, null, PlatformKind.Server, [], null, [], default, default)],
+                SecurityContext = s.SecurityContext with { Posture = SecurityPosture.FullyRestricted },
+                AppSettings = s.AppSettings with { McpServerEnabled = true }
+            });
+            await AssertReadOnlyTools(reader, "inventory_relationships");
+            var args = new { kind = "Instance", id = instanceId };
+            var full = await ReportPage(admin, "inventory_relationships", args);
+            Assert.Equal(2, full.GetProperty("total").GetInt32());
+            var partial = await ReportPage(reader, "inventory_relationships", args);
+            Assert.Equal(1, partial.GetProperty("total").GetInt32());
+            Assert.DoesNotContain(hostId.ToString(), partial.GetRawText());
+            var rest = await reader.GetFromJsonAsync<JsonElement>("/api/relationships");
+            Assert.DoesNotContain(hostId.ToString(), rest.GetRawText());
+            Assert.Single(rest.GetProperty("links").EnumerateArray(), l => l.GetProperty("source").GetString() == $"appi-{instanceId}");
+            AssertToolDenied(await ReportingCall(reader, "inventory_relationships", new { kind = "Platform", id = hostId }));
+        }
+        finally
+        {
+            await store.UpdateAsync(s => s with { Applications = before.Applications, Platforms = before.Platforms, Environments = before.Environments,
+                AppSettings = before.AppSettings, SecurityContext = before.SecurityContext });
+        }
+    }
+
+    [Fact]
     public async Task InventoryReports_ReturnStructuredPagesAndPreserveLegacyResults()
     {
         using var admin = await CreateAdminMcpClient();

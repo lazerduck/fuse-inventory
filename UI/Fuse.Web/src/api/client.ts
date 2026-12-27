@@ -1661,6 +1661,11 @@ export interface IFuseApiClient {
   /**
    * @return OK
    */
+  inventoryRelationships(signal?: AbortSignal): Promise<RelationshipMap>;
+
+  /**
+   * @return OK
+   */
   responsibilityAssignmentAll(
     applicationId: string,
     signal?: AbortSignal,
@@ -13508,6 +13513,22 @@ export class FuseApiClient implements IFuseApiClient {
           result404,
         );
       });
+    } else if (status === 409) {
+      return response.text().then((_responseText) => {
+        let result409: any = null;
+        let resultData409 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result409 = ProblemDetails.fromJS(resultData409);
+        return throwException(
+          "Conflict",
+          status,
+          _responseText,
+          _headers,
+          result409,
+        );
+      });
     } else if (status !== 200 && status !== 204) {
       return response.text().then((_responseText) => {
         return throwException(
@@ -18163,6 +18184,57 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<RedisDiscoveryResponse>(null as any);
+  }
+
+  /**
+   * @return OK
+   */
+  inventoryRelationships(signal?: AbortSignal): Promise<RelationshipMap> {
+    let url_ = this.baseUrl + "/api/relationships";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "GET",
+      signal,
+      headers: {
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processInventoryRelationships(_response);
+    });
+  }
+
+  protected processInventoryRelationships(
+    response: Response,
+  ): Promise<RelationshipMap> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = RelationshipMap.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<RelationshipMap>(null as any);
   }
 
   /**
@@ -27943,6 +28015,10 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 
   constructor(data?: IApplicationInstanceDependency) {
     if (data) {
@@ -27963,6 +28039,10 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
       this.accountId = _data["accountId"];
       this.identityId = _data["identityId"];
       this.severity = _data["severity"];
+      this.interaction = _data["interaction"];
+      this.channelId = _data["channelId"];
+      this.subscription = _data["subscription"];
+      this.purpose = _data["purpose"];
     }
   }
 
@@ -27983,6 +28063,10 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
     data["accountId"] = this.accountId;
     data["identityId"] = this.identityId;
     data["severity"] = this.severity;
+    data["interaction"] = this.interaction;
+    data["channelId"] = this.channelId;
+    data["subscription"] = this.subscription;
+    data["purpose"] = this.purpose;
     return data;
   }
 }
@@ -27996,6 +28080,10 @@ export interface IApplicationInstanceDependency {
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 }
 
 export class ApplicationInstanceHealth implements IApplicationInstanceHealth {
@@ -29094,6 +29182,7 @@ export interface IBrokerQueue {
 export class BrokerQueueInput implements IBrokerQueueInput {
   name?: string | undefined;
   description?: string | undefined;
+  id?: string | undefined;
 
   constructor(data?: IBrokerQueueInput) {
     if (data) {
@@ -29108,6 +29197,7 @@ export class BrokerQueueInput implements IBrokerQueueInput {
     if (_data) {
       this.name = _data["name"];
       this.description = _data["description"];
+      this.id = _data["id"];
     }
   }
 
@@ -29122,6 +29212,7 @@ export class BrokerQueueInput implements IBrokerQueueInput {
     data = typeof data === "object" ? data : {};
     data["name"] = this.name;
     data["description"] = this.description;
+    data["id"] = this.id;
     return data;
   }
 }
@@ -29129,6 +29220,7 @@ export class BrokerQueueInput implements IBrokerQueueInput {
 export interface IBrokerQueueInput {
   name?: string | undefined;
   description?: string | undefined;
+  id?: string | undefined;
 }
 
 export class BrokerTopic implements IBrokerTopic {
@@ -29189,6 +29281,7 @@ export class BrokerTopicInput implements IBrokerTopicInput {
   name?: string | undefined;
   description?: string | undefined;
   subscribers?: string[] | undefined;
+  id?: string | undefined;
 
   constructor(data?: IBrokerTopicInput) {
     if (data) {
@@ -29207,6 +29300,7 @@ export class BrokerTopicInput implements IBrokerTopicInput {
         this.subscribers = [] as any;
         for (let item of _data["subscribers"]) this.subscribers!.push(item);
       }
+      this.id = _data["id"];
     }
   }
 
@@ -29225,6 +29319,7 @@ export class BrokerTopicInput implements IBrokerTopicInput {
       data["subscribers"] = [];
       for (let item of this.subscribers) data["subscribers"].push(item);
     }
+    data["id"] = this.id;
     return data;
   }
 }
@@ -29233,6 +29328,7 @@ export interface IBrokerTopicInput {
   name?: string | undefined;
   description?: string | undefined;
   subscribers?: string[] | undefined;
+  id?: string | undefined;
 }
 
 export class BulkAccountResponse implements IBulkAccountResponse {
@@ -30965,6 +31061,10 @@ export class CreateApplicationDependency implements ICreateApplicationDependency
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 
   constructor(data?: ICreateApplicationDependency) {
     if (data) {
@@ -30986,6 +31086,10 @@ export class CreateApplicationDependency implements ICreateApplicationDependency
       this.accountId = _data["accountId"];
       this.identityId = _data["identityId"];
       this.severity = _data["severity"];
+      this.interaction = _data["interaction"];
+      this.channelId = _data["channelId"];
+      this.subscription = _data["subscription"];
+      this.purpose = _data["purpose"];
     }
   }
 
@@ -31007,6 +31111,10 @@ export class CreateApplicationDependency implements ICreateApplicationDependency
     data["accountId"] = this.accountId;
     data["identityId"] = this.identityId;
     data["severity"] = this.severity;
+    data["interaction"] = this.interaction;
+    data["channelId"] = this.channelId;
+    data["subscription"] = this.subscription;
+    data["purpose"] = this.purpose;
     return data;
   }
 }
@@ -31021,6 +31129,10 @@ export interface ICreateApplicationDependency {
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 }
 
 export class CreateApplicationInstance implements ICreateApplicationInstance {
@@ -32845,6 +32957,16 @@ export enum DependencyAuthKind {
   ApiKey = "ApiKey",
 }
 
+export enum DependencyInteraction {
+  DependsOn = "DependsOn",
+  Calls = "Calls",
+  Reads = "Reads",
+  Writes = "Writes",
+  ReadsAndWrites = "ReadsAndWrites",
+  Publishes = "Publishes",
+  Consumes = "Consumes",
+}
+
 export enum DependencySeverity {
   Partial = "Partial",
   Full = "Full",
@@ -34384,6 +34506,7 @@ export class ImportSelection implements IImportSelection {
   integrationId?: string;
   item?: ObservedItem;
   instanceId?: string | undefined;
+  interaction?: DependencyInteraction;
 
   constructor(data?: IImportSelection) {
     if (data) {
@@ -34402,6 +34525,7 @@ export class ImportSelection implements IImportSelection {
         ? ObservedItem.fromJS(_data["item"])
         : (undefined as any);
       this.instanceId = _data["instanceId"];
+      this.interaction = _data["interaction"];
     }
   }
 
@@ -34418,6 +34542,7 @@ export class ImportSelection implements IImportSelection {
     data["integrationId"] = this.integrationId;
     data["item"] = this.item ? this.item.toJSON() : (undefined as any);
     data["instanceId"] = this.instanceId;
+    data["interaction"] = this.interaction;
     return data;
   }
 }
@@ -34427,6 +34552,7 @@ export interface IImportSelection {
   integrationId?: string;
   item?: ObservedItem;
   instanceId?: string | undefined;
+  interaction?: DependencyInteraction;
 }
 
 export class InstanceAccessResponse implements IInstanceAccessResponse {
@@ -34991,6 +35117,70 @@ export interface IInventoryOrigin {
   externalName?: string | undefined;
   coverage?: string | undefined;
   nativeId?: string | undefined;
+}
+
+export class InventoryRelationship implements IInventoryRelationship {
+  source?: string | undefined;
+  target?: string | undefined;
+  type?: RelationshipType;
+  detail?: string | undefined;
+  dependencyId?: string | undefined;
+  dependency?: ApplicationInstanceDependency;
+  resolvedFromApplication?: boolean;
+
+  constructor(data?: IInventoryRelationship) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.source = _data["source"];
+      this.target = _data["target"];
+      this.type = _data["type"];
+      this.detail = _data["detail"];
+      this.dependencyId = _data["dependencyId"];
+      this.dependency = _data["dependency"]
+        ? ApplicationInstanceDependency.fromJS(_data["dependency"])
+        : (undefined as any);
+      this.resolvedFromApplication = _data["resolvedFromApplication"];
+    }
+  }
+
+  static fromJS(data: any): InventoryRelationship {
+    data = typeof data === "object" ? data : {};
+    let result = new InventoryRelationship();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["source"] = this.source;
+    data["target"] = this.target;
+    data["type"] = this.type;
+    data["detail"] = this.detail;
+    data["dependencyId"] = this.dependencyId;
+    data["dependency"] = this.dependency
+      ? this.dependency.toJSON()
+      : (undefined as any);
+    data["resolvedFromApplication"] = this.resolvedFromApplication;
+    return data;
+  }
+}
+
+export interface IInventoryRelationship {
+  source?: string | undefined;
+  target?: string | undefined;
+  type?: RelationshipType;
+  detail?: string | undefined;
+  dependencyId?: string | undefined;
+  dependency?: ApplicationInstanceDependency;
+  resolvedFromApplication?: boolean;
 }
 
 export class KeyVaultVersion implements IKeyVaultVersion {
@@ -38812,6 +39002,188 @@ export interface IRedisServerInfo {
   keyspaces?: RedisKeyspaceInfo[] | undefined;
 }
 
+export class RelationshipMap implements IRelationshipMap {
+  resources?: RelationshipResource[] | undefined;
+  links?: InventoryRelationship[] | undefined;
+  warnings?: string[] | undefined;
+  readableKinds?: ResourceType[] | undefined;
+
+  constructor(data?: IRelationshipMap) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      if (Array.isArray(_data["resources"])) {
+        this.resources = [] as any;
+        for (let item of _data["resources"])
+          this.resources!.push(RelationshipResource.fromJS(item));
+      }
+      if (Array.isArray(_data["links"])) {
+        this.links = [] as any;
+        for (let item of _data["links"])
+          this.links!.push(InventoryRelationship.fromJS(item));
+      }
+      if (Array.isArray(_data["warnings"])) {
+        this.warnings = [] as any;
+        for (let item of _data["warnings"]) this.warnings!.push(item);
+      }
+      if (Array.isArray(_data["readableKinds"])) {
+        this.readableKinds = [] as any;
+        for (let item of _data["readableKinds"]) this.readableKinds!.push(item);
+      }
+    }
+  }
+
+  static fromJS(data: any): RelationshipMap {
+    data = typeof data === "object" ? data : {};
+    let result = new RelationshipMap();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    if (Array.isArray(this.resources)) {
+      data["resources"] = [];
+      for (let item of this.resources)
+        data["resources"].push(item ? item.toJSON() : (undefined as any));
+    }
+    if (Array.isArray(this.links)) {
+      data["links"] = [];
+      for (let item of this.links)
+        data["links"].push(item ? item.toJSON() : (undefined as any));
+    }
+    if (Array.isArray(this.warnings)) {
+      data["warnings"] = [];
+      for (let item of this.warnings) data["warnings"].push(item);
+    }
+    if (Array.isArray(this.readableKinds)) {
+      data["readableKinds"] = [];
+      for (let item of this.readableKinds) data["readableKinds"].push(item);
+    }
+    return data;
+  }
+}
+
+export interface IRelationshipMap {
+  resources?: RelationshipResource[] | undefined;
+  links?: InventoryRelationship[] | undefined;
+  warnings?: string[] | undefined;
+  readableKinds?: ResourceType[] | undefined;
+}
+
+export class RelationshipResource implements IRelationshipResource {
+  key?: string | undefined;
+  kind?: ResourceType;
+  id?: string;
+  name?: string | undefined;
+  parentId?: string | undefined;
+  environmentId?: string | undefined;
+  environmentName?: string | undefined;
+  owner?: string | undefined;
+  version?: string | undefined;
+  description?: string | undefined;
+  provider?: string | undefined;
+  status?: string | undefined;
+  checkedAt?: Date | undefined;
+
+  constructor(data?: IRelationshipResource) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.key = _data["key"];
+      this.kind = _data["kind"];
+      this.id = _data["id"];
+      this.name = _data["name"];
+      this.parentId = _data["parentId"];
+      this.environmentId = _data["environmentId"];
+      this.environmentName = _data["environmentName"];
+      this.owner = _data["owner"];
+      this.version = _data["version"];
+      this.description = _data["description"];
+      this.provider = _data["provider"];
+      this.status = _data["status"];
+      this.checkedAt = _data["checkedAt"]
+        ? new Date(_data["checkedAt"].toString())
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): RelationshipResource {
+    data = typeof data === "object" ? data : {};
+    let result = new RelationshipResource();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["key"] = this.key;
+    data["kind"] = this.kind;
+    data["id"] = this.id;
+    data["name"] = this.name;
+    data["parentId"] = this.parentId;
+    data["environmentId"] = this.environmentId;
+    data["environmentName"] = this.environmentName;
+    data["owner"] = this.owner;
+    data["version"] = this.version;
+    data["description"] = this.description;
+    data["provider"] = this.provider;
+    data["status"] = this.status;
+    data["checkedAt"] = this.checkedAt
+      ? this.checkedAt.toISOString()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface IRelationshipResource {
+  key?: string | undefined;
+  kind?: ResourceType;
+  id?: string;
+  name?: string | undefined;
+  parentId?: string | undefined;
+  environmentId?: string | undefined;
+  environmentName?: string | undefined;
+  owner?: string | undefined;
+  version?: string | undefined;
+  description?: string | undefined;
+  provider?: string | undefined;
+  status?: string | undefined;
+  checkedAt?: Date | undefined;
+}
+
+export enum RelationshipType {
+  InstanceOf = "InstanceOf",
+  HostedOn = "HostedOn",
+  DependsOn = "DependsOn",
+  UsesChannel = "UsesChannel",
+  ChannelOf = "ChannelOf",
+  AuthenticatesAs = "AuthenticatesAs",
+  AccountFor = "AccountFor",
+  OwnsIdentity = "OwnsIdentity",
+  AssignedTo = "AssignedTo",
+  UsesVault = "UsesVault",
+  ConfiguredBy = "ConfiguredBy",
+  ResponsibleFor = "ResponsibleFor",
+  Affects = "Affects",
+  Inspects = "Inspects",
+  Checks = "Checks",
+}
+
 export class ResetPasswordRequest implements IResetPasswordRequest {
   newPassword?: string | undefined;
 
@@ -38958,6 +39330,24 @@ export interface IResolvedAppConfigurationReferenceSecretResponse {
   secretName?: string | undefined;
   secretVersion?: string | undefined;
   value?: string | undefined;
+}
+
+export enum ResourceType {
+  Application = "Application",
+  Instance = "Instance",
+  DataStore = "DataStore",
+  External = "External",
+  MessageBroker = "MessageBroker",
+  Queue = "Queue",
+  Topic = "Topic",
+  Platform = "Platform",
+  Account = "Account",
+  Identity = "Identity",
+  SecretProvider = "SecretProvider",
+  Position = "Position",
+  Risk = "Risk",
+  Integration = "Integration",
+  Review = "Review",
 }
 
 export class ResponsibilityAssignment implements IResponsibilityAssignment {
@@ -43324,6 +43714,10 @@ export class UpdateApplicationDependency implements IUpdateApplicationDependency
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 
   constructor(data?: IUpdateApplicationDependency) {
     if (data) {
@@ -43346,6 +43740,10 @@ export class UpdateApplicationDependency implements IUpdateApplicationDependency
       this.accountId = _data["accountId"];
       this.identityId = _data["identityId"];
       this.severity = _data["severity"];
+      this.interaction = _data["interaction"];
+      this.channelId = _data["channelId"];
+      this.subscription = _data["subscription"];
+      this.purpose = _data["purpose"];
     }
   }
 
@@ -43368,6 +43766,10 @@ export class UpdateApplicationDependency implements IUpdateApplicationDependency
     data["accountId"] = this.accountId;
     data["identityId"] = this.identityId;
     data["severity"] = this.severity;
+    data["interaction"] = this.interaction;
+    data["channelId"] = this.channelId;
+    data["subscription"] = this.subscription;
+    data["purpose"] = this.purpose;
     return data;
   }
 }
@@ -43383,6 +43785,10 @@ export interface IUpdateApplicationDependency {
   accountId?: string | undefined;
   identityId?: string | undefined;
   severity?: DependencySeverity;
+  interaction?: DependencyInteraction;
+  channelId?: string | undefined;
+  subscription?: string | undefined;
+  purpose?: string | undefined;
 }
 
 export class UpdateApplicationInstance implements IUpdateApplicationInstance {
