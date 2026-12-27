@@ -61,8 +61,18 @@
             no-option-label="No targets available"
             class="dep-select-wide"
           />
+          <DependencyIntentFields v-if="cellProps.row.isEditing" v-model="cellProps.row.form.intent" compact
+            :disable="cellProps.row.form.saving" :kind="cellProps.row.form.targetKind"
+            :broker="brokerFor(cellProps.row.form.targetId)" />
           <template v-else>
             <span>{{ getTargetLabel(cellProps.row.dep.targetKind, cellProps.row.dep.targetId) }}</span>
+            <div class="intent-summary">
+              <span v-if="cellProps.row.dep.interaction && cellProps.row.dep.interaction !== 'DependsOn'">
+                {{ interactionLabel(cellProps.row.dep) }}
+              </span>
+              {{ channelLabel(cellProps.row.dep, brokerFor(cellProps.row.dep.targetId)) }}
+              <div v-if="cellProps.row.dep.purpose">{{ cellProps.row.dep.purpose }}</div>
+            </div>
             <q-btn v-if="canOpenAccess(cellProps.row.dep)" class="q-ml-xs" dense flat no-caps color="primary"
               :id="'check-access-' + cellProps.row.id"
               :label="canRefreshAccess ? 'Check access' : 'View access'"
@@ -263,6 +273,9 @@ import { useMessageBrokers } from '../../composables/useMessageBrokers'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/vue-query'
 import { getErrorMessage } from '../../utils/error'
 
+import DependencyIntentFields from './DependencyIntentFields.vue'
+import { channelLabel, dependencyIntent, interactionLabels, type DependencyIntent } from '../../utils/dependencyIntent'
+
 interface SelectOption<T = string> {
   label: string
   value: T
@@ -277,6 +290,7 @@ interface DependencyRowForm {
   accountId: string | null
   identityId: string | null
   severity: DependencySeverity
+  intent: DependencyIntent
   saving: boolean
 }
 
@@ -437,6 +451,7 @@ function createEmptyForm(draftId?: string): DependencyRowForm {
     authKind: DependencyAuthKind.None,
     accountId: null,
     identityId: null,
+    intent: dependencyIntent(),
     severity: DependencySeverity.Full,
     saving: false
   }
@@ -460,6 +475,7 @@ function startEdit(dep: ApplicationInstanceDependency) {
     authKind: dep.authKind ?? DependencyAuthKind.None,
     accountId: dep.accountId ?? null,
     identityId: dep.identityId ?? null,
+    intent: dependencyIntent(dep),
     severity: dep.severity ?? DependencySeverity.Full,
     saving: false
   }
@@ -486,6 +502,7 @@ function isRowValid(form: DependencyRowForm): boolean {
 }
 
 function onTargetKindChange(form: DependencyRowForm, kind: TargetKind) {
+  form.intent = { ...dependencyIntent(), purpose: form.intent.purpose }
   form.targetKind = kind
   form.targetId = null
   form.accountId = null
@@ -493,6 +510,7 @@ function onTargetKindChange(form: DependencyRowForm, kind: TargetKind) {
 }
 
 function onTargetIdChange(form: DependencyRowForm, targetId: string | null) {
+  if (form.targetId !== targetId) form.intent = { ...form.intent, channelId: undefined, subscription: undefined }
   form.targetId = targetId
   if (form.authKind === DependencyAuthKind.Account && form.accountId) {
     const valid = getAccountOptions(form.targetKind, targetId).some(
@@ -581,6 +599,9 @@ function formatAccountLabel(account: Account): string {
   const targetName = getTargetLabel(account.targetKind, account.targetId ?? null)
   return `${identity} → ${targetName}`
 }
+
+function brokerFor(id?: string | null) { return messageBrokersQuery.data.value?.find(b => b.id === id) }
+function interactionLabel(dep: ApplicationInstanceDependency) { return dep.interaction && interactionLabels[dep.interaction] }
 
 function getTargetLabel(kind: TargetKind | undefined, id: string | null): string {
   if (!id) return '—'
@@ -696,6 +717,7 @@ async function saveRow(row: TableRow) {
     authKind: form.authKind,
     accountId: form.accountId ?? undefined,
     identityId: form.identityId ?? undefined,
+    ...form.intent,
     severity: form.severity
   }
 
@@ -754,6 +776,9 @@ function confirmDelete(dep: ApplicationInstanceDependency) {
 
 <style scoped>
 @import '../../styles/pages.css';
+
+.intent-summary { max-width: 280px; white-space: normal; overflow-wrap: anywhere; font-size: 0.78rem; color: var(--fuse-text-muted, inherit); }
+.intent-summary span { color: var(--q-primary); font-weight: 600; }
 
 .dep-select {
   min-width: 120px;

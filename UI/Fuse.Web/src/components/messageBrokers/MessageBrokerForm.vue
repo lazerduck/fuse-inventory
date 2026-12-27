@@ -65,7 +65,7 @@
         </div>
         <div v-if="form.queues.length === 0" class="text-grey-6 text-caption q-mt-sm">No queues defined.</div>
         <div v-for="(queue, index) in form.queues" :key="index" class="channel-row q-mt-sm">
-          <q-input v-model="queue.name" label="Queue name*" dense outlined class="channel-name" :rules="[val => !!val || 'Required']" />
+          <q-input v-model="queue.name" :readonly="queue.imported" :label="queue.imported ? 'Imported queue' : 'Queue name*'" dense outlined class="channel-name" :rules="[val => !!val || 'Required']" />
           <q-input v-model="queue.description" label="Description" dense outlined class="channel-desc" />
           <q-btn aria-label="Delete queue" flat round dense icon="delete" color="negative" @click="removeQueue(index)" />
         </div>
@@ -117,11 +117,14 @@ import TagSelect from '../tags/TagSelect.vue'
 type Mode = 'create' | 'edit'
 
 interface QueueFormItem {
+  id?: string
+  imported?: boolean
   name: string
   description: string
 }
 
 interface TopicFormItem {
+  id?: string
   name: string
   description: string
   subscribersText: string
@@ -245,8 +248,9 @@ function applyInitialValue(value?: Partial<MessageBroker> | null) {
   form.connectionUri = value.connectionUri ?? ''
   form.description = value.description ?? ''
   form.tagIds = [...(value.tagIds ?? [])]
-  form.queues = (value.queues ?? []).map(q => ({ name: q.name ?? '', description: q.description ?? '' }))
+  form.queues = (value.queues ?? []).map(q => ({ id: q.id, imported: !!q.importedFrom, name: q.name ?? '', description: q.description ?? '' }))
   form.topics = (value.topics ?? []).map(t => ({
+    id: t.id,
     name: t.name ?? '',
     description: t.description ?? '',
     subscribersText: (t.subscribers ?? []).join(', ')

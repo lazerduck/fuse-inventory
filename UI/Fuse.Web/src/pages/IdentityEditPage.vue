@@ -570,6 +570,11 @@ function confirmReplaceDependency(
         targetId: depToReplace.targetId,
         targetKind: depToReplace.targetKind,
         port: depToReplace.port,
+        severity: depToReplace.severity,
+        interaction: depToReplace.interaction,
+        channelId: depToReplace.channelId,
+        subscription: depToReplace.subscription,
+        purpose: depToReplace.purpose,
         authKind: DependencyAuthKind.Identity,
         identityId: currentId,
         accountId: undefined

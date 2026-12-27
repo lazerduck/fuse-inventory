@@ -78,10 +78,10 @@
     <q-banner v-if="invalidSelection" class="bg-orange-1 text-dark" role="alert">
       This resource link is invalid. Select a resource to check its impact.
     </q-banner>
-    <q-banner v-else-if="unavailable.length" class="bg-orange-1 text-dark" role="alert">
-      Impact unavailable. Could not load {{ unavailable.map(source => source.label).join(', ') }}.
+    <q-banner v-else-if="unavailable" class="bg-orange-1 text-dark" role="alert">
+      Impact unavailable. Could not load inventory relationships.
       <template #action>
-        <q-btn flat label="Retry" :loading="isLoadingAny" @click="retryInventory" />
+        <q-btn flat label="Retry" :loading="isLoadingAny" @click="inventory.refetch()" />
       </template>
     </q-banner>
     <q-banner v-else-if="selectedId && isLoadingAny" role="status">
@@ -101,6 +101,9 @@
       </q-card-section>
     </q-card>
 
+    <q-banner v-else-if="blastRadius?.total === 0 && (incomplete || inventory.data.value?.warnings?.length)" class="coverage-note" role="status">
+      No affected instances found in visible relationships. Some records are inaccessible or could not be resolved.
+    </q-banner>
     <!-- No impact state -->
     <q-card v-else-if="blastRadius && blastRadius.total === 0" class="content-card">
       <q-card-section class="flex flex-center column q-pa-xl text-center">
@@ -115,6 +118,9 @@
 
     <!-- Results -->
     <template v-else-if="blastRadius && blastRadius.total > 0">
+      <q-banner v-if="incomplete || inventory.data.value?.warnings?.length" dense class="coverage-note" role="status">
+        Results are limited to visible, resolved relationships. Other dependencies may exist.
+      </q-banner>
       <!-- Impact Summary Banner -->
       <q-card class="content-card blast-summary-card">
         <q-card-section class="blast-summary-section">
@@ -125,7 +131,7 @@
                 If <span class="text-negative">{{ blastRadius.failedResourceName }}</span> failed&hellip;
               </div>
               <div class="text-caption text-grey-7 q-mt-xs">
-                {{ blastRadius.total }} application instance{{ blastRadius.total !== 1 ? 's' : '' }} would be affected
+                {{ blastRadius.total }} application instance{{ blastRadius.total !== 1 ? 's' : '' }} may be affected
               </div>
             </div>
           </div>
@@ -180,10 +186,14 @@
               <div class="affected-card-env text-caption text-grey-7">
                 <q-icon name="cloud" size="0.9rem" class="q-mr-xs" />{{ item.envName }}
               </div>
+              <div class="impact-label" :class="item.impact === 'Unavailable' ? 'text-negative' : 'text-warning'">
+                <q-icon :name="item.impact === 'Unavailable' ? 'block' : 'warning_amber'" />
+                {{ item.impact }}
+              </div>
               <div class="affected-card-reasons">
                 <div v-for="(reason, i) in item.reasons" :key="i" class="affected-reason">
                   <q-icon name="arrow_forward" size="0.85rem" color="negative" class="q-mr-xs flex-shrink-0" />
-                  <span class="text-caption text-italic">{{ reason }}</span>
+                  <span class="text-caption impact-path">{{ reason }}</span>
                 </div>
               </div>
               <div class="affected-card-actions">
@@ -234,10 +244,14 @@
               <div class="affected-card-env text-caption text-grey-7">
                 <q-icon name="cloud" size="0.9rem" class="q-mr-xs" />{{ item.envName }}
               </div>
+              <div class="impact-label" :class="item.impact === 'Unavailable' ? 'text-negative' : 'text-warning'">
+                <q-icon :name="item.impact === 'Unavailable' ? 'block' : 'warning_amber'" />
+                {{ item.impact }}
+              </div>
               <div class="affected-card-reasons">
                 <div v-for="(reason, i) in item.reasons" :key="i" class="affected-reason">
                   <q-icon name="arrow_forward" size="0.85rem" color="warning" class="q-mr-xs flex-shrink-0" />
-                  <span class="text-caption text-italic">{{ reason }}</span>
+                  <span class="text-caption impact-path">{{ reason }}</span>
                 </div>
               </div>
               <div class="affected-card-actions">
@@ -266,67 +280,53 @@ import { matchesSearch, searchTerms } from '../utils/inventorySearch'
 import IntegrationFindings from '../components/integrations/IntegrationFindings.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useApplications } from '../composables/useApplications'
-import { usePlatforms } from '../composables/usePlatforms'
-import { useDataStores } from '../composables/useDataStores'
-import { useExternalResources } from '../composables/useExternalResources'
-import { useMessageBrokers } from '../composables/useMessageBrokers'
-import { useEnvironments } from '../composables/useEnvironments'
-import { calculateBlastRadius, type ResourceKind } from '../utils/blastRadius'
+import { ResourceType } from 'api/client'
+import { useRelationships } from '../composables/useRelationships'
+import { calculateBlastRadius, impactKind, type ResourceKind } from '../utils/blastRadius'
 
 const route = useRoute()
-
-// ── Data queries ─────────────────────────────────────────────────────────────
-const inventory = {
-  Application: { label: 'applications', query: useApplications() },
-  Platform: { label: 'platforms', query: usePlatforms() },
-  DataStore: { label: 'data stores', query: useDataStores() },
-  External: { label: 'external resources', query: useExternalResources() },
-  MessageBroker: { label: 'message brokers', query: useMessageBrokers() }
-}
-const envLookup = useEnvironments().lookup
-
-// All traversals need applications. A platform also needs the stores it hosts.
-// An unrelated inventory failure should not hide a complete result.
-const required = computed(() => {
-  const kind = selectedKind.value
-  const kinds = new Set<ResourceKind>(['Application'])
-  if (kind) kinds.add(kind)
-  if (kind === 'Platform') kinds.add('DataStore')
-  return Array.from(kinds, key => inventory[key])
+const inventory = useRelationships()
+const isLoadingAny = computed(() => inventory.isFetching.value || inventory.isPending.value)
+const unavailable = computed(() => inventory.isError.value)
+const readable = computed(() => inventory.data.value?.readableKinds ?? [])
+const incomplete = computed(() => {
+  const kinds = readable.value
+  if (!kinds.includes(ResourceType.Instance)) return true
+  if (selectedKind.value === 'Platform') return !kinds.includes(ResourceType.DataStore)
+  if (['Account', 'Identity', 'SecretProvider'].includes(selectedKind.value ?? '')) {
+    return ![ResourceType.DataStore, ResourceType.MessageBroker, ResourceType.External].every(k => kinds.includes(k)) ||
+      selectedKind.value === 'SecretProvider' && !kinds.includes(ResourceType.Account)
+  }
+  return false
 })
-const isLoadingAny = computed(() =>
-  required.value.some(({ query }) => query.isPending.value || query.isFetching.value)
-)
-const unavailable = computed(() => required.value.filter(({ query }) =>
-  query.isError.value || (!query.isPending.value && !Array.isArray(query.data.value))
-))
-function retryInventory() {
-  for (const { query } of unavailable.value) void query.refetch()
-}
-
 interface KindOption {
   label: string
   value: ResourceKind
   icon: string
 }
 
-const kindOptions: KindOption[] = [
+const kinds: KindOption[] = [
   { label: 'Application Instance', value: 'Application', icon: 'apps' },
   { label: 'Data Store', value: 'DataStore', icon: 'storage' },
   { label: 'External Resource', value: 'External', icon: 'link' },
   { label: 'Platform', value: 'Platform', icon: 'dns' },
-  { label: 'Message Broker', value: 'MessageBroker', icon: 'swap_horiz' }
+  { label: 'Message Broker', value: 'MessageBroker', icon: 'swap_horiz' },
+  { label: 'Queue', value: 'Queue', icon: 'inbox' },
+  { label: 'Topic', value: 'Topic', icon: 'podcasts' },
+  { label: 'Account', value: 'Account', icon: 'person' },
+  { label: 'Identity', value: 'Identity', icon: 'badge' },
+  { label: 'Secret Provider', value: 'SecretProvider', icon: 'key' }
 ]
+const kindOptions = computed(() => kinds.filter(k => readable.value.some(r => impactKind(r) === k.value)))
 
 const selectedKind = ref<ResourceKind | null>(null)
 const selectedId = ref<string | null>(null)
 
 const selectedKindLabel = computed(
-  () => kindOptions.find((o) => o.value === selectedKind.value)?.label ?? 'Resource'
+  () => kinds.find((o) => o.value === selectedKind.value)?.label ?? 'Resource'
 )
 const selectedKindIcon = computed(
-  () => kindOptions.find((o) => o.value === selectedKind.value)?.icon ?? 'help'
+  () => kinds.find((o) => o.value === selectedKind.value)?.icon ?? 'help'
 )
 
 const invalidSelection = ref(false)
@@ -343,6 +343,7 @@ function selectKind(kind: ResourceKind) {
 interface ResourceOption {
   label: string
   caption?: string
+  key: string
   value: string
 }
 
@@ -357,60 +358,19 @@ function onResourceFilter(val: string, update: (fn: () => void) => void) {
 const allResourceOptions = computed<ResourceOption[]>(() => {
   if (!selectedKind.value) return []
 
-  switch (selectedKind.value) {
-    case 'Application': {
-      const opts: ResourceOption[] = []
-      for (const app of inventory.Application.query.data.value ?? []) {
-        for (const inst of app.instances ?? []) {
-          if (!inst.id) continue
-          opts.push({
-            label: app.name ?? inst.id,
-            caption: envLookup.value[inst.environmentId ?? ''] ?? undefined,
-            value: inst.id
-          })
-        }
-      }
-      return opts.sort((a, b) => a.label.localeCompare(b.label))
-    }
-    case 'DataStore':
-      return (inventory.DataStore.query.data.value ?? [])
-        .filter((d) => !!d.id)
-        .map((d) => ({
-          label: d.name ?? d.id!,
-          caption: envLookup.value[d.environmentId ?? ''] ?? undefined,
-          value: d.id!
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-
-    case 'External':
-      return (inventory.External.query.data.value ?? [])
-        .filter((e) => !!e.id)
-        .map((e) => ({ label: e.name ?? e.id!, value: e.id! }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-
-    case 'MessageBroker':
-      return (inventory.MessageBroker.query.data.value ?? [])
-        .filter((b) => !!b.id)
-        .map((b) => ({
-          label: b.name ?? b.id!,
-          caption: envLookup.value[b.environmentId ?? ''] ?? undefined,
-          value: b.id!
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-
-    case 'Platform':
-      return (inventory.Platform.query.data.value ?? [])
-        .filter((p) => !!p.id)
-        .map((p) => ({
-          label: p.displayName ?? p.dnsName ?? p.id!,
-          caption: p.dnsName !== p.displayName ? p.dnsName : undefined,
-          value: p.id!
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-
-    default:
-      return []
+  const resources = inventory.data.value?.resources ?? []
+  const labels = new Map(resources.map(r => [r.key, r.name]))
+  const targets = new Map((inventory.data.value?.links ?? []).filter(l => l.type === 'AccountFor')
+    .map(l => [l.source, labels.get(l.target)]))
+  const options: ResourceOption[] = []
+  for (const r of resources) {
+    if (!r.id || !r.key || !r.kind || impactKind(r.kind) !== selectedKind.value) continue
+    const channel = r.kind === 'Queue' || r.kind === 'Topic'
+    const host = channel ? labels.get('mb-' + r.parentId) : targets.get(r.key)
+    const caption = [host, r.environmentName].filter(Boolean).join(' · ')
+    options.push({ label: r.name ?? r.id, caption, value: channel ? r.key : r.id, key: r.key })
   }
+  return options.sort((a, b) => a.label.localeCompare(b.label))
 })
 
 const filteredResourceOptions = computed<ResourceOption[]>(() => {
@@ -422,7 +382,7 @@ const filteredResourceOptions = computed<ResourceOption[]>(() => {
 watch(
   () => [route.query.kind, route.query.id] as const,
   ([kind, id]) => {
-    selectedKind.value = kindOptions.find(option => option.value === kind)?.value ?? null
+    selectedKind.value = kinds.find(option => option.value === kind)?.value ?? null
     selectedId.value = selectedKind.value && typeof id === 'string' ? id : null
     invalidSelection.value = !!(kind || id) && !selectedKind.value
     resourceFilterQuery.value = ''
@@ -433,15 +393,8 @@ watch(
 const selectedResource = computed(() => allResourceOptions.value.find(option => option.value === selectedId.value))
 const blastRadius = computed(() => {
   const resource = selectedResource.value
-  const kind = selectedKind.value
-  if (!kind || !resource || isLoadingAny.value || unavailable.value.length) return null
-  const name = kind === 'Application' ? resource.label + ' — ' + (resource.caption ?? '?') : resource.label
-  return calculateBlastRadius(
-    { kind, id: resource.value, name },
-    inventory.Application.query.data.value ?? [],
-    inventory.DataStore.query.data.value ?? [],
-    envLookup.value
-  )
+  if (!resource || isLoadingAny.value || unavailable.value || !inventory.data.value) return null
+  return calculateBlastRadius(resource.key, inventory.data.value)
 })
 </script>
 
@@ -462,6 +415,9 @@ const blastRadius = computed(() => {
   border-radius: 20px;
 }
 
+.impact-label { display: flex; gap: 5px; align-items: center; font-size: 0.82rem; font-weight: 600; }
+.impact-path { overflow-wrap: anywhere; }
+.coverage-note { border-radius: 10px; background: var(--fuse-status-drift-bg); color: var(--fuse-text); }
 /* Summary banner */
 .blast-summary-card {
   background: linear-gradient(135deg, rgba(var(--q-negative-rgb), 0.05), rgba(var(--q-warning-rgb), 0.05));

@@ -1,37 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { Application, DataStore } from '../src/api/client'
+import { RelationshipMap } from '../src/api/client'
 import { calculateBlastRadius } from '../src/utils/blastRadius'
 
-const host = { kind: 'Platform', id: 'cluster', name: 'Cluster' } as const
-const ledger = new DataStore({ id: 'ledger', name: 'Ledger', platformId: host.id })
-const other = new DataStore({ id: 'other', name: 'Other', platformId: 'isolated' })
-const app = (name: string, targets: string[], platformId?: string) => Application.fromJS({
-  id: 'app-' + name, name,
-  instances: [{
-    id: name, platformId, environmentId: 'live',
-    dependencies: targets.map(targetId => ({
-      targetId, targetKind: ['ledger', 'other'].includes(targetId) ? 'DataStore' : 'Application'
-    }))
-  }]
-})
+function impact(origin: string, paths: string[][]) {
+  const kinds: Record<string, string> = { Cluster: 'Platform', Ledger: 'DataStore', Other: 'DataStore', Vault: 'SecretProvider',
+    Reader: 'Account', Events: 'Queue', Broker: 'MessageBroker', User: 'Identity' }
+  const resources = Array.from(new Set(paths.flatMap(([from, to]) => [from, to]))).map(key => ({
+    key, id: key, name: key, parentId: 'app-' + key, environmentName: 'Live', kind: kinds[key!] ?? 'Instance'
+  }))
+  const links = paths.map(([source, target, type = 'DependsOn', severity = 'Full'], index) => ({
+    source, target, type, dependencyId: type === 'DependsOn' ? 'd-' + index : undefined,
+    dependency: type === 'DependsOn' ? { severity } : undefined
+  }))
+  return calculateBlastRadius(origin, RelationshipMap.fromJS({ resources, links }))
+}
 
 describe('blast radius', () => {
-  it('follows a hosted store to its consumers and stops at unrelated resources', () => {
-    const result = calculateBlastRadius(host, [
-      app('Orders', ['ledger']), app('Gateway', ['Orders']), app('Portal', ['Gateway']), app('Search', ['other'])
-    ], [ledger, other], { live: 'Live' })
+  it('follows a hosted store and shows a full route back to the origin', () => {
+    const result = impact('Cluster', [
+      ['Ledger', 'Cluster', 'HostedOn'], ['Orders', 'Ledger'], ['Gateway', 'Orders'], ['Portal', 'Gateway'], ['Search', 'Other']
+    ])
     expect(result.total).toBe(3)
     expect(result.directlyAffected).toEqual([])
     expect(result.indirectlyAffected.map(item => item.appName)).toEqual(['Gateway', 'Orders', 'Portal'])
-    expect(result.indirectlyAffected[1]?.reasons).toEqual(['Relies on Ledger, hosted on Cluster'])
-    expect(result.indirectlyAffected[2]?.reasons[0]).toContain('Gateway — Live')
+    expect(result.indirectlyAffected[2]?.reasons[0]).toBe('Portal — Live → Gateway — Live → Orders — Live → Ledger — Live → Cluster — Live')
   })
 
-  it('keeps all direct explanations without counting overlapping paths twice', () => {
-    const result = calculateBlastRadius(host, [
-      app('Orders', ['ledger', 'ledger'], host.id), app('Gateway', ['ledger', 'Orders']),
-      app('Portal', ['Orders', 'Gateway'])
-    ], [ledger], {})
+  it('keeps direct and indirect explanations without counting overlapping paths twice', () => {
+    const result = impact('Cluster', [
+      ['Ledger', 'Cluster', 'HostedOn'], ['Orders', 'Ledger'], ['Orders', 'Ledger'], ['Orders', 'Cluster', 'HostedOn'],
+      ['Gateway', 'Ledger'], ['Gateway', 'Orders'], ['Portal', 'Orders'], ['Portal', 'Gateway']
+    ])
     expect(result.total).toBe(3)
     expect(result.directlyAffected).toHaveLength(1)
     expect(result.directlyAffected[0]?.reasons).toHaveLength(2)
@@ -39,12 +38,27 @@ describe('blast radius', () => {
   })
 
   it('excludes the origin from return edges, self references and cycles', () => {
-    const failed = { kind: 'Application', id: 'Orders', name: 'Orders' } as const
-    const result = calculateBlastRadius(failed, [
-      app('Orders', ['Orders', 'Portal']), app('Gateway', ['Orders']), app('Portal', ['Gateway'])
-    ], [], {})
+    const result = impact('Orders', [['Orders', 'Orders'], ['Orders', 'Portal'], ['Gateway', 'Orders'], ['Portal', 'Gateway']])
     expect(result.directlyAffected.map(item => item.instanceId)).toEqual(['Gateway'])
     expect(result.indirectlyAffected.map(item => item.instanceId)).toEqual(['Portal'])
     expect(result.total).toBe(2)
+  })
+
+  it('propagates partial impact and promotes a stronger alternative path even after a short one', () => {
+    const result = impact('Ledger', [
+      ['Search', 'Ledger', 'DependsOn', 'Partial'], ['Orders', 'Ledger'], ['Portal', 'Search'],
+      ['Gateway', 'Orders'], ['Portal', 'Gateway'], ['Admin', 'Portal'], ['History', 'Search']
+    ])
+    expect(result.directlyAffected.find(a => a.appName === 'Search')?.impact).toBe('Degraded')
+    expect(result.indirectlyAffected.find(a => a.appName === 'History')?.impact).toBe('Degraded')
+    expect(result.indirectlyAffected.find(a => a.appName === 'Admin')?.impact).toBe('Unavailable')
+  })
+
+  it('does not infer use from access alone or affect unrelated queues', () => {
+    const paths = [['Orders', 'Events', 'UsesChannel'], ['Orders', 'Broker'], ['Other worker', 'Broker'],
+      ['Reader', 'Vault', 'UsesVault'], ['Orders', 'Reader', 'AuthenticatesAs'], ['User', 'Ledger', 'AssignedTo'], ['Portal', 'User', 'AuthenticatesAs']]
+    expect(impact('Events', paths).total).toBe(1)
+    expect(impact('Ledger', paths).total).toBe(0)
+    expect(impact('Vault', paths).indirectlyAffected[0]?.impact).toBe('At risk')
   })
 })

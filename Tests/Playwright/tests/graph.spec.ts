@@ -141,16 +141,16 @@ test('graph restores an out-of-filter selection and reports unavailable risk dat
   await expect(page.locator('canvas').first()).toBeVisible();
 });
 
-test('impact waits for hosted stores and can retry a failed lookup', async ({ authenticatedPage: page, adminApi }) => {
+test('impact waits for the relationship map and can retry a failed lookup', async ({ authenticatedPage: page, adminApi }) => {
   const name = 'Impact ' + randomUUID().slice(0, 8);
   const host = await create(adminApi, 'platform', { displayName: name });
-  const stores = /\/api\/datastore\/?$/i;
+  const relationships = /\/api\/relationships\/?$/i;
   try {
-    await page.route(stores, route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }));
+    await page.route(relationships, route => route.fulfill({ status: 503, json: { error: 'Unavailable' } }));
     await page.goto('/blast-radius?kind=Platform&id=' + host.id);
     await expect(page.getByText(/Impact unavailable/)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('No Impact Detected')).toHaveCount(0);
-    await page.unroute(stores);
+    await page.unroute(relationships);
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(page.getByText('No Impact Detected')).toBeVisible();
     await page.goto('/blast-radius?kind=Platform&id=' + randomUUID());

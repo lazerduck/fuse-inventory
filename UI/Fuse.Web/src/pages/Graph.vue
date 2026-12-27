@@ -103,12 +103,8 @@ import { TargetKind, type ApplicationInstanceDependency, type Risk } from 'api/c
 import { Permission } from 'permissions'
 import { useFuseClient } from '../composables/useFuseClient'
 import { useFuseStore } from '../stores/FuseStore'
-import { useApplications } from '../composables/useApplications'
+import { useRelationships } from '../composables/useRelationships'
 import { useEnvironments } from '../composables/useEnvironments'
-import { usePlatforms } from '../composables/usePlatforms'
-import { useDataStores } from '../composables/useDataStores'
-import { useExternalResources } from '../composables/useExternalResources'
-import { useMessageBrokers } from '../composables/useMessageBrokers'
 import { useHealthMonitoring } from '../composables/useHealthMonitoring'
 import { useInventoryGraphCanvas } from '../composables/useInventoryGraphCanvas'
 import { buildInventoryGraph, projectGraph, focusInventoryGraph, focusRiskPaths, type GraphResourceNode, type GraphDependencyEdge } from '../utils/inventoryGraph'
@@ -122,23 +118,15 @@ const queryClient = useQueryClient()
 const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
-const applicationQuery = useApplications()
-const environmentQuery = useEnvironments()
-const platformQuery = usePlatforms()
-const dataStoreQuery = useDataStores()
-const externalQuery = useExternalResources()
-const brokerQuery = useMessageBrokers()
-const inventoryQueries = [applicationQuery, environmentQuery, dataStoreQuery, externalQuery, brokerQuery]
+const relationships = useRelationships()
+const environmentQuery = useEnvironments(() => store.hasPermission('environments:read'))
+const inventoryQueries = [relationships, environmentQuery]
 const riskQuery = useQuery({ queryKey: ['risks'], queryFn: () => client.riskAll() })
 const healthQuery = useHealthMonitoring()
 const isLoading = computed(() => inventoryQueries.some(q => q.isLoading.value))
 const queryErrors = computed(() => inventoryQueries.filter(q => q.error.value).map(q => getErrorMessage(q.error.value, 'Unable to load inventory')))
 const canEditDependencies = computed(() => store.hasPermission(Permission.ApplicationInstancesUpdate))
-const model = computed(() => buildInventoryGraph({
-  applications: applicationQuery.data.value ?? [], environments: environmentQuery.data.value ?? [],
-  dataStores: dataStoreQuery.data.value ?? [], externalResources: externalQuery.data.value ?? [],
-  messageBrokers: brokerQuery.data.value ?? [], platforms: platformQuery.data.value ?? []
-}))
+const model = computed(() => buildInventoryGraph(relationships.data.value))
 const selectedEnvIds = ref<string[]>([])
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
@@ -242,7 +230,7 @@ function editDependency() {
   dependencyDialog.value = { applicationId: edge.applicationId, sourceInstanceId: edge.instanceId, dependency: edge.dependency }
 }
 async function dependencySaved(result: { applicationId: string; sourceInstanceId: string; dependencyId: string }) {
-  await queryClient.invalidateQueries({ queryKey: ['applications'] })
+  await Promise.all([relationships.refetch(), queryClient.invalidateQueries({ queryKey: ['applications'] })])
   const edge = model.value.edges.find(e => e.dependencyId === result.dependencyId && e.instanceId === result.sourceInstanceId)
   if (edge) selectEdge(edge.id)
 }
@@ -250,7 +238,7 @@ const deleteMutation = useMutation({
   mutationFn: (edge: GraphDependencyEdge) => client.dependenciesDELETE(edge.applicationId, edge.instanceId, edge.dependencyId),
   onSuccess: async (_, edge) => {
     clearSelection()
-    await Promise.all([queryClient.invalidateQueries({ queryKey: ['applications'] }), queryClient.invalidateQueries({ queryKey: ['application', edge.applicationId] })])
+    await Promise.all([relationships.refetch(), queryClient.invalidateQueries({ queryKey: ['applications'] }), queryClient.invalidateQueries({ queryKey: ['application', edge.applicationId] })])
     Notify.create({ type: 'positive', message: 'Dependency removed' })
   },
   onError: err => Notify.create({ type: 'negative', message: getErrorMessage(err, 'Unable to remove dependency') })

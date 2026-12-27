@@ -1,35 +1,32 @@
+import { ApplicationInstanceDependency, RelationshipMap, TargetKind } from '../src/api/client'
 import { describe, expect, it } from 'vitest'
-import { Application, ApplicationInstance, ApplicationInstanceDependency, DataStore, ExternalResource, TargetKind } from '../src/api/client'
-import { buildInventoryGraph, focusInventoryGraph, focusRiskPaths, projectGraph, type GraphDependencyEdge, type GraphModel, type GraphResourceNode, type InventoryGraphInput } from '../src/utils/inventoryGraph'
+import { buildInventoryGraph, focusInventoryGraph, focusRiskPaths, projectGraph, type GraphDependencyEdge, type GraphModel, type GraphResourceNode } from '../src/utils/inventoryGraph'
 
 const node = (id: string, environmentId = 'prod'): GraphResourceNode => ({ id, entityId: id, kind: 'Application', name: id, environmentId, environmentName: environmentId })
 const edge = (source: string, target: string): GraphDependencyEdge => ({ id: `${source}-${target}`, source, target, dependencyId: `${source}-${target}`, instanceId: source, applicationId: source, dependency: new ApplicationInstanceDependency({ targetId: target, targetKind: TargetKind.Application }) })
 const graph = (nodes: GraphResourceNode[], edges: GraphDependencyEdge[]): GraphModel => ({ nodes, edges, warnings: [] })
-const input = (applications: Application[], extra: Partial<InventoryGraphInput> = {}): InventoryGraphInput => ({ applications, environments: [], dataStores: [], externalResources: [], messageBrokers: [], platforms: [], ...extra })
-const instance = (id: string, environmentId: string, targets: string[] = []) => new ApplicationInstance({ id, environmentId, dependencies: targets.map((targetId, i) => new ApplicationInstanceDependency({ id: `${id}-${i}`, targetId, targetKind: TargetKind.Application })) })
 
 describe('inventory graph projection', () => {
-  it('omits missing targets with warnings and keeps standalone resources searchable', () => {
-    const result = buildInventoryGraph(input([new Application({ id: 'app', name: 'API', instances: [instance('source', 'prod', ['missing'])] })], {
-      dataStores: [new DataStore({ id: 'unused-store', name: 'Archive', environmentId: 'prod' })],
-      externalResources: [new ExternalResource({ id: 'unused-external', name: 'Partner' })]
+  it('uses resolved endpoints and hosting from the shared map and preserves warnings and legacy references', () => {
+    const result = buildInventoryGraph(RelationshipMap.fromJS({
+      resources: [
+        { key: 'appi-source', id: 'source', parentId: 'app', kind: 'Instance', name: 'API' },
+        { key: 'appi-prod', id: 'prod', parentId: 'legacy-app', kind: 'Instance', name: 'Worker' },
+        { key: 'ds-unused', id: 'unused', name: 'Archive', kind: 'DataStore' },
+        { key: 'platform-host', id: 'host', name: 'Cluster', kind: 'Platform' }
+      ],
+      links: [
+        { source: 'appi-source', target: 'appi-prod', type: 'DependsOn', dependencyId: 'd',
+          dependency: { id: 'd', targetId: 'legacy-app', targetKind: 'Application' }, resolvedFromApplication: true },
+        { source: 'appi-prod', target: 'platform-host', type: 'HostedOn' }
+      ],
+      warnings: ['A different link is missing.']
     }))
-    expect(result.edges).toEqual([])
-    expect(result.warnings).toEqual([expect.stringContaining('missing')])
-    expect(result.nodes.map(n => n.id)).toEqual(['appi-source', 'ds-unused-store', 'ext-unused-external'])
-  })
-
-  it('resolves a legacy application target only to an unambiguous same-environment instance', () => {
-    const source = new Application({ id: 'source-app', instances: [instance('source', 'prod', ['legacy-app'])] })
-    const target = new Application({ id: 'legacy-app', instances: [instance('dev-target', 'dev'), instance('prod-target', 'prod')] })
-    const resolved = buildInventoryGraph(input([source, target]))
-    expect(resolved.edges[0]?.target).toBe('appi-prod-target')
-    target.instances!.push(instance('second-prod-target', 'prod'))
-    const ambiguous = buildInventoryGraph(input([source, target]))
-    expect(ambiguous.edges).toEqual([])
-    expect(ambiguous.warnings[0]).toContain('multiple matching instances')
-    target.instances = [instance('only-dev-target', 'dev')]
-    expect(buildInventoryGraph(input([source, target])).warnings[0]).toContain('no instance')
+    expect(result.nodes.map(n => n.id)).toEqual(['appi-source', 'appi-prod', 'ds-unused'])
+    expect(result.nodes[1]?.platformName).toBe('Cluster')
+    expect(result.edges[0]?.target).toBe('appi-prod')
+    expect(result.edges[0]?.dependency.targetId).toBe('legacy-app')
+    expect(result.warnings).toEqual(['A different link is missing.'])
   })
 
   it('retains incoming and outgoing cross-environment endpoints as boundary resources', () => {

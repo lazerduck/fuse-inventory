@@ -30,6 +30,10 @@
       <q-separator />
       <q-card-section>
         <dl class="detail-list">
+          <dt>Interaction</dt><dd>{{ interactionLabels[edge.dependency.interaction ?? 'DependsOn'] }}</dd>
+          <template v-if="edge.channelName"><dt>Channel</dt><dd>{{ edge.channelName }}</dd></template>
+          <template v-if="edge.dependency.purpose"><dt>Purpose</dt><dd>{{ edge.dependency.purpose }}</dd></template>
+          <template v-if="edge.resolvedFromApplication"><dt>Target match</dt><dd>Only instance in the same environment</dd></template>
           <dt>Port</dt><dd>{{ edge.dependency.port ?? 'Not specified' }}</dd>
           <dt>Authentication</dt><dd>{{ authLabel(edge.dependency.authKind) }}</dd>
           <template v-if="edge.dependency.authKind === 'Account'">
@@ -122,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import { interactionLabels } from '../../utils/dependencyIntent'
 import { computed, ref, watch } from 'vue'
 import type { Account, Identity, Risk } from 'api/client'
 import type { GraphDependencyEdge, GraphResourceNode } from '../../utils/inventoryGraph'
@@ -184,7 +189,8 @@ function relationshipNode(edge: GraphDependencyEdge) { return lookup.value.get(r
 function relationshipName(edge: GraphDependencyEdge) { return relationshipNode(edge)?.name ?? (relationshipDirection.value === 'outgoing' ? edge.target : edge.source) }
 function relationshipSummary(edge: GraphDependencyEdge) {
   const related = relationshipNode(edge)
-  return [related?.environmentName, edge.dependency.port != null ? `Port ${edge.dependency.port}` : null, `${edge.dependency.severity ?? 'Full'} impact`].filter(Boolean).join(' · ')
+  return [related?.environmentName, edge.dependency.interaction && edge.dependency.interaction !== 'DependsOn' ? interactionLabels[edge.dependency.interaction] : null,
+    edge.channelName, edge.dependency.port != null ? `Port ${edge.dependency.port}` : null, `${edge.dependency.severity ?? 'Full'} impact`].filter(Boolean).join(' · ')
 }
 function riskColor(impact?: string) {
   const colors: Record<string, string> = { Critical: 'negative', High: 'deep-orange', Medium: 'orange-9', Low: 'positive' }

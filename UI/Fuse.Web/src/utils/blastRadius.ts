@@ -1,98 +1,73 @@
-import type { Application, ApplicationInstance, DataStore } from 'api/client'
+import { DependencySeverity, RelationshipType, ResourceType, type IRelationshipMap } from 'api/client'
 
-export type ResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker' | 'Platform'
-
-interface Failure {
-  kind: ResourceKind
-  id: string
-  name: string
+// Keep existing kind=Application deep links pointing at an instance.
+export type ResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker' | 'Platform' |
+  'Account' | 'Identity' | 'Queue' | 'Topic' | 'SecretProvider'
+export function impactKind(kind: ResourceType): ResourceKind | undefined {
+  if (kind === ResourceType.Instance) return 'Application'
+  if ([ResourceType.DataStore, ResourceType.External, ResourceType.MessageBroker, ResourceType.Platform,
+    ResourceType.Account, ResourceType.Identity, ResourceType.Queue, ResourceType.Topic, ResourceType.SecretProvider].includes(kind))
+    return kind as ResourceKind
 }
 
-type Reasons = Map<string, Set<string>>
-
-function addReason(reasons: Reasons, id: string, reason: string) {
-  const list = reasons.get(id) ?? new Set<string>()
-  list.add(reason)
-  reasons.set(id, list)
+const propagating = new Set([RelationshipType.HostedOn, RelationshipType.DependsOn, RelationshipType.UsesChannel,
+  RelationshipType.AuthenticatesAs, RelationshipType.UsesVault, RelationshipType.ConfiguredBy])
+interface Route { key: string; path: string[]; strength: number }
+interface Affected {
+  instanceId: string; appId: string; appName: string; envName: string; reasons: string[]
+  impact: 'Degraded' | 'Unavailable' | 'At risk'
 }
 
-export function calculateBlastRadius(
-  failure: Failure,
-  applications: Application[],
-  stores: DataStore[],
-  environments: Record<string, string>
-) {
-  const instances = new Map<string, { app: Application; instance: ApplicationInstance }>()
-  const hostedStores = new Map<string, string>()
-  const dependents = new Map<string, Set<string>>()
-  const direct: Reasons = new Map()
-  const indirect: Reasons = new Map()
-
-  if (failure.kind === 'Platform') {
-    for (const store of stores) {
-      if (store.id && store.platformId === failure.id) hostedStores.set(store.id, store.name ?? store.id)
+/**
+ * Follow operational links in reverse. An assignment alone does not imply use.
+ * Retain the shortest path at each increasing severity, plus direct reasons. A
+ * later full-impact path can upgrade an earlier partial path through a diamond.
+ */
+export function calculateBlastRadius(origin: string, map: IRelationshipMap) {
+  const resources = new Map((map.resources ?? []).map(node => [node.key, node]))
+  const links = map.links ?? []
+  const dependencies = new Map(links.filter(l => l.dependencyId && l.dependency).map(l => [l.dependencyId, l.dependency]))
+  const incoming = new Map<string, { source: string; strength: number }[]>()
+  for (const link of links) {
+    if (!link.source || !link.target || !link.type || !propagating.has(link.type)) continue
+    const edges = incoming.get(link.target) ?? []
+    const optional = dependencies.get(link.dependencyId)?.severity === DependencySeverity.Partial
+    // A vault outage may only matter on restart or on the next credential fetch.
+    const uncertain = link.type === RelationshipType.UsesVault || link.type === RelationshipType.ConfiguredBy
+    edges.push({ source: link.source, strength: uncertain ? 1 : optional ? 2 : 3 })
+    incoming.set(link.target, edges)
+  }
+  function label(key: string) {
+    const node = resources.get(key)
+    return [node?.name ?? key, node?.environmentName].filter(Boolean).join(' — ')
+  }
+  const queue: Route[] = [{ key: origin, path: [origin], strength: 3 }]
+  const reached = new Map<string, { strength: number; direct: boolean; reasons: Set<string> }>()
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i]!
+    for (const { source, strength } of incoming.get(current.key) ?? []) {
+      if (current.path.includes(source) || !resources.has(source)) continue
+      const next = Math.min(current.strength, strength)
+      const info = reached.get(source) ?? { strength: 0, direct: false, reasons: new Set<string>() }
+      info.direct ||= current.key === origin
+      const path = [source, ...current.path]
+      info.reasons.add(path.map(label).join(' → '))
+      reached.set(source, info)
+      if (next <= info.strength) continue
+      info.strength = next
+      queue.push({ key: source, path, strength: next })
     }
   }
-
-  for (const app of applications) {
-    for (const instance of app.instances ?? []) {
-      const id = instance.id
-      // Never report the failure origin itself, even through a dependency cycle.
-      if (!id || (failure.kind === 'Application' && id === failure.id)) continue
-      instances.set(id, { app, instance })
-      if (failure.kind === 'Platform' && instance.platformId === failure.id) {
-        addReason(direct, id, 'Hosted on platform "' + failure.name + '"')
-      }
-      for (const dep of instance.dependencies ?? []) {
-        if (!dep.targetId) continue
-        if (dep.targetKind === failure.kind && dep.targetId === failure.id) {
-          addReason(direct, id, 'Relies on ' + failure.name)
-        }
-        if (dep.targetKind === 'DataStore' && hostedStores.has(dep.targetId)) {
-          addReason(indirect, id, 'Relies on ' + hostedStores.get(dep.targetId) + ', hosted on ' + failure.name)
-        }
-        if (dep.targetKind === 'Application') {
-          const children = dependents.get(dep.targetId) ?? new Set<string>()
-          children.add(id)
-          dependents.set(dep.targetId, children)
-        }
-      }
-    }
+  const directlyAffected: Affected[] = []
+  const indirectlyAffected: Affected[] = []
+  for (const [key, info] of reached) {
+    const node = resources.get(key)
+    if (node?.kind !== ResourceType.Instance || !node.id || !node.parentId) continue
+    const group = info.direct ? directlyAffected : indirectlyAffected
+    group.push({ instanceId: node.id, appId: node.parentId, appName: node.name || node.id,
+      envName: node.environmentName ?? '—', reasons: [...info.reasons],
+      impact: info.strength === 3 ? 'Unavailable' : info.strength === 2 ? 'Degraded' : 'At risk' })
   }
-
-  // Keep both explanations for an instance hosted on the failed platform
-  // that also consumes one of its stores. Count the instance only once.
-  for (const id of direct.keys()) {
-    for (const reason of indirect.get(id) ?? []) addReason(direct, id, reason)
-    indirect.delete(id)
-  }
-  const queue = [...direct.keys(), ...indirect.keys()]
-  for (let index = 0; index < queue.length; index++) {
-    const current = queue[index]!
-    const parent = instances.get(current)!
-    for (const id of dependents.get(current) ?? []) {
-      if (direct.has(id) || indirect.has(id)) continue
-      const env = environments[parent.instance.environmentId ?? ''] ?? '?'
-      addReason(indirect, id, 'Relies on ' + (parent.app.name ?? current) + ' — ' + env + ', which is affected')
-      queue.push(id)
-    }
-  }
-
-  function items(affected: Reasons) {
-    return Array.from(affected, ([instanceId, reasons]) => {
-      const { app, instance } = instances.get(instanceId)!
-      return {
-        instanceId, appId: app.id ?? '', appName: app.name ?? instanceId,
-        envName: environments[instance.environmentId ?? ''] ?? '—',
-        reasons: [...reasons]
-      }
-    }).sort((a, b) => a.appName.localeCompare(b.appName))
-  }
-
-  return {
-    failedResourceName: failure.name,
-    directlyAffected: items(direct),
-    indirectlyAffected: items(indirect),
-    total: direct.size + indirect.size
-  }
+  for (const group of [directlyAffected, indirectlyAffected]) group.sort((a, b) => a.appName.localeCompare(b.appName))
+  return { failedResourceName: label(origin), directlyAffected, indirectlyAffected, total: directlyAffected.length + indirectlyAffected.length }
 }
