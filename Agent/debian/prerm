@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now fuse-agent-docker.socket
     systemctl disable --now fuse-agent.service
 fi

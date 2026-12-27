@@ -36,6 +36,8 @@ internal static class AgentProgram
                 case ["preflight", var configFile]:
                     await PairAsync(configFile, shutdown.Token);
                     return 0;
+                case ["collect-docker"]:
+                    return await DockerDiscovery.CollectAsync(shutdown.Token);
                 case ["run"]:
                     var secrets = Environment.GetEnvironmentVariable("CREDENTIALS_DIRECTORY") ??
                         throw new InvalidDataException("Start the worker using fuse-agent start.");
@@ -148,8 +150,10 @@ internal static class AgentProgram
     {
         await assessments.TickAsync(ct);
         var telemetry = await sampler.CaptureAsync(ct);
+        var docker = await DockerDiscovery.ReadAsync(
+            Environment.GetEnvironmentVariable("FUSE_DOCKER_REPORT_SOCKET") ?? DockerDiscovery.SocketPath, ct);
         var request = new WorkerCheckIn(identity.Credential, Environment.MachineName, Version, telemetry,
-            assessments.Report, assessments.CompletedJobId).Encode();
+            assessments.Report, assessments.CompletedJobId, docker).Encode();
         AgentReply reply;
         try
         {

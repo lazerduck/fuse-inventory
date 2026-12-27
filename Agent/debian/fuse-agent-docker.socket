@@ -1,0 +1,23 @@
+[Unit]
+Description=Optional Fuse Inventory Docker observation socket
+# This socket needs the reporting worker's dynamic user, which is allocated
+# after basic.target. It is enabled alongside the service, not sockets.target.
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+BindsTo=fuse-agent.service
+PartOf=fuse-agent.service
+After=fuse-agent.service
+
+[Socket]
+ListenStream=/run/fuse-agent-docker.sock
+SocketUser=fuse-agent
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+TriggerLimitIntervalSec=1min
+TriggerLimitBurst=5
+
+[Install]
+WantedBy=fuse-agent.service

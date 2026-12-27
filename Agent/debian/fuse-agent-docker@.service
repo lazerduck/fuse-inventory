@@ -1,0 +1,28 @@
+[Unit]
+Description=Inspect Docker containers labelled for Fuse Inventory
+After=docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/fuse-agent collect-docker
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=12s
+DynamicUser=yes
+User=fuse-collector
+SupplementaryGroups=docker
+Environment=HOME=/nonexistent DOTNET_EnableDiagnostics=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/etc/fuse-agent -/var/lib/fuse-agent-reporting

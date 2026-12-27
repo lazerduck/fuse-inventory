@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Fuse.Agent.Tests" />
+    <Compile Include="../Protocol/DockerReport.cs" Link="Protocol/DockerReport.cs" />
     <Compile Include="../Protocol/WebSocketByteStream.cs" Link="Protocol/WebSocketByteStream.cs" />
   </ItemGroup>
 </Project>

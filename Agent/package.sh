@@ -23,7 +23,8 @@ dotnet publish "$dir/Fuse.Agent/Fuse.Agent.csproj" -c Release -r "$rid" --self-c
     -p:Version="$version" -p:DebugType=None -p:DebugSymbols=false -o "$root/usr/lib/fuse-agent"
 ln -s /usr/lib/fuse-agent/fuse-agent "$root/usr/bin/fuse-agent"
 install -m 0644 "$dir/debian/upgrade.sh" "$root/usr/lib/fuse-agent/"
-install -m 0644 "$dir/debian/fuse-agent.service" "$root/lib/systemd/system/"
+install -m 0644 "$dir/debian/fuse-agent.service" "$dir/debian/fuse-agent-docker.socket" \
+    "$dir/debian/fuse-agent-docker@.service" "$root/lib/systemd/system/"
 install -m 0755 "$dir/debian/prerm" "$dir/debian/postrm" "$root/DEBIAN/"
 # Debian sorts ~pre below the corresponding release.
 deb_version=$(printf '%s' "$version" | sed 's/-/~/')
