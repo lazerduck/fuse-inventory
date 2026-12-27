@@ -12,7 +12,8 @@ using Fuse.Core.Models;
 namespace Fuse.Core.Areas.IntegrationReviews;
 
 public sealed record ObservedItem(string Kind, string Name, string Scope, string Coverage = "observed", string? NativeId = null);
-public sealed record ImportSelection(string Provider, Guid IntegrationId, ObservedItem Item, Guid? InstanceId = null);
+public sealed record ImportSelection(string Provider, Guid IntegrationId, ObservedItem Item, Guid? InstanceId = null,
+    DependencyInteraction Interaction = DependencyInteraction.DependsOn);
 public sealed record ImportPreview(ImportSelection Selection, DateTime ConnectionVersion, Guid? ExistingId, string Destination, bool LinkDependency,
     Guid DestinationId, string ResourceFingerprint, bool RecordOrigin, string? Application, Guid? ApplicationId, Guid? EnvironmentId, string? ConfirmationToken = null);
 public sealed record ImportReceipt(Guid InventoryId, bool Created, bool Linked);
@@ -66,12 +67,15 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
         var instance = selection.InstanceId is null ? null : s.Applications.SelectMany(a => a.Instances).FirstOrDefault(i => i.Id == selection.InstanceId);
         if (selection.InstanceId.HasValue && instance is null || item.Kind == "client" && instance is null)
             return Result<ImportPreview>.Failure("Select an existing application instance.");
+        if (selection.Interaction != DependencyInteraction.DependsOn && (instance is null || item.Kind != "queue" ||
+            selection.Interaction is not (DependencyInteraction.Publishes or DependencyInteraction.Consumes)))
+            return Result<ImportPreview>.Failure("Only a queue linked to an instance can have a messaging direction.");
         var target = item.Kind == "client" ? instance?.Id : source.TargetId;
         if (target is null) return Result<ImportPreview>.Failure("No inventory target is available.");
         if (item.Kind == "queue" && s.MessageBrokers.All(b => b.Id != target))
             return Result<ImportPreview>.Failure("Message broker no longer exists.", ErrorType.Conflict);
         var existing = Existing(s, selection, target.Value);
-        if (existing.Length > 1) return Result<ImportPreview>.Failure("Several inventory accounts match this identity. Resolve the duplicates before importing.", ErrorType.Conflict);
+        if (existing.Length > 1) return Result<ImportPreview>.Failure("Several inventory records match this identity. Resolve the duplicates before importing.", ErrorType.Conflict);
         var origin = Origin(s, selection);
         var needsOrigin = false;
         if (existing.Length == 1)
@@ -84,7 +88,10 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
                 return Result<ImportPreview>.Failure("This inventory name belongs to a different observed scope.", ErrorType.Conflict);
         }
         var link = instance is not null && item.Kind != "client" && !instance.Dependencies.Any(d =>
-            d.TargetId == target && d.TargetKind == Kind(selection) && (item.Kind == "queue" || existing.Length == 1 && d.AccountId == existing[0]));
+            d.TargetId == target && d.TargetKind == Kind(selection) && existing.Length == 1 &&
+            (item.Kind == "queue" ? d.ChannelId == existing[0] &&
+                (selection.Interaction == DependencyInteraction.DependsOn || d.Interaction == selection.Interaction)
+                : d.AccountId == existing[0]));
         var application = instance is null ? null : s.Applications.Single(a => a.Instances.Any(i => i.Id == instance.Id));
         var destination = Kind(selection) switch {
             TargetKind.Application => application?.Name, TargetKind.MessageBroker => s.MessageBrokers.FirstOrDefault(b => b.Id == target)?.Name,
@@ -179,7 +186,8 @@ public sealed class ReviewImportService(IFuseStore store, IAuditService audit, I
             if (current.LinkDependency)
             {
                 var dep = new ApplicationInstanceDependency(Guid.NewGuid(), target, kind, null,
-                    item.Kind == "queue" ? DependencyAuthKind.None : DependencyAuthKind.Account, item.Kind == "queue" ? null : id, null);
+                    item.Kind == "queue" ? DependencyAuthKind.None : DependencyAuthKind.Account, item.Kind == "queue" ? null : id, null,
+                    Interaction: selection.Interaction, ChannelId: item.Kind == "queue" ? id : null);
                 s = s with { Applications = s.Applications.Select(a => a.Instances.Any(i => i.Id == selection.InstanceId)
                     ? a with { UpdatedAt = now, Instances = a.Instances.Select(i => i.Id == selection.InstanceId
                         ? i with { Dependencies = [.. i.Dependencies, dep], UpdatedAt = now } : i).ToArray() } : a).ToArray() };

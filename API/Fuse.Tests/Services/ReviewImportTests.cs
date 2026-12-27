@@ -75,6 +75,27 @@ public class ReviewImportTests
     private ImportSelection Queue() => new("rabbitmq", integration, new("queue", "orders", vhost), instance);
 
     [Fact]
+    public async Task QueueLinksAreScopedToTheChannelAndDirectionAndCanBeReplayed()
+    {
+        await Seed();
+        foreach (var direction in new[] { DependencyInteraction.Publishes, DependencyInteraction.Consumes })
+        {
+            var preview = (await service.PreviewAsync(Queue() with { Interaction = direction }, default)).Value!;
+            Assert.True(preview.LinkDependency);
+            Assert.True((await service.ApplyAsync(preview, default)).Value!.Linked);
+            Assert.False((await service.ApplyAsync(preview, default)).Value!.Linked);
+        }
+        var snapshot = await store.GetAsync();
+        var channel = Assert.Single(snapshot.MessageBrokers.Single().Queues!);
+        var links = snapshot.Applications.Single().Instances.Single().Dependencies;
+        Assert.Equal(2, links.Count);
+        Assert.All(links, d => Assert.Equal(channel.Id, d.ChannelId));
+        Assert.Equal(DependencyInteraction.Publishes, links[0].Interaction);
+        Assert.Equal(DependencyInteraction.Consumes, links[1].Interaction);
+        Assert.False((await service.PreviewAsync(Queue() with { Interaction = DependencyInteraction.Writes }, default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task SignedQueueImportRechecksExactPermissionsAndPresenceAndCanBeReplayed()
     {
         await Seed();

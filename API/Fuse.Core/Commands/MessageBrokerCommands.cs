@@ -2,13 +2,15 @@ namespace Fuse.Core.Commands;
 
 public record BrokerQueueInput(
     string Name,
-    string? Description
+    string? Description,
+    Guid? Id = null
 );
 
 public record BrokerTopicInput(
     string Name,
     string? Description,
-    IReadOnlyList<string>? Subscribers = null
+    IReadOnlyList<string>? Subscribers = null,
+    Guid? Id = null
 );
 
 public record CreateMessageBroker(

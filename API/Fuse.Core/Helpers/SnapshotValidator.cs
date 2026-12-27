@@ -202,6 +202,9 @@ public static class SnapshotValidator
                     if (!TargetExists(dep.TargetKind, dep.TargetId))
                         errs.Add($"ApplicationInstance {inst.Id}: dependency {dep.TargetKind}/{dep.TargetId} not found");
                     
+                    if (DependencyRules.Validate(dep, messageBrokers.GetValueOrDefault(dep.TargetId)) is {} problem)
+                        errs.Add($"ApplicationInstance {inst.Id}: dependency {dep.Id}: {problem}");
+
                     // Validate dependency auth references
                     if (dep.AuthKind == DependencyAuthKind.Account && dep.AccountId is Guid aid && !accounts.ContainsKey(aid))
                         errs.Add($"ApplicationInstance {inst.Id}: dependency account {aid} not found");

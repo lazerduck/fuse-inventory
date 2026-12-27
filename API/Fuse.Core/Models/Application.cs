@@ -53,5 +53,9 @@ public record ApplicationInstanceDependency
     DependencyAuthKind AuthKind,
     Guid? AccountId,
     Guid? IdentityId,
-    DependencySeverity Severity = DependencySeverity.Full
+    DependencySeverity Severity = DependencySeverity.Full,
+    DependencyInteraction Interaction = DependencyInteraction.DependsOn,
+    Guid? ChannelId = null,
+    string? Subscription = null,
+    string? Purpose = null
 );
