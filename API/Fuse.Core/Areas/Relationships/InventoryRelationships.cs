@@ -347,12 +347,27 @@ public sealed class InventoryRelationships
             var key = $"review-{review.Id}";
             nodes[key] = new(key, ResourceType.Review, review.Id, review.Name, Provider: review.Input.Provider,
                 Status: review.LastAttempt?.Evidence.Status.ToString() ?? "Pending", CheckedAt: review.LastAttempt?.CheckedAt);
-            Link(key, $"integration-{review.Input.Provider}-{review.Input.IntegrationId}", RelationshipType.Checks);
-            if (review.Input.AccountId is Guid account) Link(key, $"account-{account}", RelationshipType.Checks);
-            if (Guid.TryParse(review.Input.Fields.GetValueOrDefault("identityId"), out var identity))
-                Link(key, $"identity-{identity}", RelationshipType.Checks);
-            foreach (var instance in review.ApplicationInstanceIds)
-                Link(key, $"appi-{instance}", RelationshipType.Checks);
+            var source = $"integration-{review.Input.Provider}-{review.Input.IntegrationId}";
+            Link(key, source, RelationshipType.Checks);
+            var via = nodes.TryGetValue(source, out var connection) ? $"Via connection · {connection.Name}" : null;
+            if (review.Input.AccountId is Guid account && nodes.TryGetValue($"account-{account}", out var login))
+            {
+                Link(key, login.Key, RelationshipType.Checks);
+                via = $"Via account · {login.Name}";
+            }
+            if (Guid.TryParse(review.Input.Fields.GetValueOrDefault("identityId"), out var identity) &&
+                nodes.TryGetValue($"identity-{identity}", out var principal))
+            {
+                Link(key, principal.Key, RelationshipType.Checks);
+                via = $"Via identity · {principal.Name}";
+            }
+
+            // Match the review list and MCP findings, including checks linked through
+            // credentials. Resolve each application once even when also linked explicitly.
+            if (applications.Count == 0) continue;
+            foreach (var app in ReviewSources.Applications(snapshot, review))
+                Link(key, $"appi-{app.InstanceId}", RelationshipType.Checks,
+                    review.ApplicationInstanceIds.Contains(app.InstanceId) ? null : via);
         }
     }
 }

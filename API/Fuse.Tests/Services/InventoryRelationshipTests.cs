@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Fuse.Core.Areas.Application;
+using Fuse.Core.Areas.IntegrationReviews;
 using Fuse.Core.Areas.Relationships;
 using Fuse.Core.Models;
 using Fuse.Tests.TestInfrastructure;
@@ -79,6 +80,59 @@ public class InventoryRelationshipTests
         Assert.DoesNotContain("hidden-", JsonSerializer.Serialize(all));
         foreach (var excluded in new[] { "accounts:read", "redisintegrations:read" })
             Assert.DoesNotContain(InventoryRelationships.Build(data, k => k != excluded).Links, l => l.Type == RelationshipType.ImportedFrom);
+    }
+
+    [Fact]
+    public void AccountReviewsFollowTheSameInstancesAsFindingsWithoutDuplicatingExplicitLinks()
+    {
+        var source = Guid.NewGuid();
+        var review = new ReviewDefinition(Guid.NewGuid(), Guid.NewGuid(), "Writer permissions",
+            new("redis", source, "acl", account, []), 0, [], null, null, []);
+        var data = snapshot with {
+            RedisIntegrations = [new(source, "Cache", database, new("redis://hidden-host"), "reader", null, default, default)],
+            IntegrationReviews = [review]
+        };
+        InventoryRelationship[] InstanceChecks(Snapshot s, string? excluded = null) =>
+            InventoryRelationships.Build(s, key => key != excluded).Links.Where(l =>
+                l.Source == $"review-{review.Id}" && l.Target.StartsWith("appi-")).ToArray();
+
+        var application = Assert.Single(ReviewView.VisibleApplications(data, review, _ => true));
+        var inferred = Assert.Single(InstanceChecks(data));
+        Assert.Equal($"appi-{application.InstanceId}", inferred.Target);
+        Assert.Equal(RelationshipType.Checks, inferred.Type);
+        Assert.Equal("Via account · writer", inferred.Detail);
+        var explicitLink = data with { IntegrationReviews = [review with { ApplicationInstanceIds = [instance] }] };
+        Assert.Single(InstanceChecks(explicitLink));
+        foreach (var key in new[] { "accounts:read", "redisintegrations:read", "integrationreviews:read", "application:read" })
+            Assert.Empty(InstanceChecks(data, key));
+
+        // A deleted principal must not turn a scoped review into a check of all target users.
+        var removed = data with { Accounts = [] };
+        Assert.Empty(ReviewView.VisibleApplications(removed, review, _ => true));
+        Assert.Empty(InstanceChecks(removed));
+    }
+
+    [Fact]
+    public void TargetChecksRespectResourceKindAndDoNotExpandAMissingIdentity()
+    {
+        var source = Guid.NewGuid();
+        var review = new ReviewDefinition(Guid.NewGuid(), Guid.NewGuid(), "Cache condition",
+            new("redis", source, "acl", null, []), 0, [], null, null, []);
+        var wrongKind = new ApplicationInstanceDependency(Guid.NewGuid(), database, TargetKind.MessageBroker, null,
+            DependencyAuthKind.None, null, null);
+        var worker = snapshot.Applications[1];
+        var data = snapshot with {
+            Applications = [snapshot.Applications[0], worker with {
+                Instances = [worker.Instances[0] with { Dependencies = [wrongKind] }] }],
+            RedisIntegrations = [new(source, "Cache", database, new("redis://hidden-address"), "reader", null, default, default)],
+            IntegrationReviews = [review]
+        };
+        var map = InventoryRelationships.Build(data, _ => true);
+        var check = Assert.Single(map.Links, l => l.Source == $"review-{review.Id}" && l.Target.StartsWith("appi-"));
+        Assert.Equal($"appi-{instance}", check.Target);
+        Assert.Equal("Via connection · Cache", check.Detail);
+        var missing = review with { Input = review.Input with { Fields = new() { ["identityId"] = Guid.NewGuid().ToString() } } };
+        Assert.Empty(ReviewSources.Applications(data, missing));
     }
 
     [Fact]

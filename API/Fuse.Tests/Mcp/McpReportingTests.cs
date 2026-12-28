@@ -166,10 +166,13 @@ public sealed partial class McpEndpointTests
             };
             var priorAttempt = new ReviewAttempt(verified, priorEvidence);
             var latest = new ReviewAttempt(checkedAt, new ReviewEvidence(ReviewStatus.Unknown, "Metadata unavailable", []));
-            var pending = sql with { Id = Guid.NewGuid(), Name = "Pending permissions", LastAttempt = null, LastVerified = null, History = [] };
+            var pending = sql with { Id = Guid.NewGuid(), Name = "Pending permissions", ApplicationInstanceIds = [],
+                LastAttempt = null, LastVerified = null, History = [] };
             await store.UpdateAsync(s => s with {
                 IntegrationReviews = [..s.IntegrationReviews.Select(r => r.Id == sql.Id
-                    ? r with { LastAttempt = latest, LastVerified = priorAttempt, History = [latest, priorAttempt] } : r), pending],
+                    ? r with { LastAttempt = latest, LastVerified = priorAttempt, History = [latest, priorAttempt] }
+                    : r.Input.Provider == "servicebus" && r.ApplicationInstanceIds.Contains(instanceId)
+                        ? r with { ApplicationInstanceIds = [] } : r), pending],
                 SqlIntegrations = s.SqlIntegrations.Select(i => i.Id == sql.Input.IntegrationId
                     ? i with { ConnectionString = "Server=moved;Database=Orders;Password=test-only-secret" } : i).ToArray()
             });
@@ -192,6 +195,15 @@ public sealed partial class McpEndpointTests
             var restReviews = await admin.GetFromJsonAsync<JsonElement>($"/api/integrationreviews?applicationId={app.Id}");
             Assert.Equal(3, findings.GetProperty("total").GetInt32());
             Assert.Equal(restReviews.EnumerateArray().Select(v => v.GetProperty("review").GetProperty("id").GetGuid()).Order(), ItemIds(findings).Order());
+            var relationships = await ReportPage(admin, "inventory_relationships", new { kind = "Instance", id = instanceId });
+            var checks = relationships.GetProperty("items").EnumerateArray()
+                .Where(v => v.GetProperty("resource").GetProperty("kind").GetString() == "Review").ToArray();
+            Assert.Equal(ItemIds(findings).Order(), checks.Select(x => x.GetProperty("resource").GetProperty("id").GetGuid()).Order());
+            Assert.All(checks, row => Assert.Equal("incoming", row.GetProperty("direction").GetString()));
+            Assert.Contains(checks, row => row.GetProperty("relationship").GetProperty("detail").GetString() == "Via identity · Orders worker");
+            Assert.Contains(checks, row => row.GetProperty("relationship").GetProperty("detail").GetString() == "Via account · reader");
+            Assert.DoesNotContain("private-reference", relationships.GetRawText());
+            Assert.DoesNotContain("test-only-secret", relationships.GetRawText());
             var rows = findings.GetProperty("items").EnumerateArray().ToArray();
             var unknown = rows.Single(row => row.GetProperty("id").GetGuid() == sql.Id);
             Assert.Equal("Unknown", unknown.GetProperty("status").GetString());

@@ -15,6 +15,8 @@ Application, instance, platform, data store, broker, external resource, account,
 
 The inventory graph, documentation explorer, impact preview and MCP report use a common, permission-filtered projection. The graph keeps its deployment-level layout. The explorer also shows individual queues, topics, subscriptions and related records. Accounts can lead to a secret provider without disclosing a credential or its secret name. Inspect the access context on a dependency to distinguish a configured account from a standalone grant.
 
+The **Checks** filter includes reviews linked manually or through an account, identity or connection. Each review appears once per instance, even when more than one association applies. Removing an account or identity does not turn its review into a check on every user of the connection.
+
 - The REST endpoint is `GET /api/relationships`. Links use type-scoped resource keys. Resource visibility requires the corresponding inventory read permissions, and a link needs both endpoints.
 - For MCP, call `inventory_relationships` with `kind`, `id` and optional `offset` and `limit`. Use `Instance` for a deployment or `Application` for its parent. Pass the broker ID as `parentId` when querying a queue, topic or subscription. Follow the returned resource IDs to keep exploring.
 - When the target of an older dependency is an application, Fuse looks for a single instance in the source environment. Missing, ambiguous or duplicated instance IDs produce a warning. The source record stays unchanged.
