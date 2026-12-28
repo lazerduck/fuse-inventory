@@ -332,6 +332,7 @@ public class ApplicationService : IApplicationService
                         {
                             EnvironmentId = command.EnvironmentId,
                             PlatformId = command.PlatformId,
+                            DockerEvidence = command.PlatformId == currentInstance.PlatformId ? currentInstance.DockerEvidence : null,
                             BaseUri = command.BaseUri,
                             HealthUri = command.HealthUri,
                             OpenApiUri = command.OpenApiUri,
@@ -520,82 +521,63 @@ public class ApplicationService : IApplicationService
         return Result.Success();
     }
 
-    public async Task<Result<ApplicationInstanceDependency>> CreateDependencyAsync(CreateApplicationDependency command)
-    {
-        var store = await _fuseStore.GetAsync();
-        var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
-        if (app is null)
-            return Result<ApplicationInstanceDependency>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
-        var inst = app.Instances.FirstOrDefault(i => i.Id == command.InstanceId);
-        if (inst is null)
-            return Result<ApplicationInstanceDependency>.Failure($"Instance with ID '{command.InstanceId}' not found.", ErrorType.NotFound);
+    public Task<Result<ApplicationInstanceDependency>> CreateDependencyAsync(CreateApplicationDependency command) =>
+        SaveDependencyAsync(command.ApplicationId, command.InstanceId, true,
+            new(Guid.NewGuid(), command.TargetId, command.TargetKind, command.Port, command.AuthKind,
+                command.AccountId, command.IdentityId, command.Severity, command.Interaction, command.ChannelId,
+                command.Subscription, command.Purpose));
 
-        if (!TargetExists(store, command.TargetKind, command.TargetId))
-            return Result<ApplicationInstanceDependency>.Failure($"Target {command.TargetKind}/{command.TargetId} not found.", ErrorType.Validation);
+    public Task<Result<ApplicationInstanceDependency>> UpdateDependencyAsync(UpdateApplicationDependency command) =>
+        SaveDependencyAsync(command.ApplicationId, command.InstanceId, false,
+            new(command.DependencyId, command.TargetId, command.TargetKind, command.Port, command.AuthKind,
+                command.AccountId, command.IdentityId, command.Severity, command.Interaction, command.ChannelId,
+                command.Subscription, command.Purpose));
 
-        // Validate auth references based on authKind
-        var authValidation = ValidateDependencyAuth(store, command.AuthKind, command.AccountId, command.IdentityId, inst.Id, command.TargetKind, command.TargetId);
-        if (authValidation is not null)
-            return authValidation;
-
-        if (command.Port is int p && (p < 1 || p > 65535))
-            return Result<ApplicationInstanceDependency>.Failure("Port must be between 1 and 65535.", ErrorType.Validation);
-
-        var dep = new ApplicationInstanceDependency(Guid.NewGuid(), command.TargetId, command.TargetKind, command.Port, command.AuthKind, command.AccountId, command.IdentityId, command.Severity);
-        await _fuseStore.UpdateAsync(s => s with
+    // A broker edit and a dependency edit must validate against the same locked snapshot.
+    private Task<Result<ApplicationInstanceDependency>> SaveDependencyAsync(Guid appId, Guid instanceId,
+        bool create, ApplicationInstanceDependency dep) =>
+        _fuseStore.UpdateInventoryAsync(store =>
         {
-            Applications = s.Applications.Select(current => current.Id == app.Id
-                ? current with
-                {
-                    Instances = current.Instances.Select(currentInstance => currentInstance.Id == inst.Id
-                        ? currentInstance with { Dependencies = currentInstance.Dependencies.Append(dep).ToList(), UpdatedAt = DateTime.UtcNow }
-                        : currentInstance).ToList(),
-                    UpdatedAt = DateTime.UtcNow
-                }
-                : current).ToList()
-        });
-        return Result<ApplicationInstanceDependency>.Success(dep);
-    }
+            var app = store.Applications.FirstOrDefault(a => a.Id == appId);
+            if (app is null)
+                return Result<ApplicationInstanceDependency>.Failure($"Application with ID '{appId}' not found.", ErrorType.NotFound);
+            var instance = app.Instances.FirstOrDefault(i => i.Id == instanceId);
+            if (instance is null)
+                return Result<ApplicationInstanceDependency>.Failure($"Instance with ID '{instanceId}' not found.", ErrorType.NotFound);
+            if (!create && !instance.Dependencies.Any(d => d.Id == dep.Id))
+                return Result<ApplicationInstanceDependency>.Failure($"Dependency with ID '{dep.Id}' not found.", ErrorType.NotFound);
+            if (!TargetExists(store, dep.TargetKind, dep.TargetId))
+                return Result<ApplicationInstanceDependency>.Failure($"Target {dep.TargetKind}/{dep.TargetId} not found.");
+            if (ValidateDependencyAuth(store, dep.AuthKind, dep.AccountId, dep.IdentityId, instanceId, dep.TargetKind, dep.TargetId) is {} error)
+                return error;
+            if (dep.Port is < 1 or > 65535)
+                return Result<ApplicationInstanceDependency>.Failure("Port must be between 1 and 65535.");
+            var broker = dep.TargetKind == TargetKind.MessageBroker
+                ? store.MessageBrokers.FirstOrDefault(b => b.Id == dep.TargetId) : null;
+            if (DependencyRules.Validate(dep, broker) is {} reason)
+                return Result<ApplicationInstanceDependency>.Failure(reason);
 
-    public async Task<Result<ApplicationInstanceDependency>> UpdateDependencyAsync(UpdateApplicationDependency command)
-    {
-        var store = await _fuseStore.GetAsync();
-        var app = store.Applications.FirstOrDefault(a => a.Id == command.ApplicationId);
-        if (app is null)
-            return Result<ApplicationInstanceDependency>.Failure($"Application with ID '{command.ApplicationId}' not found.", ErrorType.NotFound);
-        var inst = app.Instances.FirstOrDefault(i => i.Id == command.InstanceId);
-        if (inst is null)
-            return Result<ApplicationInstanceDependency>.Failure($"Instance with ID '{command.InstanceId}' not found.", ErrorType.NotFound);
-        var dep = inst.Dependencies.FirstOrDefault(d => d.Id == command.DependencyId);
-        if (dep is null)
-            return Result<ApplicationInstanceDependency>.Failure($"Dependency with ID '{command.DependencyId}' not found.", ErrorType.NotFound);
-
-        if (!TargetExists(store, command.TargetKind, command.TargetId))
-            return Result<ApplicationInstanceDependency>.Failure($"Target {command.TargetKind}/{command.TargetId} not found.", ErrorType.Validation);
-
-        // Validate auth references based on authKind
-        var authValidation = ValidateDependencyAuth(store, command.AuthKind, command.AccountId, command.IdentityId, inst.Id, command.TargetKind, command.TargetId);
-        if (authValidation is not null)
-            return authValidation;
-
-        if (command.Port is int p && (p < 1 || p > 65535))
-            return Result<ApplicationInstanceDependency>.Failure("Port must be between 1 and 65535.", ErrorType.Validation);
-
-        var updatedDep = new ApplicationInstanceDependency(command.DependencyId, command.TargetId, command.TargetKind, command.Port, command.AuthKind, command.AccountId, command.IdentityId, command.Severity);
-        await _fuseStore.UpdateAsync(s => s with
+            return Result<ApplicationInstanceDependency>.Success(dep with
+            {
+                Purpose = string.IsNullOrWhiteSpace(dep.Purpose) ? null : dep.Purpose.Trim()
+            });
+        }, (s, saved) =>
         {
-            Applications = s.Applications.Select(current => current.Id == app.Id
-                ? current with
+            var now = DateTime.UtcNow;
+            return s with
+            {
+                Applications = s.Applications.Select(a => a.Id != appId ? a : a with
                 {
-                    Instances = current.Instances.Select(currentInstance => currentInstance.Id == inst.Id
-                        ? currentInstance with { Dependencies = currentInstance.Dependencies.Select(d => d.Id == dep.Id ? updatedDep : d).ToList(), UpdatedAt = DateTime.UtcNow }
-                        : currentInstance).ToList(),
-                    UpdatedAt = DateTime.UtcNow
-                }
-                : current).ToList()
+                    Instances = a.Instances.Select(i => i.Id != instanceId ? i : i with
+                    {
+                        Dependencies = create ? [.. i.Dependencies, saved]
+                            : i.Dependencies.Select(d => d.Id == saved.Id ? saved : d).ToArray(),
+                        UpdatedAt = now
+                    }).ToArray(),
+                    UpdatedAt = now
+                }).ToArray()
+            };
         });
-        return Result<ApplicationInstanceDependency>.Success(updatedDep);
-    }
 
     public async Task<Result> DeleteDependencyAsync(DeleteApplicationDependency command)
     {

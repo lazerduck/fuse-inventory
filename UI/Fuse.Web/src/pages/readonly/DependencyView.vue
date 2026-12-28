@@ -29,6 +29,13 @@
 
     <!-- Dependency details -->
     <div v-else class="dependency-details">
+      <section class="detail-section">
+        <h3 class="section-subtitle"><q-icon name="account_tree" size="20px" /> Interaction</h3>
+        <strong>{{ interactionLabels[dependency.interaction ?? 'DependsOn'] }}</strong>
+        <span v-if="dependency.channelId"> · {{ channelLabel(dependency, messageBrokersData?.find(b => b.id === dependency?.targetId)) }}</span>
+        <p v-if="dependency.purpose" class="q-mt-sm q-mb-none">{{ dependency.purpose }}</p>
+      </section>
+
       <!-- Target Type -->
       <section class="detail-section">
         <h3 class="section-subtitle">
@@ -105,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { channelLabel, interactionLabels } from '../../utils/dependencyIntent'
 import { useRoute, useRouter } from 'vue-router'
 import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import { computed } from 'vue'

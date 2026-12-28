@@ -48,18 +48,22 @@ public sealed class PatchTools(
     public async Task<object> PatchDependency(Guid applicationId, Guid instanceId, Guid dependencyId,
         DateTime expectedUpdatedAt, Guid? targetId = null, TargetKind? targetKind = null, int? port = null,
         DependencyAuthKind? authKind = null, Guid? accountId = null, Guid? identityId = null,
-        DependencySeverity? severity = null, IReadOnlyList<string>? clearFields = null, CancellationToken ct = default)
+        DependencySeverity? severity = null, DependencyInteraction? interaction = null, Guid? channelId = null,
+        string? subscription = null, string? purpose = null, IReadOnlyList<string>? clearFields = null, CancellationToken ct = default)
     {
         await Require(ApplicationPermissions.UpdateInstanceKey, ct);
         var app = await applications.GetApplicationByIdAsync(applicationId) ?? throw Missing("Application", applicationId);
         var instance = app.Instances.FirstOrDefault(i => i.Id == instanceId) ?? throw Missing("ApplicationInstance", instanceId);
         McpPatch.Current(instance.UpdatedAt, expectedUpdatedAt);
         var x = instance.Dependencies.FirstOrDefault(d => d.Id == dependencyId) ?? throw Missing("Dependency", dependencyId);
-        McpPatch.ValidateClears(clearFields, "port", "accountId", "identityId");
+        McpPatch.ValidateClears(clearFields, "port", "accountId", "identityId", "channelId", "subscription", "purpose");
         return McpResult.Value(await applications.UpdateDependencyAsync(new(applicationId, instanceId, dependencyId,
             targetId ?? x.TargetId, targetKind ?? x.TargetKind, McpPatch.Value(port, x.Port, clearFields, "port"),
             authKind ?? x.AuthKind, McpPatch.Value(accountId, x.AccountId, clearFields, "accountId"),
-            McpPatch.Value(identityId, x.IdentityId, clearFields, "identityId"), severity ?? x.Severity)));
+            McpPatch.Value(identityId, x.IdentityId, clearFields, "identityId"), severity ?? x.Severity,
+            interaction ?? x.Interaction, McpPatch.Value(channelId, x.ChannelId, clearFields, "channelId"),
+            McpPatch.Text(subscription, x.Subscription, clearFields, "subscription"),
+            McpPatch.Text(purpose, x.Purpose, clearFields, "purpose"))));
     }
 
     [McpServerTool(Name = "inventory_patch_account_grant", Destructive = true)]
@@ -205,8 +209,8 @@ public sealed class PatchTools(
         var x = await messageBrokers.GetMessageBrokerByIdAsync(messageBrokerId) ?? throw Missing("MessageBroker", messageBrokerId);
         McpPatch.Current(x.UpdatedAt, expectedUpdatedAt);
         McpPatch.ValidateClears(clearFields, "description", "connectionUri", "queues", "topics", "tagIds");
-        var currentQueues = x.Queues?.Select(q => new BrokerQueueInput(q.Name, q.Description)).ToList();
-        var currentTopics = x.Topics?.Select(t => new BrokerTopicInput(t.Name, t.Description, t.Subscribers)).ToList();
+        var currentQueues = x.Queues?.Select(q => new BrokerQueueInput(q.Name, q.Description, q.Id)).ToList();
+        var currentTopics = x.Topics?.Select(t => new BrokerTopicInput(t.Name, t.Description, t.Subscribers, t.Id)).ToList();
         return McpResult.Value(await messageBrokers.UpdateMessageBrokerAsync(new(x.Id, name ?? x.Name,
             McpPatch.Text(description, x.Description, clearFields, "description"), kind ?? x.Kind,
             environmentId ?? x.EnvironmentId, McpPatch.Uri(connectionUri, x.ConnectionUri, clearFields, "connectionUri"),

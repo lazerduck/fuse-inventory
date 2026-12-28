@@ -14,7 +14,7 @@ internal sealed record AgentJob(Guid Id, string Type);
 internal sealed record AgentRelease(string Version, string Sha256);
 internal sealed record AgentReply(AgentJob? Job, AgentRelease? Release);
 internal sealed record WorkerCheckIn(string Credential, string Hostname, string Version, TelemetryReading Telemetry,
-    AptAssessment? Assessment, Guid? CompletedJobId)
+    AptAssessment? Assessment, Guid? CompletedJobId, DockerReport? Docker = null)
 {
     public string Type => "checkin";
     public int ProtocolVersion => 2;
@@ -22,10 +22,16 @@ internal sealed record WorkerCheckIn(string Credential, string Hostname, string 
     internal byte[] Encode()
     {
         var reading = Telemetry;
+        var docker = Docker;
         while (true)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(this with { Telemetry = reading }, AgentConnection.Json);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(this with { Telemetry = reading, Docker = docker }, AgentConnection.Json);
             if (bytes.Length < 96 * 1024) return bytes;
+            if (docker is { Items.Length: > 0 })
+            {
+                docker = new("limited", docker.Items[..(docker.Items.Length / 2)]);
+                continue;
+            }
             // UTF-8 JSON escaping can expand long non-ASCII filesystem names significantly.
             // Both lists of package names are separately bounded to 100 short ASCII identifiers.
             if (reading.Disks.Count == 0 && reading.Gpus.Count == 0)

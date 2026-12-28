@@ -1,5 +1,7 @@
 # Integration reviews
 
+For an inventory comparison across connections, open **Discovery**. See [Inspect integration connections](connected-inventory.md#inspect-integration-connections) for match statuses, required access and import previews.
+
 An integration review records what an application needs from one saved connection. For example, document that the orders worker's PostgreSQL account needs `SELECT` on `app.orders`, and that it should have no `DELETE` access. Create a separate expectation for each privilege. Either expectation can drift independently.
 
 1. Open **Integrations** in the sidebar to see your configured connections. Select **Integration reviews** to see expectations across providers. When the page shows a **Tools** menu, it contains **Integration reviews** and **Azure settings** according to your permissions. **Add integration** lists the providers you can set up.

@@ -2,8 +2,11 @@
   <div class="page-container">
     <div class="page-header">
       <h1>Registered devices</h1>
-      <q-btn v-if="canRead" flat no-caps icon="refresh" label="Refresh" :loading="isFetching"
-        @click="() => refetch()" />
+      <div v-if="canRead" class="row q-gutter-xs">
+        <q-btn v-if="store.hasPermission('application:read')" flat no-caps icon="view_in_ar" label="Docker workloads"
+          :to="{ name: 'discovery', query: { tab: 'docker' } }" />
+        <q-btn flat no-caps icon="refresh" label="Refresh" :loading="isFetching" @click="() => refetch()" />
+      </div>
     </div>
     <q-banner v-if="!canRead" dense class="bg-orange-1 text-orange-9" role="alert">
       You do not have permission to view platforms.

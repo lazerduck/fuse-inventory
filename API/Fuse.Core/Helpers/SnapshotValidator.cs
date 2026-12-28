@@ -185,6 +185,7 @@ public static class SnapshotValidator
                 errs.Add("RabbitMQ integration requires an existing RabbitMQ message broker.");
         if(s.RabbitMqIntegrations.GroupBy(x=>x.MessageBrokerId).Any(x=>x.Count()>1) || s.RabbitMqIntegrations.GroupBy(x=>x.Id).Any(x=>x.Count()>1)) errs.Add("Duplicate RabbitMQ integration.");
         // Applications and Instances
+        var workloads = new HashSet<Guid>();
         foreach (var app in s.Applications)
         {
             TagsMustExist(app.TagIds, $"Application {app.Id}");
@@ -197,11 +198,22 @@ public static class SnapshotValidator
                     errs.Add($"ApplicationInstance {inst.Id}: platform {inst.PlatformId} not found");
                 TagsMustExist(inst.TagIds, $"ApplicationInstance {inst.Id}");
 
+                foreach (var entry in inst.DockerEvidence ?? [])
+                    if (!inst.PlatformId.HasValue || entry is null || entry.WorkloadId == Guid.Empty ||
+                        entry.SourceId == Guid.Empty || entry.ConfirmedAt == default || !workloads.Add(entry.WorkloadId))
+                        errs.Add($"ApplicationInstance {inst.Id}: invalid or duplicate Docker association");
+
+                if (inst.Dependencies.Select(d => d.Id).Distinct().Count() != inst.Dependencies.Count)
+                    errs.Add($"ApplicationInstance {inst.Id}: duplicate dependency IDs");
+
                 foreach (var dep in inst.Dependencies)
                 {
                     if (!TargetExists(dep.TargetKind, dep.TargetId))
                         errs.Add($"ApplicationInstance {inst.Id}: dependency {dep.TargetKind}/{dep.TargetId} not found");
                     
+                    if (DependencyRules.Validate(dep, messageBrokers.GetValueOrDefault(dep.TargetId)) is {} problem)
+                        errs.Add($"ApplicationInstance {inst.Id}: dependency {dep.Id}: {problem}");
+
                     // Validate dependency auth references
                     if (dep.AuthKind == DependencyAuthKind.Account && dep.AccountId is Guid aid && !accounts.ContainsKey(aid))
                         errs.Add($"ApplicationInstance {inst.Id}: dependency account {aid} not found");
@@ -247,6 +259,8 @@ public static class SnapshotValidator
         {
             if (!envs.ContainsKey(mb.EnvironmentId))
                 errs.Add($"MessageBroker {mb.Id}: environment {mb.EnvironmentId} not found");
+            if (DependencyRules.ValidateChannels(mb) is {} issue)
+                errs.Add($"MessageBroker {mb.Id}: {issue}");
             TagsMustExist(mb.TagIds, $"MessageBroker {mb.Id}");
         }
 

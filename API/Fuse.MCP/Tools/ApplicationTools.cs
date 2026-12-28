@@ -270,16 +270,20 @@ public sealed class ApplicationTools(
     [Description("Create the application dependency inventory record. This documents inventory; it does not provision an external resource.")]
     public async Task<object> CreateDependency(Guid applicationId, Guid instanceId, Guid targetId, TargetKind targetKind,
         DependencyAuthKind authKind, int? port = null, Guid? accountId = null, Guid? identityId = null,
-        DependencySeverity severity = DependencySeverity.Full, CancellationToken ct = default)
-    { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.CreateDependencyAsync(new(applicationId, instanceId, targetId, targetKind, port, authKind, accountId, identityId, severity))); }
+        DependencySeverity severity = DependencySeverity.Full,
+        DependencyInteraction interaction = DependencyInteraction.DependsOn, Guid? channelId = null,
+        string? subscription = null, string? purpose = null, CancellationToken ct = default)
+    { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.CreateDependencyAsync(new(applicationId, instanceId, targetId, targetKind, port, authKind, accountId, identityId, severity, interaction, channelId, subscription, purpose))); }
 
     [McpServerTool(Name = "inventory_replace_application_dependency", Destructive = true)]
     [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]
     [Description("Replace the application dependency definition. Read it first and supply every field that should be preserved.")]
     public async Task<object> ReplaceDependency(Guid applicationId, Guid instanceId, Guid dependencyId, Guid targetId,
         TargetKind targetKind, DependencyAuthKind authKind, int? port = null, Guid? accountId = null,
-        Guid? identityId = null, DependencySeverity severity = DependencySeverity.Full, CancellationToken ct = default)
-    { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.UpdateDependencyAsync(new(applicationId, instanceId, dependencyId, targetId, targetKind, port, authKind, accountId, identityId, severity))); }
+        Guid? identityId = null, DependencySeverity severity = DependencySeverity.Full,
+        DependencyInteraction interaction = DependencyInteraction.DependsOn, Guid? channelId = null,
+        string? subscription = null, string? purpose = null, CancellationToken ct = default)
+    { await authorization.RequireAsync(ApplicationPermissions.UpdateInstanceKey, ct); return McpResult.Value(await applications.UpdateDependencyAsync(new(applicationId, instanceId, dependencyId, targetId, targetKind, port, authKind, accountId, identityId, severity, interaction, channelId, subscription, purpose))); }
 
     [McpServerTool(Name = "inventory_delete_application_dependency", Destructive = true)]
     [Authorize(Policy = ApplicationPermissions.UpdateInstanceKey)]

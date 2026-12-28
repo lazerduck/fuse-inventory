@@ -31,7 +31,7 @@ public sealed class McpToolAuthorization(
     internal Func<string, bool> RequireAnyOnSnapshot(IReadOnlyList<string> permissionKeys, Snapshot snapshot)
     {
         var can = ExplicitRoleGrants.For(contextAccessor.HttpContext?.User, snapshot.SecurityContext, requireAllRoles: true);
-        if (!permissionKeys.Any(can)) throw new McpException("The caller requires read permission for at least one integration provider.");
+        if (!permissionKeys.Any(can)) throw new McpException("The caller requires read permission for at least one supported resource.");
         return can;
     }
 

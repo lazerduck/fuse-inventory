@@ -102,8 +102,12 @@ public static class ReviewSources
     public static IReadOnlyList<ReviewApplication> Applications(Snapshot s, ReviewDefinition review,
         bool includeEnvironment = false, bool includeResponsibilities = false, Guid? applicationId = null, Guid? instanceId = null)
     {
-        var target = Find(s, review.Input)?.TargetId;
-        var account = s.Accounts.FirstOrDefault(x => x.Id == review.Input.AccountId);
+        // Only a target-wide check may fall back to all dependencies on the connection.
+        // A deleted or unresolved account/identity must never broaden the review.
+        var target = review.ApplicationInstanceIds.Length == 0 && !review.Input.AccountId.HasValue &&
+            !review.Input.Fields.ContainsKey("identityId") ? Find(s, review.Input)?.TargetId : null;
+        var targetKind = review.Input.Provider is "rabbitmq" or "servicebus" ? TargetKind.MessageBroker : TargetKind.DataStore;
+        var account = review.Input.AccountId is Guid accountId ? s.Accounts.FirstOrDefault(x => x.Id == accountId) : null;
         var identity = Guid.TryParse(review.Input.Fields.GetValueOrDefault("identityId"), out var identityId)
             ? s.Identities.FirstOrDefault(i => i.Id == identityId) : null;
         return (from app in s.Applications
@@ -113,9 +117,9 @@ public static class ReviewSources
                 where review.ApplicationInstanceIds.Contains(instance.Id)
                     || (account?.TargetKind == TargetKind.Application && (account.TargetId == app.Id || account.TargetId == instance.Id))
                     || identity?.OwnerInstanceId == instance.Id
-                    || instance.Dependencies.Any(d => identity is not null ? d.IdentityId == identity.Id
-                        : account is not null ? d.AccountId == account.Id
-                        : review.ApplicationInstanceIds.Length == 0 && target.HasValue && d.TargetId == target.Value)
+                    || instance.Dependencies.Any(d => identity is not null ? d.AuthKind == DependencyAuthKind.Identity && d.IdentityId == identity.Id
+                        : account is not null ? d.AuthKind == DependencyAuthKind.Account && d.AccountId == account.Id
+                        : target.HasValue && d.TargetKind == targetKind && d.TargetId == target.Value)
                 select new ReviewApplication(app.Id, instance.Id, app.Name,
                     includeEnvironment ? s.Environments.FirstOrDefault(e => e.Id == instance.EnvironmentId)?.Name : null,
                     app.Owner, includeResponsibilities ? (from assignment in s.ResponsibilityAssignments

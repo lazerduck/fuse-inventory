@@ -19,6 +19,13 @@ public sealed record McpPermissionRequirement(IReadOnlyList<string> AnyOf) : IAu
 public sealed class McpAuthorizationPolicies(IEnumerable<AreaPermissions> catalogs) : IConfigureOptions<AuthorizationOptions>
 {
     public const string InventoryRead = "mcp:inventory:read";
+    public const string RelationshipRead = "mcp:relationships:read";
+    internal static readonly IReadOnlyList<string> RelationshipReadKeys = [
+        Fuse.Core.Areas.Application.ApplicationPermissions.ReadKey, SecretProviderPermissions.ReadKey,
+        .. new[] { InventoryEntityType.DataStore, InventoryEntityType.MessageBroker, InventoryEntityType.Account,
+            InventoryEntityType.Identity, InventoryEntityType.Position, InventoryEntityType.Platform,
+            InventoryEntityType.Risk, InventoryEntityType.ExternalResource }.Select(InventoryReadTools.ReadPermission)
+    ];
     public const string IntegrationRead = "mcp:integrations:read";
     internal static readonly IReadOnlyList<string> IntegrationReadKeys = [
         KumaIntegrationPermissions.ReadKey, SecretProviderPermissions.ReadKey, SqlIntegrationPermissions.ReadKey,
@@ -38,6 +45,8 @@ public sealed class McpAuthorizationPolicies(IEnumerable<AreaPermissions> catalo
         options.AddPolicy(InventoryRead, policy => policy.RequireAuthenticatedUser()
             .AddRequirements(new McpPermissionRequirement(Enum.GetValues<InventoryEntityType>()
                 .Select(InventoryReadTools.ReadPermission).Distinct().ToArray())));
+        options.AddPolicy(RelationshipRead, policy => policy.RequireAuthenticatedUser()
+            .AddRequirements(new McpPermissionRequirement(RelationshipReadKeys)));
         options.AddPolicy(IntegrationRead, policy => policy.RequireAuthenticatedUser()
             .AddRequirements(new McpPermissionRequirement(IntegrationReadKeys)));
     }

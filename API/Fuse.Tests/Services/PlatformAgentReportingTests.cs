@@ -1,3 +1,4 @@
+using Fuse.AgentProtocol;
 using Fuse.API.Agents;
 using Fuse.Core.Areas.PlatformAgent;
 using Fuse.Core.Configs;
@@ -356,6 +357,53 @@ public sealed class PlatformAgentReportingTests : IDisposable
     }
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
+
+    [Fact]
+    public async Task DockerReportsAreBoundToAnEnrolledNodeAndNeverTurnFailuresIntoAbsence()
+    {
+        await AddCluster();
+        var item = new DockerWorkload(new string('a', 64), "example", "example:v1", "billing", "worker", Guid.NewGuid());
+        var report = new AgentCheckIn(2, Docker: new("complete", [item]));
+        using (var db = Open())
+        {
+            var invitation = (await db.InviteAsync(Target, false, default)).Value!;
+            Assert.True(await db.PairAsync(invitation.Ticket, Credential, default));
+            Assert.Empty(db.DockerHosts());
+            Assert.Null(await db.ReportAsync(OtherCredential, "name", "1", report, default));
+            Assert.NotNull(await db.ReportAsync(Credential, "name", "1", new(), default));
+            Assert.Equal("disabled", Assert.Single(db.DockerHosts()).Coverage);
+            Assert.NotNull(await db.ReportAsync(Credential, "name", "1", report, default));
+        }
+        using var reopened = Open();
+        Assert.Empty(reopened.DockerHosts(new(_platformId, null)));
+        var observed = Assert.Single(reopened.DockerHosts(Target));
+        Assert.Equal(Target, observed.Target);
+        Assert.True(observed.CanLink);
+        Assert.Equal(item, Assert.Single(observed.Items));
+        Assert.DoesNotContain(item.Name, System.Text.Json.JsonSerializer.Serialize(await reopened.FleetAsync(default)));
+        _clock.Now = _clock.Now.AddMinutes(2);
+        var stale = Assert.Single(reopened.DockerHosts());
+        Assert.False(stale.CanLink);
+        Assert.Equal("stale", stale.Coverage);
+        foreach (var bad in new DockerReport[] { new("unavailable", []), new("complete", [null!]),
+            new("complete", [item, item]), new("complete", [item with { Name = "bad name" }]), new("complete", null!) })
+        {
+            Assert.NotNull(await reopened.ReportAsync(Credential, "name", "1", new(2, Docker: bad), default));
+            var failed = Assert.Single(reopened.DockerHosts());
+            Assert.False(failed.CanLink);
+            Assert.Equal("unavailable", failed.Coverage);
+            Assert.Equal(observed.ObservedAt, failed.ObservedAt);
+            Assert.Equal(item, Assert.Single(failed.Items));
+        }
+        await reopened.ReportAsync(Credential, "name", "1", new(2, Docker: new("complete", [])), default);
+        Assert.Empty(Assert.Single(reopened.DockerHosts()).Items);
+        await reopened.ReportAsync(Credential, "name", "1", report, default);
+        await reopened.ReportAsync(Credential, "name", "1", new(2), default);
+        Assert.Empty(Assert.Single(reopened.DockerHosts()).Items);
+        await reopened.ReportAsync(Credential, "name", "1", report, default);
+        Assert.True(await reopened.RevokeAsync(Target, default));
+        Assert.Empty(reopened.DockerHosts());
+    }
 
     private sealed class Clock : TimeProvider
     {

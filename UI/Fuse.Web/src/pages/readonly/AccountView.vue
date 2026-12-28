@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`account-${id}`"
     :title="pageTitle"
     resource-label="Account"
     :parent-links="breadcrumbParents"

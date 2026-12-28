@@ -53,6 +53,9 @@ public class MessageBrokerService : IMessageBrokerService
             Topics: command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
         );
 
+        if (DependencyRules.ValidateChannels(broker) is {} error)
+            return Result<Models.MessageBroker>.Failure(error);
+
         return await _fuseStore.UpdateInventoryAsync(store =>
         {
             if (!store.Environments.Any(e => e.Id == command.EnvironmentId))
@@ -98,7 +101,28 @@ public class MessageBrokerService : IMessageBrokerService
             if (!string.Equals(command.Kind, "RabbitMQ", StringComparison.OrdinalIgnoreCase) && store.RabbitMqIntegrations.Any(i => i.MessageBrokerId == command.Id))
                 return Result<Models.MessageBroker>.Failure("Remove the RabbitMQ integration before changing broker kind.", ErrorType.Conflict);
 
-            return Result<Models.MessageBroker>.Success(existing with
+            // Older clients omit IDs. Reuse exact names in that case, and never accept
+            // an ID belonging to another broker or a different kind of channel.
+            var queues = new List<BrokerQueue>();
+            foreach (var q in command.Queues ?? [])
+            {
+                var old = existing.Queues?.FirstOrDefault(x => q.Id.HasValue ? x.Id == q.Id : x.Name == q.Name);
+                if (q.Id.HasValue && old is null)
+                    return Result<Models.MessageBroker>.Failure("The queue changed. Reload the broker before editing.", ErrorType.Conflict);
+                if (old?.ImportedFrom is not null && old.Name != q.Name)
+                    return Result<Models.MessageBroker>.Failure("An imported queue must keep its observed name.", ErrorType.Conflict);
+                queues.Add(old is null ? new BrokerQueue(Guid.NewGuid(), q.Name, q.Description)
+                    : old with { Name = q.Name, Description = q.Description });
+            }
+            var topics = new List<BrokerTopic>();
+            foreach (var t in command.Topics ?? [])
+            {
+                var old = existing.Topics?.FirstOrDefault(x => t.Id.HasValue ? x.Id == t.Id : x.Name == t.Name);
+                if (t.Id.HasValue && old is null)
+                    return Result<Models.MessageBroker>.Failure("The topic changed. Reload the broker before editing.", ErrorType.Conflict);
+                topics.Add(new(old?.Id ?? Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? []));
+            }
+            var updated = existing with
             {
                 Name = command.Name,
                 Description = command.Description,
@@ -107,29 +131,42 @@ public class MessageBrokerService : IMessageBrokerService
                 ConnectionUri = command.ConnectionUri,
                 TagIds = tagIds,
                 UpdatedAt = DateTime.UtcNow,
-                Queues = command.Queues?.Select(q => existing.Queues?.FirstOrDefault(old => old.Name == q.Name && old.ImportedFrom is not null) is { } imported
-                    ? imported with { Description = q.Description } : new BrokerQueue(Guid.NewGuid(), q.Name, q.Description)).ToList(),
-                Topics = command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
-            });
+                Queues = command.Queues is null ? null : queues,
+                Topics = command.Topics is null ? null : topics
+            };
+            if (DependencyRules.ValidateChannels(updated) is {} problem)
+                return Result<Models.MessageBroker>.Failure(problem);
+            if (Dependencies(store, updated.Id).Any(d => d.ChannelId.HasValue && DependencyRules.Validate(d, updated) is not null))
+                return Result<Models.MessageBroker>.Failure(
+                    "A queue, topic or subscription is still in use. Update its application dependencies first.", ErrorType.Conflict);
+            return Result<Models.MessageBroker>.Success(updated);
         }, (s, saved) => s with
         {
             MessageBrokers = s.MessageBrokers.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
     }
 
+    private static IEnumerable<ApplicationInstanceDependency> Dependencies(Snapshot s, Guid brokerId) =>
+        s.Applications.SelectMany(a => a.Instances).SelectMany(i => i.Dependencies)
+            .Where(d => d.TargetKind == TargetKind.MessageBroker && d.TargetId == brokerId);
+
     public async Task<Result> DeleteMessageBrokerAsync(DeleteMessageBroker command)
     {
-        var store = await _fuseStore.GetAsync();
-        if (!store.MessageBrokers.Any(m => m.Id == command.Id))
-            return Result.Failure($"Message broker with ID '{command.Id}' not found.", ErrorType.NotFound);
-
-        if (store.ServiceBusIntegrations.Any(i => i.MessageBrokerId == command.Id))
-            return Result.Failure("Remove the Service Bus integration before deleting this broker.", ErrorType.Conflict);
-
-        if (store.RabbitMqIntegrations.Any(i => i.MessageBrokerId == command.Id))
-            return Result.Failure("Remove the RabbitMQ integration before deleting this broker.", ErrorType.Conflict);
-
-        await _fuseStore.UpdateAsync(s => s with { MessageBrokers = s.MessageBrokers.Where(m => m.Id != command.Id).ToList() });
-        return Result.Success();
+        var result = await _fuseStore.UpdateInventoryAsync(store =>
+        {
+            var broker = store.MessageBrokers.FirstOrDefault(m => m.Id == command.Id);
+            if (broker is null)
+                return Result<Models.MessageBroker>.Failure($"Message broker with ID '{command.Id}' not found.", ErrorType.NotFound);
+            if (store.ServiceBusIntegrations.Any(i => i.MessageBrokerId == command.Id))
+                return Result<Models.MessageBroker>.Failure("Remove the Service Bus integration before deleting this broker.", ErrorType.Conflict);
+            if (store.RabbitMqIntegrations.Any(i => i.MessageBrokerId == command.Id))
+                return Result<Models.MessageBroker>.Failure("Remove the RabbitMQ integration before deleting this broker.", ErrorType.Conflict);
+            if (Dependencies(store, command.Id).Any() ||
+                store.Accounts.Any(a => a.TargetKind == TargetKind.MessageBroker && a.TargetId == command.Id) ||
+                store.Identities.SelectMany(i => i.Assignments).Any(a => a.TargetKind == TargetKind.MessageBroker && a.TargetId == command.Id))
+                return Result<Models.MessageBroker>.Failure("Remove dependencies, accounts and identity assignments before deleting this broker.", ErrorType.Conflict);
+            return Result<Models.MessageBroker>.Success(broker);
+        }, (s, broker) => s with { MessageBrokers = s.MessageBrokers.Where(m => m.Id != broker.Id).ToArray() });
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.Error!, result.ErrorType!.Value);
     }
 }

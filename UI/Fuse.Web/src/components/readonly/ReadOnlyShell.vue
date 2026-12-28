@@ -28,6 +28,9 @@
       </div>
     </header>
 
+    <div v-if="relationshipKey" class="shell-relationships">
+      <RelationshipExplorer :start-key="relationshipKey" />
+    </div>
     <div class="shell-columns" :class="columnLayout">
       <!-- Details come first for keyboard users and on narrow screens. -->
       <main class="column-center" aria-label="Resource details">
@@ -46,6 +49,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import RelationshipExplorer from '../relationships/RelationshipExplorer.vue'
 import ReadOnlyContextList from './ReadOnlyContextList.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
 import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
@@ -57,6 +61,7 @@ const props = withDefaults(defineProps<{
   title: string
   description?: string
   resourceLabel?: string
+  relationshipKey?: string
   parentLinks?: { path: string; label: string }[]
   layout?: 'standard' | 'stacked'
 }>(), {
@@ -94,6 +99,9 @@ const graphNodeId = computed(() => {
 .shell-title { margin: 0; font-size: clamp(1.3rem, 2vw, 1.8rem); line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
 .shell-description { margin: 0.5rem 0 0; max-width: 70ch; color: var(--fuse-text-muted); overflow-wrap: anywhere; }
 .header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.shell-relationships { max-width: 1600px; margin: 0 auto; padding: 1rem clamp(1rem, 2vw, 2rem) 0; }
+.stacked-shell .shell-relationships { max-width: 1250px; }
+.shell-relationships + .shell-columns { padding-top: 1rem; }
 .shell-columns { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr) minmax(200px, 270px); grid-template-areas: 'context details related'; align-items: start; gap: 1.25rem; width: 100%; max-width: 1600px; margin: 0 auto; padding: 1.5rem clamp(1rem, 2vw, 2rem); }
 .column-center { grid-area: details; min-width: 0; background: var(--fuse-card-bg); border: 1px solid var(--fuse-panel-border); border-radius: 6px; }
 .center-content { padding: clamp(1rem, 2vw, 1.75rem); overflow-wrap: anywhere; }

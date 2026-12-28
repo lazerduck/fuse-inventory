@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`platform-${id}`"
     :title="pageTitle"
     resource-label="Platform"
     :higher="higherContext"

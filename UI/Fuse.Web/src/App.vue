@@ -263,6 +263,11 @@
               </q-item-section>
             </q-item>
 
+            <q-item clickable v-ripple :to="{ name: 'relationships' }" active-class="nav-active" v-if="canExplore">
+              <q-item-section avatar><q-icon name="account_tree" /></q-item-section>
+              <q-item-section>Relationships</q-item-section>
+            </q-item>
+
             <q-item clickable v-ripple :to="{ name: 'graph' }" active-class="nav-active"
               data-tour-id="nav-tags">
               <q-item-section avatar>
@@ -289,6 +294,10 @@
             </q-item>
           </q-expansion-item>
 
+          <q-item v-if="canSeeDiscovery" clickable v-ripple :to="{ name: 'discovery' }" active-class="nav-active">
+            <q-item-section avatar><q-icon name="radar" /></q-item-section>
+            <q-item-section>Discovery</q-item-section>
+          </q-item>
           <q-item v-if="canSeeIntegrations" clickable v-ripple :to="{ name: 'integrations' }"
             :active="integrationRoutes.has(String(route.name))" active-class="nav-active" data-tour-id="nav-integrations">
             <q-item-section avatar><q-icon name="cloud_sync" /></q-item-section>
@@ -542,6 +551,11 @@ const pageKey = computed(() => {
   if (editorRoutes.has(name) || integrationRoutes.has(name)) return route.path
   return undefined
 })
+const canExplore = computed(() => ['application', 'datastores', 'platforms', 'messagebrokers', 'externalresources',
+  'accounts', 'identities', 'positions', 'risks', 'secretproviders'].some(key => fuseStore.hasPermission(key + ':read')))
+const canSeeDiscovery = computed(() =>
+  (fuseStore.hasPermission('integrationreviews:read') && fuseStore.hasPermission('integrationreviews:import')) ||
+  (fuseStore.hasPermission('platforms:read') && fuseStore.hasPermission('application:read')))
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?

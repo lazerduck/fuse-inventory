@@ -1,5 +1,5 @@
-import { ApplicationInstanceDependency } from '../api/client'
-import type { IApplication, IDataStore, IEnvironmentInfo, IExternalResource, IMessageBroker, IPlatform } from '../api/client'
+import { RelationshipType, ResourceType, type ApplicationInstanceDependency, type IRelationshipMap } from '../api/client'
+import { dependencyKey } from './dependencyIntent'
 
 export type GraphResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker'
 export interface GraphResourceNode {
@@ -25,77 +25,49 @@ export interface GraphDependencyEdge {
   applicationId: string
   instanceId: string
   dependency: ApplicationInstanceDependency
+  channelName?: string
+  channelKey?: string
+  resolvedFromApplication?: boolean
 }
 export interface GraphModel { nodes: GraphResourceNode[]; edges: GraphDependencyEdge[]; warnings: string[] }
 export interface GraphFocus { nodeIds: Set<string>; edgeIds: Set<string> }
 export type GraphDirection = 'dependencies' | 'dependents' | 'both'
 export type GraphDepth = 1 | 2 | 'full'
 export interface GraphTraversalOptions { direction: GraphDirection; depth: GraphDepth }
-export interface InventoryGraphInput {
-  applications: readonly IApplication[]
-  environments: readonly IEnvironmentInfo[]
-  dataStores: readonly IDataStore[]
-  externalResources: readonly IExternalResource[]
-  messageBrokers: readonly IMessageBroker[]
-  platforms: readonly IPlatform[]
-}
 
-/** Build once from inventory records; every emitted edge has two real endpoints. */
-export function buildInventoryGraph(input: InventoryGraphInput): GraphModel {
+// Only the four dependency targets belong on this canvas. The explorer uses the full map.
+const graphKinds: Partial<Record<ResourceType, GraphResourceKind>> = {
+  Instance: 'Application', DataStore: 'DataStore', MessageBroker: 'MessageBroker', External: 'External'
+}
+export function buildInventoryGraph(input?: IRelationshipMap): GraphModel {
+  const resources = new Map((input?.resources ?? []).map(node => [node.key, node]))
+  const hosts = new Map((input?.links ?? []).filter(l => l.type === RelationshipType.HostedOn)
+    .map(l => [l.source, resources.get(l.target)]))
+  const subscriptions = new Map((input?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && resources.has(l.target))
+    .map(l => [dependencyKey(l), l.target]))
   const nodes: GraphResourceNode[] = []
   const edges: GraphDependencyEdge[] = []
-  const warnings: string[] = []
-  const environmentNames = new Map(input.environments.filter(e => e.id).map(e => [e.id!, e.name || e.id!]))
-  const platformNames = new Map(input.platforms.filter(p => p.id).map(p => [p.id!, p.displayName || p.dnsName || p.id!]))
-  const metadata = (environmentId?: string, platformId?: string) => ({
-    environmentId, environmentName: environmentId ? environmentNames.get(environmentId) ?? environmentId : undefined,
-    platformId, platformName: platformId ? platformNames.get(platformId) ?? platformId : undefined
-  })
-  for (const app of input.applications) {
-    if (!app.id) continue
-    for (const instance of app.instances ?? []) {
-      if (!instance.id) continue
-      nodes.push({ id: `appi-${instance.id}`, entityId: instance.id, applicationId: app.id, kind: 'Application', name: app.name || app.id,
-        owner: app.owner, version: instance.version || app.version, description: app.description, ...metadata(instance.environmentId, instance.platformId) })
-    }
+  for (const n of resources.values()) {
+    const kind = n.kind && graphKinds[n.kind]
+    if (!kind || !n.id || !n.key) continue
+    const platform = hosts.get(n.key)
+    nodes.push({ id: n.key, entityId: n.id, applicationId: n.parentId, kind, name: n.name || n.id,
+      owner: n.owner, version: n.version, description: n.description, environmentId: n.environmentId,
+      environmentName: n.environmentName, platformId: platform?.id, platformName: platform?.name })
   }
-  for (const store of input.dataStores) if (store.id) nodes.push({ id: `ds-${store.id}`, entityId: store.id, kind: 'DataStore', name: store.name || store.id, description: store.description, ...metadata(store.environmentId, store.platformId) })
-  for (const broker of input.messageBrokers) if (broker.id) nodes.push({ id: `mb-${broker.id}`, entityId: broker.id, kind: 'MessageBroker', name: broker.name || broker.id, description: broker.description, ...metadata(broker.environmentId) })
-  for (const external of input.externalResources) if (external.id) nodes.push({ id: `ext-${external.id}`, entityId: external.id, kind: 'External', name: external.name || external.id, description: external.description })
-  const nodeIds = new Set(nodes.map(node => node.id))
-  const prefixes: Record<string, string> = { Application: 'appi', DataStore: 'ds', External: 'ext', MessageBroker: 'mb' }
-  for (const app of input.applications) {
-    if (!app.id) continue
-    for (const instance of app.instances ?? []) {
-      if (!instance.id) continue
-      for (const dependency of instance.dependencies ?? []) {
-        const prefix = dependency.targetKind ? prefixes[dependency.targetKind] : undefined
-        if (!dependency.id || !dependency.targetId || !prefix) {
-          warnings.push(`${app.name || app.id}: an incomplete dependency was omitted.`)
-          continue
-        }
-        let target = `${prefix}-${dependency.targetId}`
-        if (dependency.targetKind === 'Application' && !nodeIds.has(target)) {
-          const legacyApp = input.applications.find(candidate => candidate.id === dependency.targetId)
-          if (legacyApp) {
-            const candidates = (legacyApp.instances ?? []).filter(candidate => candidate.id && candidate.environmentId === instance.environmentId)
-            if (candidates.length === 1) target = `appi-${candidates[0]!.id}`
-            else {
-              warnings.push(`${app.name || app.id}: dependency on ${legacyApp.name || legacyApp.id} has ${candidates.length ? 'multiple matching instances' : 'no instance'} in the same environment and was omitted.`)
-              continue
-            }
-          }
-        }
-        if (!nodeIds.has(target)) {
-          warnings.push(`${app.name || app.id}: dependency target ${dependency.targetId} is missing and was omitted.`)
-          continue
-        }
-        edges.push({ id: `edge-${instance.id}-${dependency.id}`, dependencyId: dependency.id, source: `appi-${instance.id}`, target,
-          applicationId: app.id, instanceId: instance.id, dependency: new ApplicationInstanceDependency(dependency) })
-      }
-    }
+  for (const link of input?.links ?? []) {
+    const { source, target, dependencyId, dependency } = link
+    if (link.type !== RelationshipType.DependsOn || !source || !target || !dependencyId || !dependency) continue
+    const from = resources.get(source)
+    const to = resources.get(target)
+    if (!from?.id || !from.parentId || !to?.id) continue
+    const channel = dependency.channelId && resources.get(`channel-${to.id}-${dependency.channelId}`)
+    edges.push({ id: `edge-${from.id}-${dependencyId}`, dependencyId, source, target, applicationId: from.parentId,
+      instanceId: from.id, dependency, resolvedFromApplication: link.resolvedFromApplication,
+      channelKey: subscriptions.get(dependencyKey(link)) ?? (channel ? channel.key : undefined),
+      channelName: channel ? [channel.kind, channel.name, dependency.subscription].filter(Boolean).join(' · ') : undefined })
   }
-  return { nodes, edges, warnings }
+  return { nodes, edges, warnings: input?.warnings ?? [] }
 }
 
 /** Retain adjacent resources outside the filter as labelled boundary nodes. */

@@ -89,6 +89,7 @@ namespace Fuse.API.Controllers
         [RequirePermissionKey(MessageBrokerPermissions.DeleteKey)]
         [ProducesResponseType(204)]
         [ProducesResponseType(404)]
+        [ProducesResponseType(409)]
         public async Task<IActionResult> DeleteMessageBroker([FromRoute] Guid id)
         {
             var result = await _messageBrokerService.DeleteMessageBrokerAsync(new DeleteMessageBroker(id));
@@ -97,6 +98,7 @@ namespace Fuse.API.Controllers
                 return result.ErrorType switch
                 {
                     ErrorType.NotFound => NotFound(new { error = result.Error }),
+                    ErrorType.Conflict => Conflict(new { error = result.Error }),
                     _ => BadRequest(new { error = result.Error })
                 };
             }

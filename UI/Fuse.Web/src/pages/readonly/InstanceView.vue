@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`appi-${id}`"
     :title="pageTitle"
     :description="application?.description"
     :resource-label="environment?.name || 'Instance'"
@@ -226,7 +227,9 @@
           <q-icon name="account_tree" size="20px" />
           Depended on by
         </h3>
-        <div v-if="reverseDependencies.length === 0" class="empty-value">
+        <div v-if="relationships.isLoading.value" role="status">Checking incoming links…</div>
+        <div v-else-if="relationships.error.value" role="status">Incoming links are unavailable.</div>
+        <div v-else-if="reverseDependencies.length === 0" class="empty-value">
           No other instances depend on this instance
         </div>
         <q-list v-else separator class="identity-list">
@@ -254,6 +257,8 @@
 </template>
 
 <script setup lang="ts">
+import { useRelationships } from '../../composables/useRelationships'
+import { channelLabel, interactionLabels } from '../../utils/dependencyIntent'
 import IntegrationFindings from '../../components/integrations/IntegrationFindings.vue'
 import InstanceCredentials from '../../components/applications/InstanceCredentials.vue'
 import InstanceAccess from '../../components/applications/InstanceAccess.vue'
@@ -425,35 +430,18 @@ function getTagColor(color: TagColor | undefined): string {
   return colorMap[color] ?? 'grey'
 }
 
-// Reverse dependencies: instances that depend on this instance
+// Use the same resolved instance IDs as Graph and Blast Radius.
+const relationships = useRelationships()
 const reverseDependencies = computed(() => {
-  if (!applicationsData.value || !id.value) return []
-
-  const results: Array<{
-    appName: string
-    instanceId: string
-    instanceDisplayName: string
-    dependencyId: string
-  }> = []
-
-  for (const app of applicationsData.value) {
-    for (const inst of app.instances ?? []) {
-      if (inst.id === id.value) continue
-      for (const incomingDep of inst.dependencies ?? []) {
-        if (incomingDep.targetKind === TargetKind.Application && incomingDep.targetId === id.value && incomingDep.id) {
-          const envName = environmentLookup.value[inst.environmentId ?? ''] ?? 'Unknown'
-          results.push({
-            appName: app.name ?? 'App',
-            instanceId: inst.id ?? '',
-            instanceDisplayName: `${app.name ?? 'App'} — ${envName}`,
-            dependencyId: incomingDep.id
-          })
-        }
-      }
-    }
-  }
-
-  return results
+  const map = relationships.data.value
+  const nodes = new Map(map?.resources?.map(n => [n.key, n]))
+  return (map?.links ?? []).flatMap(link => {
+    if (link.type !== 'DependsOn' || link.target !== 'appi-' + id.value || link.source === link.target) return []
+    const node = nodes.get(link.source)
+    if (!node?.id) return []
+    return [{ instanceId: node.id, dependencyId: link.dependencyId,
+      instanceDisplayName: [node.name, node.environmentName].filter(Boolean).join(' — ') }]
+  })
 })
 
 // Higher context: App + Environment
@@ -499,7 +487,8 @@ const lowerContext = computed<LowerItem[]>(() => {
       type: 'dependency',
       name: targetName,
       route: `/view/dependency/${dep.id}`,
-      subtitle: `${severityInfo} · ${authInfo}`
+      subtitle: [dep.interaction && dep.interaction !== 'DependsOn' ? interactionLabels[dep.interaction] : null,
+        channelLabel(dep, messageBrokersData.value?.find(b => b.id === dep.targetId)), severityInfo, authInfo].filter(Boolean).join(' · ')
     } as LowerItem
   })
 })

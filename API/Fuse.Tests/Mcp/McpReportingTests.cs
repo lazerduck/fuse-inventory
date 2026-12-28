@@ -14,6 +14,81 @@ namespace Fuse.Tests.Mcp;
 public sealed partial class McpEndpointTests
 {
     [Fact]
+    public async Task RelationshipReportAndRestShareTheSamePermissionFilteredLinks()
+    {
+        using var admin = await CreateAdminMcpClient();
+        var store = fixture.Services.GetRequiredService<IFuseStore>();
+        var before = await store.GetAsync();
+        var role = (await fixture.Services.GetRequiredService<IFuseRoleService>()
+            .CreateRole($"Relationships {Guid.NewGuid():N}", "", [ApplicationPermissions.ReadKey])).Value!;
+        var key = (await fixture.Services.GetRequiredService<IFuseAPIKeyService>().GenerateNewAPIKey(
+            $"Relationships {Guid.NewGuid():N}", before.SecurityContext.Users.First(u => u.IsAdmin).Id, [role.Id])).Value;
+        using var reader = fixture.CreateUnauthenticatedHttpClient();
+        reader.DefaultRequestHeaders.Add("x-api-key", key.RawKey);
+        reader.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        reader.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        try
+        {
+            var hostId = Guid.NewGuid();
+            var env = new EnvironmentInfo(Guid.NewGuid(), $"Environment {hostId}", null, []);
+            var instanceId = Guid.NewGuid();
+            var app = new Application(Guid.NewGuid(), $"Relations {Guid.NewGuid():N}", null, null, null, null,
+                null, null, null, [], [new(instanceId, env.Id, hostId, null, null, null, null,
+                    [], [], default, default)], [], default, default);
+            await store.UpdateAsync(s => s with {
+                Applications = [..s.Applications, app], Environments = [..s.Environments, env],
+                Platforms = [..s.Platforms, new(hostId, "Private platform", null, null, PlatformKind.Server, [], null, [], default, default)],
+                SecurityContext = s.SecurityContext with { Posture = SecurityPosture.FullyRestricted },
+                AppSettings = s.AppSettings with { McpServerEnabled = true }
+            });
+            await AssertReadOnlyTools(reader, "inventory_relationships");
+            var args = new { kind = "Instance", id = instanceId };
+            var full = await ReportPage(admin, "inventory_relationships", args);
+            Assert.Equal(2, full.GetProperty("total").GetInt32());
+            var partial = await ReportPage(reader, "inventory_relationships", args);
+            Assert.Equal(1, partial.GetProperty("total").GetInt32());
+            Assert.DoesNotContain(hostId.ToString(), partial.GetRawText());
+            var rest = await reader.GetFromJsonAsync<JsonElement>("/api/relationships");
+            Assert.DoesNotContain(hostId.ToString(), rest.GetRawText());
+            Assert.Single(rest.GetProperty("links").EnumerateArray(), l => l.GetProperty("source").GetString() == $"appi-{instanceId}");
+            AssertToolDenied(await ReportingCall(reader, "inventory_relationships", new { kind = "Platform", id = hostId }));
+
+            var brokerId = Guid.NewGuid();
+            var topicId = Guid.NewGuid();
+            var consumer = new ApplicationInstanceDependency(Guid.NewGuid(), brokerId, TargetKind.MessageBroker,
+                null, DependencyAuthKind.None, null, null, Interaction: DependencyInteraction.Consumes,
+                ChannelId: topicId, Subscription: "billing", Purpose: "Issue invoices");
+            var updated = app with { Instances = [app.Instances.Single() with { Dependencies = [consumer] }] };
+            await store.UpdateAsync(s => s with {
+                Applications = s.Applications.Select(a => a.Id == app.Id ? updated : a).ToArray(),
+                MessageBrokers = [..s.MessageBrokers, new(brokerId, "Orders", null, "ServiceBus", env.Id, null,
+                    [], default, default, [], [new(topicId, "events", null, ["billing"])])]
+            });
+            var topic = new { kind = "Topic", id = topicId, parentId = brokerId };
+            var topicReport = await ReportPage(admin, "inventory_relationships", topic);
+            var incoming = topicReport.GetProperty("items").EnumerateArray()
+                .Where(item => item.GetProperty("direction").GetString() == "incoming").ToArray();
+            var fromInstance = Assert.Single(incoming, row => row.GetProperty("resource").GetProperty("id").GetGuid() == instanceId);
+            var interaction = fromInstance.GetProperty("relationship").GetProperty("dependency");
+            Assert.Equal("Issue invoices", interaction.GetProperty("purpose").GetString());
+            Assert.Equal("Consumes", interaction.GetProperty("interaction").GetString());
+            var subscription = Assert.Single(incoming, row => row.GetProperty("resource").GetProperty("name").GetString() == "billing");
+            var scoped = await ReportPage(admin, "inventory_relationships", new {
+                kind = "Subscription", id = subscription.GetProperty("resource").GetProperty("id").GetGuid(), parentId = brokerId
+            });
+            Assert.Contains("Issue invoices", scoped.GetRawText());
+            AssertToolDenied(await ReportingCall(reader, "inventory_relationships", topic));
+            Assert.DoesNotContain("billing", (await ReportPage(reader, "inventory_relationships", args)).GetRawText());
+        }
+        finally
+        {
+            await store.UpdateAsync(s => s with { Applications = before.Applications, Platforms = before.Platforms,
+                Environments = before.Environments, MessageBrokers = before.MessageBrokers,
+                AppSettings = before.AppSettings, SecurityContext = before.SecurityContext });
+        }
+    }
+
+    [Fact]
     public async Task InventoryReports_ReturnStructuredPagesAndPreserveLegacyResults()
     {
         using var admin = await CreateAdminMcpClient();
@@ -91,10 +166,13 @@ public sealed partial class McpEndpointTests
             };
             var priorAttempt = new ReviewAttempt(verified, priorEvidence);
             var latest = new ReviewAttempt(checkedAt, new ReviewEvidence(ReviewStatus.Unknown, "Metadata unavailable", []));
-            var pending = sql with { Id = Guid.NewGuid(), Name = "Pending permissions", LastAttempt = null, LastVerified = null, History = [] };
+            var pending = sql with { Id = Guid.NewGuid(), Name = "Pending permissions", ApplicationInstanceIds = [],
+                LastAttempt = null, LastVerified = null, History = [] };
             await store.UpdateAsync(s => s with {
                 IntegrationReviews = [..s.IntegrationReviews.Select(r => r.Id == sql.Id
-                    ? r with { LastAttempt = latest, LastVerified = priorAttempt, History = [latest, priorAttempt] } : r), pending],
+                    ? r with { LastAttempt = latest, LastVerified = priorAttempt, History = [latest, priorAttempt] }
+                    : r.Input.Provider == "servicebus" && r.ApplicationInstanceIds.Contains(instanceId)
+                        ? r with { ApplicationInstanceIds = [] } : r), pending],
                 SqlIntegrations = s.SqlIntegrations.Select(i => i.Id == sql.Input.IntegrationId
                     ? i with { ConnectionString = "Server=moved;Database=Orders;Password=test-only-secret" } : i).ToArray()
             });
@@ -117,6 +195,15 @@ public sealed partial class McpEndpointTests
             var restReviews = await admin.GetFromJsonAsync<JsonElement>($"/api/integrationreviews?applicationId={app.Id}");
             Assert.Equal(3, findings.GetProperty("total").GetInt32());
             Assert.Equal(restReviews.EnumerateArray().Select(v => v.GetProperty("review").GetProperty("id").GetGuid()).Order(), ItemIds(findings).Order());
+            var relationships = await ReportPage(admin, "inventory_relationships", new { kind = "Instance", id = instanceId });
+            var checks = relationships.GetProperty("items").EnumerateArray()
+                .Where(v => v.GetProperty("resource").GetProperty("kind").GetString() == "Review").ToArray();
+            Assert.Equal(ItemIds(findings).Order(), checks.Select(x => x.GetProperty("resource").GetProperty("id").GetGuid()).Order());
+            Assert.All(checks, row => Assert.Equal("incoming", row.GetProperty("direction").GetString()));
+            Assert.Contains(checks, row => row.GetProperty("relationship").GetProperty("detail").GetString() == "Via identity · Orders worker");
+            Assert.Contains(checks, row => row.GetProperty("relationship").GetProperty("detail").GetString() == "Via account · reader");
+            Assert.DoesNotContain("private-reference", relationships.GetRawText());
+            Assert.DoesNotContain("test-only-secret", relationships.GetRawText());
             var rows = findings.GetProperty("items").EnumerateArray().ToArray();
             var unknown = rows.Single(row => row.GetProperty("id").GetGuid() == sql.Id);
             Assert.Equal("Unknown", unknown.GetProperty("status").GetString());

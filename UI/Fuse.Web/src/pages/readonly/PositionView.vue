@@ -1,5 +1,6 @@
 <template>
   <ReadOnlyShell
+    :relationship-key="`position-${id}`"
     :title="pageTitle"
     resource-label="Position"
     :description="position?.description"

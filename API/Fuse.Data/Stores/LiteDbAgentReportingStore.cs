@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Fuse.AgentProtocol;
 using Fuse.Core.Areas.PlatformAgent;
 using Fuse.Core.Helpers;
 using Fuse.Core.Interfaces;
@@ -23,7 +24,8 @@ public sealed class LiteDbAgentReportingStore : IAgentReportingStore, IDisposabl
         Directory.CreateDirectory(directory);
         _inventory = inventory;
         _clock = clock;
-        _db = new LiteDatabase(Path.Combine(directory, "agent-reporting.db")) { UtcDate = true };
+        // Concurrent app hosts must not initialise indexes through a shared, partially built mapper.
+        _db = new LiteDatabase(Path.Combine(directory, "agent-reporting.db"), new BsonMapper()) { UtcDate = true };
         _bindings = _db.GetCollection<Binding>("bindings");
         _bindings.EnsureIndex(b => b.TicketHash);
         _bindings.EnsureIndex(b => b.CredentialHash);
@@ -172,6 +174,7 @@ public sealed class LiteDbAgentReportingStore : IAgentReportingStore, IDisposabl
             binding.Version = version;
             binding.SupportsAssessment = report.ProtocolVersion >= 2;
             var delivery = UpdateAssessment(binding, report, now);
+            SaveDocker(binding, report.Docker, now);
             InTransaction(() =>
             {
                 if (report.Telemetry is { } telemetry && AgentReportValidation.Valid(telemetry))
@@ -179,6 +182,52 @@ public sealed class LiteDbAgentReportingStore : IAgentReportingStore, IDisposabl
                 _bindings.Update(binding);
             });
             return new(delivery);
+        }
+    }
+
+    private static void SaveDocker(Binding binding, DockerReport? report, DateTime now)
+    {
+        if (report is null)
+        {
+            // Disabled collectors and older agents do not retain a cached listing.
+            binding.DockerCoverage = null;
+            binding.DockerCheckedAt = binding.DockerObservedAt = null;
+            binding.DockerItems = null;
+            return;
+        }
+        if (binding.EnrollmentId == Guid.Empty) binding.EnrollmentId = Guid.NewGuid();
+        binding.DockerCheckedAt = now;
+        if (!report.IsValid() || report.Coverage == "unavailable")
+        {
+            // Keep the last successful listing for context but forbid linking from it.
+            binding.DockerCoverage = "unavailable";
+            return;
+        }
+        binding.DockerObservedAt = now;
+        binding.DockerCoverage = report.Coverage;
+        binding.DockerItems = report.Items;
+    }
+
+    // Synchronous so a confirmation can check the latest observation inside the inventory
+    // write callback. Never acquire an inventory lock from inside the reporting lock.
+    public IReadOnlyList<DockerObservation> DockerHosts(AgentTarget? target = null)
+    {
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow().UtcDateTime;
+            IEnumerable<Binding> bindings = target is null ? _bindings.FindAll() :
+                _bindings.FindById(TargetId(target)) is { } found ? [found] : [];
+            var result = new List<DockerObservation>();
+            foreach (var binding in bindings)
+            {
+                if (binding.LastSeenAt is not { } seen) continue;
+                var coverage = binding.DockerCoverage ?? "disabled";
+                if (coverage != "disabled" && (binding.DockerCheckedAt is not { } at ||
+                    at > now || now - at >= TimeSpan.FromMinutes(2))) coverage = "stale";
+                result.Add(new(Target(binding), binding.EnrollmentId, seen, binding.DockerCheckedAt,
+                    binding.DockerObservedAt, coverage, binding.DockerItems ?? []));
+            }
+            return result;
         }
     }
 
@@ -333,6 +382,11 @@ public sealed class LiteDbAgentReportingStore : IAgentReportingStore, IDisposabl
         public DateTime? LastSeenAt { get; set; }
         public string? Hostname { get; set; }
         public string? Version { get; set; }
+        public Guid EnrollmentId { get; set; }
+        public DateTime? DockerCheckedAt { get; set; }
+        public DateTime? DockerObservedAt { get; set; }
+        public string? DockerCoverage { get; set; }
+        public DockerWorkload[]? DockerItems { get; set; }
         public AgentTelemetry? Telemetry { get; set; }
         public DateTime? TelemetryAt { get; set; }
         public AgentAssessment? Assessment { get; set; }

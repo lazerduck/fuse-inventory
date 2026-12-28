@@ -15,6 +15,7 @@ using StoreAccess = Fuse.Core.Areas.DataStore.DataStorePermissions;
 namespace Fuse.API.Controllers;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/IntegrationReviews/imports")]
 public sealed class ReviewImportsController(ReviewImportService imports, IFuseStore store, RequestPermissions access,
     IDataProtectionProvider protection) : ControllerBase
@@ -49,10 +50,34 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
     {
         var s = await store.GetAsync(ct);
         var kind = provider is "rabbitmq" or "servicebus" ? "queue" : provider == "keycloak" ? "client" : "account";
-        if (!CanRead(s, new(provider, integrationId, new(kind, "", "")))) return StatusCode(403);
-        if (!ReviewSources.All(s).Any(x => x.Provider == provider && x.Id == integrationId)) return NotFound();
+        var probe = new ImportSelection(provider, integrationId, new(kind, "", ""));
+        if (!CanRead(s, probe)) return StatusCode(403);
+        var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
+        if (source is null) return NotFound();
         var items = await imports.DiscoverAsync(provider, integrationId, ct);
-        return Ok(items.Where(i => CanRead(s, new(provider, integrationId, i))));
+        var current = await store.GetAsync(ct);
+        if (!CanRead(current, probe)) return StatusCode(403);
+        if (!ReviewSources.All(current).Contains(source)) return Conflict(new { error = "The connection changed. Inspect again." });
+        return Ok(items.Where(i => CanRead(current, probe with { Item = i })).ToArray());
+    }
+
+    [HttpGet("compare"), SwaggerOperation(OperationId = "discoveryCompare"), RequirePermissionKey(IntegrationReviewPermissions.ImportKey)]
+    public async Task<ActionResult<DiscoveryReport>> Compare([FromQuery] string provider, [FromQuery] Guid integrationId, CancellationToken ct)
+    {
+        var s = await store.GetAsync(ct);
+        var kind = provider is "rabbitmq" or "servicebus" ? "queue" : provider == "keycloak" ? "client" : "account";
+        var probe = new ImportSelection(provider, integrationId, new(kind, "", ""));
+        if (!CanRead(s, probe)) return StatusCode(403);
+        var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
+        if (source is null) return NotFound();
+        var result = await imports.CompareAsync(source, CanRead, ct);
+        var current = await store.GetAsync(ct);
+        if (!CanRead(current, probe)) return StatusCode(403);
+        if (result.Value is not {} report) return Failed(result);
+        if (!ReviewSources.All(current).Contains(source)) return Conflict(new { error = "The connection changed. Inspect again." });
+        // A broker scan can include both queues and accounts with different permissions.
+        var visible = report.Candidates.Where(row => CanRead(current, probe with { Item = row.Item, InstanceId = row.OwnerInstanceId }));
+        return Ok(report with { Candidates = visible.ToArray() });
     }
 
     [HttpPost("preview"), SwaggerOperation(OperationId = "reviewImportPreview"), RequirePermissionKey(IntegrationReviewPermissions.ImportKey)]

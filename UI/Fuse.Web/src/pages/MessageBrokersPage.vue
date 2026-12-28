@@ -218,10 +218,11 @@ const isAnyPending = computed(() => createMutation.isPending.value || updateMuta
 function handleSubmit(model: MessageBrokerFormModel) {
   const queues = model.queues
     .filter(q => q.name.trim())
-    .map(q => Object.assign(new BrokerQueueInput(), { name: q.name, description: q.description || undefined }))
+    .map(q => Object.assign(new BrokerQueueInput(), { id: q.id, name: q.name, description: q.description || undefined }))
   const topics = model.topics
     .filter(t => t.name.trim())
     .map(t => Object.assign(new BrokerTopicInput(), {
+      id: t.id,
       name: t.name,
       description: t.description || undefined,
       subscribers: t.subscribersText

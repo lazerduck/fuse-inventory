@@ -41,6 +41,8 @@
               />
             </div>
           </div>
+          <DependencyIntentFields v-model="form.intent" :kind="form.targetKind" :disable="saving"
+            :broker="brokersQuery.data.value?.find(b => b.id === form.targetId)" />
           <q-banner v-if="crossEnvironment" dense class="bg-blue-1 text-primary">
             This dependency crosses environments: {{ environmentName(sourceInstance?.instance.environmentId) }} → {{ environmentName(selectedTarget?.environmentId) }}.
           </q-banner>
@@ -82,6 +84,8 @@
 </template>
 
 <script setup lang="ts">
+import DependencyIntentFields from '../applications/DependencyIntentFields.vue'
+import { dependencyIntent } from '../../utils/dependencyIntent'
 import { computed, reactive, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { QForm } from 'quasar'
@@ -134,6 +138,7 @@ const form = reactive({
   targetKind: props.dependency?.targetKind ?? props.targetKind ?? TargetKind.Application,
   targetId: props.dependency?.targetId ?? props.targetId ?? null as string | null,
   port: (props.dependency?.port ?? null) as number | string | null,
+  intent: dependencyIntent(props.dependency),
   severity: props.dependency?.severity ?? DependencySeverity.Full,
   authKind: props.dependency?.authKind ?? DependencyAuthKind.None,
   accountId: props.dependency?.accountId ?? null as string | null,
@@ -228,11 +233,13 @@ function sourceChanged() {
   if (form.identityId && !identityOptions.value.some(option => option.value === form.identityId)) form.identityId = null
 }
 function targetChanged() {
+  form.intent = { ...form.intent, channelId: undefined, subscription: undefined }
   if (form.accountId && !accountOptions.value.some(option => option.value === form.accountId)) form.accountId = null
   if (form.authKind === DependencyAuthKind.ApiKey && !targetHasApiKey.value) form.authKind = DependencyAuthKind.None
 }
 function changeTargetKind(kind: TargetKind) {
   if (fixedTarget.value || saving.value || form.targetKind === kind) return
+  form.intent = { ...dependencyIntent(), purpose: form.intent.purpose }
   form.targetKind = kind
   form.targetId = null
   form.accountId = null
@@ -274,6 +281,7 @@ async function save() {
     applicationId: source.application.id, instanceId: source.instance.id,
     targetKind: form.targetKind, targetId: form.targetId,
     port: form.port === null || form.port === '' ? undefined : Number(form.port),
+    ...form.intent,
     severity: form.severity, authKind: form.authKind,
     accountId: form.authKind === DependencyAuthKind.Account ? form.accountId! : undefined,
     identityId: form.authKind === DependencyAuthKind.Identity ? form.identityId! : undefined
