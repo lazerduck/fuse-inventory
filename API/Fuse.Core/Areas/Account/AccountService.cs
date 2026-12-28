@@ -147,7 +147,7 @@ public partial class AccountService : IAccountService
                             {
                                 depsModified = true;
                                 // Clear account and reset auth kind to None
-                                return dep with { AccountId = null, AuthKind = DependencyAuthKind.None };
+                                return dep with { AccountId = null, AuthKind = DependencyAuthKind.None, DiscoveryConfirmedAt = null };
                             }
                             return dep;
                         }).ToList();
@@ -199,7 +199,7 @@ public partial class AccountService : IAccountService
                         {
                             depsModified = true;
                             // Clear dangling account references to keep the snapshot valid.
-                            return dep with { AccountId = null, AuthKind = DependencyAuthKind.None };
+                            return dep with { AccountId = null, AuthKind = DependencyAuthKind.None, DiscoveryConfirmedAt = null };
                         }
 
                         return dep;

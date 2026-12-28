@@ -33,6 +33,7 @@ public class ReviewImportTests
     private readonly Mock<IMongoDbIntegrationService> mongo = new();
     private readonly Mock<IKeycloakIntegrationService> kc = new();
     private readonly Mock<IServiceBusIntegrationService> bus = new();
+    private readonly Mock<IClientActivityReader> activity = new();
     private readonly FakeAuditService audit = new();
     private readonly ReviewImportService service;
     private readonly DateTime now = DateTime.UtcNow;
@@ -46,11 +47,63 @@ public class ReviewImportTests
     public ReviewImportTests()
     {
         service = new(store, audit, Mock.Of<ICurrentUser>(), Mock.Of<IPostgreSqlIntegrationService>(), Mock.Of<IRedisIntegrationService>(),
-            mongo.Object, rabbit.Object, kc.Object, bus.Object);
+            mongo.Object, rabbit.Object, kc.Object, bus.Object, activity.Object);
         rabbit.Setup(r => r.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
             Result<RabbitMqDiscoveryResponse>.Success(new(integration, now, vhost, "connected", coverage, "complete", "denied",
                 hasQueue ? [new("orders", "queues", vhost, "classic")] : [], [], ["publisher"], [], [], [])));
     }
+    [Fact]
+    public async Task SuggestedConsumerIsBoundToItsDirectionAndRecheckedAtConfirmation()
+    {
+        await Seed();
+        var signals = new ClientActivity("visible", [new("orders", "worker")]);
+        activity.Setup(x => x.ReadAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewSource>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => signals);
+        var source = ReviewSources.All(store.Current!).Single();
+        async Task<ApplicationLink> Link() => Assert.Single((await service.CompareAsync(source, (_, _) => true,
+            default, includeLinks: true)).Value!.ApplicationLinks!.Matches);
+        var hint = await Link();
+        Assert.Equal(LinkDisposition.Suggested, hint.Disposition);
+        Assert.Equal(instance, hint.InstanceId);
+        var suggested = Queue() with { RequireEvidence = true, Interaction = DependencyInteraction.Consumes };
+        Assert.False((await service.PreviewAsync(suggested with { Interaction = DependencyInteraction.Publishes }, default)).IsSuccess);
+        var preview = (await service.PreviewAsync(suggested, default)).Value!;
+        signals = new("visible", []);
+        Assert.Equal(ErrorType.Conflict, (await service.ApplyAsync(preview, default)).ErrorType);
+        Assert.Empty(store.Current!.Applications[0].Instances[0].Dependencies);
+        Assert.Empty(store.Current.MessageBrokers[0].Queues ?? []);
+        signals = new("visible", [new("orders", "worker")]);
+        Assert.True((await service.ApplyAsync(preview, default)).Value!.Linked);
+        Assert.False((await service.ApplyAsync(preview, default)).Value!.Linked);
+        var saved = Assert.Single(store.Current!.Applications[0].Instances[0].Dependencies);
+        Assert.NotNull(saved.DiscoveryConfirmedAt);
+        Assert.Equal(DependencyInteraction.Consumes, saved.Interaction);
+        Assert.Equal(LinkDisposition.Documented, (await Link()).Disposition);
+    }
+
+    [Fact]
+    public async Task LinkInspectionRequiresApplicationVisibilityBeforeAndAfterTheRead()
+    {
+        await Seed();
+        await Grant();
+        var controller = Controller();
+        async Task Revoke() => await store.UpdateAsync(s => s with {
+            SecurityContext = s.SecurityContext with {
+                Roles = [new(roleId, "tester", "", [..read.Where(k => k != ApplicationPermissions.ReadKey)], now, now)]
+            }
+        });
+        activity.Setup(x => x.ReadAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewSource>(), It.IsAny<CancellationToken>()))
+            .Returns(async () => { await Revoke(); return new ClientActivity("visible", [new("orders", "worker")]); });
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await controller.Compare("rabbitmq", integration, default);
+            var report = Assert.IsType<DiscoveryReport>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            Assert.Null(report.ApplicationLinks);
+            Assert.Equal("queue", Assert.Single(report.Candidates).Item.Kind);
+        }
+        activity.Verify(x => x.ReadAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewSource>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private async Task Seed()
     {
         var broker = new MessageBroker(brokerId, "primary", null, "RabbitMQ", env, null, [], now, now);

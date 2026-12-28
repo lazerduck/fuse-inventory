@@ -544,7 +544,8 @@ public class ApplicationService : IApplicationService
             var instance = app.Instances.FirstOrDefault(i => i.Id == instanceId);
             if (instance is null)
                 return Result<ApplicationInstanceDependency>.Failure($"Instance with ID '{instanceId}' not found.", ErrorType.NotFound);
-            if (!create && !instance.Dependencies.Any(d => d.Id == dep.Id))
+            var previous = create ? null : instance.Dependencies.FirstOrDefault(d => d.Id == dep.Id);
+            if (!create && previous is null)
                 return Result<ApplicationInstanceDependency>.Failure($"Dependency with ID '{dep.Id}' not found.", ErrorType.NotFound);
             if (!TargetExists(store, dep.TargetKind, dep.TargetId))
                 return Result<ApplicationInstanceDependency>.Failure($"Target {dep.TargetKind}/{dep.TargetId} not found.");
@@ -559,7 +560,11 @@ public class ApplicationService : IApplicationService
 
             return Result<ApplicationInstanceDependency>.Success(dep with
             {
-                Purpose = string.IsNullOrWhiteSpace(dep.Purpose) ? null : dep.Purpose.Trim()
+                Purpose = string.IsNullOrWhiteSpace(dep.Purpose) ? null : dep.Purpose.Trim(),
+                // A purpose or impact edit does not change which relationship was checked.
+                DiscoveryConfirmedAt = previous is not null && previous with {
+                    Purpose = dep.Purpose, Severity = dep.Severity, DiscoveryConfirmedAt = null
+                } == dep ? previous.DiscoveryConfirmedAt : null
             });
         }, (s, saved) =>
         {

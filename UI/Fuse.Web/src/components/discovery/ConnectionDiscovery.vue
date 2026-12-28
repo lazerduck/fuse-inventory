@@ -16,7 +16,7 @@
       <div class="toolbar">
         <div class="heading">
           <span class="icon"><q-icon name="radar" size="24px" /></span>
-          <div><h2>Inspect connections</h2><span class="muted">Read-only checks for accounts, queues and clients</span></div>
+          <div><h2>Inspect connections</h2><span class="muted">Compare accounts, queues and clients with inventory</span></div>
         </div>
         <q-select v-model="selected" class="picker" outlined dense label="Connection" :disable="!!progress"
           :options="options" map-options emit-value />
@@ -45,10 +45,13 @@
       </div>
     </section>
 
+    <ApplicationLinks v-if="store.hasPermission('application:read')" :rows="rows" :results="results"
+      :resources="data?.resources" :busy="!!progress" @review="reviewLink" />
     <div v-if="!results.length && !progress && !cancelled" class="panel empty">
       <q-icon name="compare_arrows" size="36px" color="primary" />
       <h2>See what’s already documented</h2>
       <p>Choose a connection or inspect them all. Fuse compares each observed identity with inventory at the same destination.</p>
+      <p v-if="store.hasPermission('application:read')">Named PostgreSQL sessions, active RabbitMQ consumers and Keycloak client IDs can reveal application links.</p>
       <p>Nothing is imported, changed or deleted during inspection.</p>
     </div>
     <div v-else-if="!rows.length && !progress && results.length" class="panel empty" role="status">
@@ -103,8 +106,8 @@
       </div>
     </section>
     <ReviewImportDialog v-if="active" :open="true" :source="active.source" :item="active.candidate.item"
-      :instances="instances" :owner-instance-id="active.candidate.ownerInstanceId" :require-instance="active.match === DiscoveryMatch.Linked"
-      @close="active = undefined" @imported="inspect(active.source)" />
+      :instances="instances" :inference="inference" :owner-instance-id="active.candidate.ownerInstanceId" :require-instance="active.match === DiscoveryMatch.Linked"
+      @close="active = undefined; inference = undefined" @imported="inspect(active.source)" />
   </template>
 </template>
 
@@ -117,6 +120,8 @@ import { useRelationships } from '../../composables/useRelationships'
 import { canImport, filters, instanceOptions, matchDetails, sourceName, type DiscoveryRow } from '../../utils/discovery'
 import { integrationProviders } from '../integrations/integrationProviders'
 import { providerNames } from '../integrations/reviewDisplay'
+import ApplicationLinks from './ApplicationLinks.vue'
+import type { LinkRow } from '../../utils/applicationLinks'
 import ReviewImportDialog from '../integrations/ReviewImportDialog.vue'
 
 const store = useFuseStore()
@@ -127,6 +132,11 @@ const options = computed(() => [{ label: 'All connections (' + sources.value.len
   ...sources.value.map(s => ({ label: sourceName(s), value: s.id! }))])
 const noCoverage = computed(() => results.value.every(r => !r.report || ['unavailable', 'denied'].includes(r.report.coverage ?? '')))
 const active = shallowRef<DiscoveryRow>()
+const inference = shallowRef<LinkRow>()
+function reviewLink(item: LinkRow) {
+  inference.value = item
+  active.value = item.row
+}
 const search = ref('')
 const filterIndex = ref(0)
 const page = ref(1)

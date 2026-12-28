@@ -11,7 +11,7 @@ public interface IRabbitMqInspector {
 }
 /// <summary>Fixed GET metadata endpoints only. Never retrieves messages, definitions or credential hashes.</summary>
 public sealed class RabbitMqInspector(IHttpClientFactory factory) : IRabbitMqInspector {
- private async Task<JsonElement> Get(Uri origin,string user,string? password,string path,CancellationToken ct) {
+ internal async Task<JsonElement> Get(Uri origin,string user,string? password,string path,CancellationToken ct) {
   using var client=factory.CreateClient("rabbitmq-inspector");
   using var request=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"api/"+path));
   request.Headers.Authorization=new AuthenticationHeaderValue("Basic",Convert.ToBase64String(Encoding.UTF8.GetBytes(user+":"+password)));

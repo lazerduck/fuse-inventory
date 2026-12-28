@@ -71,6 +71,25 @@ public class DependencyInteractionTests
     }
 
     [Fact]
+    public async Task DiscoveryConfirmationSurvivesMetadataChangesOnly()
+    {
+        var dep = (await applications.CreateDependencyAsync(Link(DependencyInteraction.Consumes, queue))).Value!;
+        Assert.Null(dep.DiscoveryConfirmedAt);
+        var at = DateTime.UtcNow;
+        var source = store.Current!.Applications.Single();
+        var worker = source.Instances.Single();
+        await store.UpdateAsync(s => s with { Applications = [source with { Instances = [worker with {
+            Dependencies = [dep with { DiscoveryConfirmedAt = at }] }] }] });
+        var edit = new UpdateApplicationDependency(app, instance, dep.Id, broker, TargetKind.MessageBroker,
+            null, DependencyAuthKind.None, null, null, DependencySeverity.Full, DependencyInteraction.Consumes,
+            queue, Purpose: "Handle new orders");
+        Assert.Equal(at, (await applications.UpdateDependencyAsync(edit)).Value!.DiscoveryConfirmedAt);
+        var changed = await applications.UpdateDependencyAsync(edit with { Interaction = DependencyInteraction.Publishes });
+        Assert.Null(changed.Value!.DiscoveryConfirmedAt);
+        Assert.Null((await applications.UpdateDependencyAsync(edit)).Value!.DiscoveryConfirmedAt);
+    }
+
+    [Fact]
     public void SnapshotRejectsAmbiguousChannelAndSubscriptionIdentities()
     {
         var snapshot = store.Current!;
