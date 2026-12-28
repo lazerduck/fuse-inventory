@@ -1,4 +1,5 @@
 import { DependencySeverity, RelationshipType, ResourceType, type IRelationshipMap } from 'api/client'
+import { dependencyKey } from './dependencyIntent'
 
 // Keep existing kind=Application deep links pointing at an instance.
 export type ResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker' | 'Platform' |
@@ -26,12 +27,12 @@ interface Affected {
 export function calculateBlastRadius(origin: string, map: IRelationshipMap) {
   const resources = new Map((map.resources ?? []).map(node => [node.key, node]))
   const links = map.links ?? []
-  const dependencies = new Map(links.filter(l => l.dependencyId && l.dependency).map(l => [l.dependencyId, l.dependency]))
+  const dependencies = new Map(links.filter(l => l.dependencyId && l.dependency).map(l => [dependencyKey(l), l.dependency]))
   const incoming = new Map<string, { source: string; strength: number }[]>()
   for (const link of links) {
     if (!link.source || !link.target || !link.type || !propagating.has(link.type)) continue
     const edges = incoming.get(link.target) ?? []
-    const optional = dependencies.get(link.dependencyId)?.severity === DependencySeverity.Partial
+    const optional = dependencies.get(dependencyKey(link))?.severity === DependencySeverity.Partial
     // A vault outage may only matter on restart or on the next credential fetch.
     const uncertain = link.type === RelationshipType.UsesVault || link.type === RelationshipType.ConfiguredBy
     edges.push({ source: link.source, strength: uncertain ? 1 : optional ? 2 : 3 })

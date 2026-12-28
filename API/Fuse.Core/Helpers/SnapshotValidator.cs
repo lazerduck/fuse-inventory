@@ -197,6 +197,9 @@ public static class SnapshotValidator
                     errs.Add($"ApplicationInstance {inst.Id}: platform {inst.PlatformId} not found");
                 TagsMustExist(inst.TagIds, $"ApplicationInstance {inst.Id}");
 
+                if (inst.Dependencies.Select(d => d.Id).Distinct().Count() != inst.Dependencies.Count)
+                    errs.Add($"ApplicationInstance {inst.Id}: duplicate dependency IDs");
+
                 foreach (var dep in inst.Dependencies)
                 {
                     if (!TargetExists(dep.TargetKind, dep.TargetId))
@@ -250,6 +253,8 @@ public static class SnapshotValidator
         {
             if (!envs.ContainsKey(mb.EnvironmentId))
                 errs.Add($"MessageBroker {mb.Id}: environment {mb.EnvironmentId} not found");
+            if (DependencyRules.ValidateChannels(mb) is {} issue)
+                errs.Add($"MessageBroker {mb.Id}: {issue}");
             TagsMustExist(mb.TagIds, $"MessageBroker {mb.Id}");
         }
 

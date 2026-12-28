@@ -74,6 +74,34 @@ public class ReviewImportTests
     }
     private ImportSelection Queue() => new("rabbitmq", integration, new("queue", "orders", vhost), instance);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiscoveryRechecksAccountAccessAfterWaitingForTheProvider(bool compare)
+    {
+        await Seed();
+        await Grant(AccountPermissions.ReadKey);
+        var controller = Controller();
+        rabbit.Setup(r => r.DiscoverAsync(integration, It.IsAny<CancellationToken>())).Returns(async () =>
+        {
+            await Grant();
+            return Result<RabbitMqDiscoveryResponse>.Success(new(integration, now, vhost, "connected", coverage, "complete", "denied",
+                [new("orders", "queues", vhost, "classic")], [], ["publisher"], [], [], []));
+        });
+        if (compare)
+        {
+            var report = Assert.IsType<DiscoveryReport>(
+                Assert.IsType<OkObjectResult>((await controller.Compare("rabbitmq", integration, default)).Result).Value);
+            Assert.Equal("queue", Assert.Single(report.Candidates).Item.Kind);
+        }
+        else
+        {
+            var rows = Assert.IsAssignableFrom<IEnumerable<ObservedItem>>(
+                Assert.IsType<OkObjectResult>((await controller.Choices("rabbitmq", integration, default)).Result).Value);
+            Assert.Equal("queue", Assert.Single(rows).Kind);
+        }
+    }
+
     [Fact]
     public async Task ComparisonFiltersAccountsAndClassifiesExistingNewAndUnobservedWithoutWriting()
     {

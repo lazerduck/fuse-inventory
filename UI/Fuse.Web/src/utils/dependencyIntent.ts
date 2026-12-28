@@ -1,4 +1,8 @@
-import { DependencyInteraction, TargetKind, type IApplicationInstanceDependency, type IMessageBroker } from 'api/client'
+import { DependencyInteraction, TargetKind, type IApplicationInstanceDependency, type IInventoryRelationship, type IMessageBroker } from 'api/client'
+
+// A dependency is addressed within its source instance. Older snapshots may
+// reuse an ID in another application.
+export const dependencyKey = (link: IInventoryRelationship) => link.source + '/' + link.dependencyId
 
 export const interactionLabels: Record<DependencyInteraction, string> = {
   DependsOn: 'Depends on', Calls: 'Calls', Reads: 'Reads from', Writes: 'Writes to',

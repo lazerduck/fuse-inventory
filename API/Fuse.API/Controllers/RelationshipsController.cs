@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Fuse.API.Controllers;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/relationships")]
 public sealed class RelationshipsController(IFuseStore store, RequestPermissions access) : ControllerBase
 {

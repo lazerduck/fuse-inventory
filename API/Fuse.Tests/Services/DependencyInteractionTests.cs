@@ -71,6 +71,21 @@ public class DependencyInteractionTests
     }
 
     [Fact]
+    public void SnapshotRejectsAmbiguousChannelAndSubscriptionIdentities()
+    {
+        var snapshot = store.Current!;
+        var b = snapshot.MessageBrokers.Single();
+        foreach (var invalid in new[]
+        {
+            b with { Queues = [new(topic, "queue", null)] },
+            b with { Topics = [new(topic, "orders", null, ["billing", "billing"])] },
+            b with { Topics = [new(topic, "orders", null, [" "])] }
+        })
+            Assert.Contains(SnapshotValidator.Validate(snapshot with { MessageBrokers = [invalid] }),
+                error => error.Contains("MessageBroker"));
+    }
+
+    [Fact]
     public async Task MatchingNamesAndExplicitRenamesPreserveIdsAndForeignIdsAreRejected()
     {
         var dependency = await applications.CreateDependencyAsync(Link(DependencyInteraction.Publishes, queue));

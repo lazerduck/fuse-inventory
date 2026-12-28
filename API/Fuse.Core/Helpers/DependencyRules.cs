@@ -4,6 +4,25 @@ namespace Fuse.Core.Helpers;
 
 internal static class DependencyRules
 {
+    public static string? ValidateChannels(MessageBroker broker)
+    {
+        var queues = broker.Queues ?? [];
+        var topics = broker.Topics ?? [];
+        if (queues.Any(q => q is null || q.Id == Guid.Empty) || topics.Any(t => t is null || t.Id == Guid.Empty))
+            return "Each channel needs an ID.";
+        if (topics.Any(t => t.Subscribers is {} names &&
+            (names.Any(string.IsNullOrWhiteSpace) || names.Distinct(StringComparer.Ordinal).Count() != names.Count)))
+            return "Each subscription on a topic needs a unique, non-empty name.";
+        var ids = queues.Select(q => q.Id).Concat(topics.Select(t => t.Id));
+        if (ids.Distinct().Count() != queues.Count + topics.Count)
+            return "The same channel cannot appear more than once.";
+        if (queues.Any(q => string.IsNullOrWhiteSpace(q.Name)) || topics.Any(t => string.IsNullOrWhiteSpace(t.Name)) ||
+            queues.Select(q => q.Name).Distinct().Count() != queues.Count ||
+            topics.Select(t => t.Name).Distinct().Count() != topics.Count)
+            return "Give each queue a unique name and each topic a unique name.";
+        return null;
+    }
+
     public static string? Validate(ApplicationInstanceDependency dependency, MessageBroker? broker)
     {
         var valid = dependency.Interaction switch

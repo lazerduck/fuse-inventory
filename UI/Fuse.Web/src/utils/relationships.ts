@@ -1,6 +1,6 @@
 import { RelationshipType, ResourceType, type InventoryRelationship, type IRelationshipMap, type RelationshipResource } from 'api/client'
 import type { RouteLocationRaw } from 'vue-router'
-import { interactionLabels } from './dependencyIntent'
+import { dependencyKey, interactionLabels } from './dependencyIntent'
 import { impactKind } from './blastRadius'
 import { providerNames } from '../components/integrations/reviewDisplay'
 import { integrationProviders } from '../components/integrations/integrationProviders'
@@ -62,9 +62,9 @@ export interface RelatedRow {
 
 export function relationshipIndex(map?: IRelationshipMap) {
   const nodes = new Map((map?.resources ?? []).map(n => [n.key, n]))
-  const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [l.dependencyId, l.dependency]))
+  const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [dependencyKey(l), l.dependency]))
   const subscriptions = new Set((map?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && nodes.has(l.target))
-    .map(l => l.dependencyId))
+    .map(dependencyKey))
   const related = new Map<string, RelatedRow[]>()
   function append(key: string, row: RelatedRow) {
     const list = related.get(key) ?? []
@@ -77,7 +77,7 @@ export function relationshipIndex(map?: IRelationshipMap) {
     const target = nodes.get(link.target)
     if (!source?.kind || !target?.kind) continue
     const [group, verb] = captions[link.type]
-    const dep = dependencies.get(link.dependencyId)
+    const dep = dependencies.get(dependencyKey(link))
     const via = link.type === RelationshipType.ConsumesVia
     const operational = link.type === RelationshipType.DependsOn || link.type === RelationshipType.UsesChannel || via
     const caption = operational && !via && dep?.interaction ? interactionLabels[dep.interaction] : verb
@@ -89,7 +89,7 @@ export function relationshipIndex(map?: IRelationshipMap) {
     // A scoped dependency appears once on each page. Show the channel on the instance
     // and its broker as context, and retain the direct incoming link on the broker.
     const summarized = (link.type === RelationshipType.DependsOn && channel) ||
-      (link.type === RelationshipType.UsesChannel && subscriptions.has(link.dependencyId))
+      (link.type === RelationshipType.UsesChannel && subscriptions.has(dependencyKey(link)))
     if (!summarized) {
       append(link.source, { link, resource: target, group, caption, description, incoming: false })
     }

@@ -53,7 +53,7 @@ public class MessageBrokerService : IMessageBrokerService
             Topics: command.Topics?.Select(t => new BrokerTopic(Guid.NewGuid(), t.Name, t.Description, t.Subscribers ?? new List<string>())).ToList()
         );
 
-        if (ValidateChannels(broker) is {} error)
+        if (DependencyRules.ValidateChannels(broker) is {} error)
             return Result<Models.MessageBroker>.Failure(error);
 
         return await _fuseStore.UpdateInventoryAsync(store =>
@@ -134,7 +134,7 @@ public class MessageBrokerService : IMessageBrokerService
                 Queues = command.Queues is null ? null : queues,
                 Topics = command.Topics is null ? null : topics
             };
-            if (ValidateChannels(updated) is {} problem)
+            if (DependencyRules.ValidateChannels(updated) is {} problem)
                 return Result<Models.MessageBroker>.Failure(problem);
             if (Dependencies(store, updated.Id).Any(d => d.ChannelId.HasValue && DependencyRules.Validate(d, updated) is not null))
                 return Result<Models.MessageBroker>.Failure(
@@ -144,20 +144,6 @@ public class MessageBrokerService : IMessageBrokerService
         {
             MessageBrokers = s.MessageBrokers.Select(x => x.Id == saved.Id ? saved : x).ToList()
         });
-    }
-
-    private static string? ValidateChannels(Models.MessageBroker broker)
-    {
-        var queues = broker.Queues ?? [];
-        var topics = broker.Topics ?? [];
-        var ids = queues.Select(q => q.Id).Concat(topics.Select(t => t.Id));
-        if (ids.Distinct().Count() != queues.Count + topics.Count)
-            return "The same channel cannot appear more than once.";
-        if (queues.Any(q => string.IsNullOrWhiteSpace(q.Name)) || topics.Any(t => string.IsNullOrWhiteSpace(t.Name)) ||
-            queues.Select(q => q.Name).Distinct().Count() != queues.Count ||
-            topics.Select(t => t.Name).Distinct().Count() != topics.Count)
-            return "Give each queue a unique name and each topic a unique name.";
-        return null;
     }
 
     private static IEnumerable<ApplicationInstanceDependency> Dependencies(Snapshot s, Guid brokerId) =>
