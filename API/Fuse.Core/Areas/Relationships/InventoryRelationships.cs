@@ -345,11 +345,16 @@ public sealed class InventoryRelationships
             if (!ReviewView.CanRead(review.Input, can)) continue;
             readable.Add(ResourceType.Review);
             var key = $"review-{review.Id}";
-            nodes[key] = new(key, ResourceType.Review, review.Id, review.Name, Provider: review.Input.Provider,
-                Status: review.LastAttempt?.Evidence.Status.ToString() ?? "Pending", CheckedAt: review.LastAttempt?.CheckedAt);
             var source = $"integration-{review.Input.Provider}-{review.Input.IntegrationId}";
+            nodes.TryGetValue(source, out var connection);
+            // Keep the time of the last observation, but never present a match for a previous scope as current.
+            var status = review.LastAttempt is null ? "Pending"
+                : connection is null || review.ScopeFingerprint != ReviewSources.Scope(snapshot, review.Input)
+                    ? "Needs review" : review.LastAttempt.Evidence.Status.ToString();
+            nodes[key] = new(key, ResourceType.Review, review.Id, review.Name, Provider: review.Input.Provider,
+                Status: status, CheckedAt: review.LastAttempt?.CheckedAt);
             Link(key, source, RelationshipType.Checks);
-            var via = nodes.TryGetValue(source, out var connection) ? $"Via connection · {connection.Name}" : null;
+            var via = connection is null ? null : $"Via connection · {connection.Name}";
             if (review.Input.AccountId is Guid account && nodes.TryGetValue($"account-{account}", out var login))
             {
                 Link(key, login.Key, RelationshipType.Checks);

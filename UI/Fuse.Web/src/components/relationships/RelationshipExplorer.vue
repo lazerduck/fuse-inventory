@@ -23,7 +23,7 @@
           <span v-if="start.version"><q-icon name="sell" size="15px" /> {{ start.version }}</span>
           <InstanceHealth v-if="start.kind === 'Instance' && start.id" :instance-id="start.id" />
         </div>
-        <div class="overview-grid" v-if="summaries.length">
+        <div v-if="summaries.length" class="overview-grid" :class="{ balanced: summaries.length === 5 || summaries.length === 6 }">
           <button v-for="{ label, group: category, icon, names } in summaries" :key="category + label" type="button"
             class="overview-item" :aria-label="'Show ' + label.toLowerCase() + ' relationships · ' + names.slice(0, 2).join(', ')"
             @click="openGroup(category)">
@@ -68,7 +68,9 @@
               <button v-for="(key, i) in trail" :key="i" @click="returnTo(i)">{{ index.nodes.get(key)?.name }} <q-icon name="chevron_right" /></button>
               <span>{{ focus.name }}</span>
             </nav>
-            <div v-else-if="groups.length <= 1" class="help">Select a record to follow its relationships.</div>
+            <div v-else-if="groups.length <= 1" class="help">
+              {{ rows.length ? 'Select a connected record to keep exploring.' : 'No visible relationships for this record.' }}
+            </div>
             <div class="filters" v-if="groups.length > 1">
               <button v-for="g in ['All', ...groups]" :key="g" :aria-pressed="group === g" @click="group = g">{{ g }}</button>
             </div>
@@ -153,7 +155,7 @@ const focus = computed(() => index.value.nodes.get(focusKey.value))
 const focusCard = ref<HTMLElement>()
 const start = computed(() => index.value.nodes.get(props.startKey))
 const initial = computed(() => index.value.related.get(props.startKey ?? '') ?? [])
-const summaries = computed(() => overviewGroups(initial.value).slice(0, 4).map(bucket => ({
+const summaries = computed(() => overviewGroups(initial.value).map(bucket => ({
   label: bucket.label, group: bucket.group, icon: bucket.icon, names: overviewNames(bucket)
 })))
 const incoming = computed(() => initial.value.filter(r => r.incoming).length)

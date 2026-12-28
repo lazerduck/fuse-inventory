@@ -134,3 +134,49 @@ test('instance documentation puts operating details first and keeps the catalogu
     await adminApi.delete('/api/environment/' + environment.id);
   }
 });
+
+test('a busy instance keeps its account checks visible and explains the connection on a phone', async ({ authenticatedPage: page, adminApi }) => {
+  const suffix = randomUUID().slice(0, 8);
+  const { id: environmentId } = await create(adminApi, 'environment', { name: 'Checks ' + suffix });
+  const host = await create(adminApi, 'platform', { displayName: 'Host ' + suffix, kind: 'ContainerHost', os: 'Linux' });
+  const app = await create(adminApi, 'application', { name: 'Fulfilment ' + suffix });
+  const instance = await create(adminApi, 'application/' + app.id + '/instances', { environmentId, platformId: host.id });
+  const caller = await create(adminApi, 'application', { name: 'Checkout ' + suffix });
+  const client = await create(adminApi, 'application/' + caller.id + '/instances', { environmentId });
+  await create(adminApi, 'application/' + caller.id + '/instances/' + client.id + '/dependencies', {
+    targetKind: 'Application', targetId: instance.id, authKind: 'None', severity: 'Full'
+  });
+  const db = await create(adminApi, 'dataStore', { name: 'Shipping ' + suffix, kind: 'PostgreSql', environmentId });
+  const login = await create(adminApi, 'account', {
+    targetKind: 'DataStore', targetId: db.id, authKind: 'UserPassword', userName: 'ship_reader', secretBinding: { kind: 'None' }, grants: []
+  });
+  await create(adminApi, 'application/' + app.id + '/instances/' + instance.id + '/dependencies', {
+    targetKind: 'DataStore', targetId: db.id, authKind: 'Account', accountId: login.id, severity: 'Full'
+  });
+  // Manual review only. No provider request is needed to establish the relationship.
+  const connection = await create(adminApi, 'PostgreSqlIntegration', {
+    name: 'Shipping connection ' + suffix, dataStoreId: db.id, endpoint: 'postgresql://shipping.invalid:5432/orders', username: 'inspector'
+  });
+  const review = await create(adminApi, 'IntegrationReviews', {
+    name: 'Read shipping details ' + suffix,
+    input: { provider: 'postgresql', integrationId: connection.id, kind: 'table-access', accountId: login.id,
+      fields: { schema: 'app', table: 'orders', privilege: 'SELECT', expected: 'allow' } }
+  });
+  await page.goto('/view/instance/' + instance.id);
+  const explorer = page.getByRole('region', { name: 'Inventory relationships' });
+  const checks = explorer.getByRole('button', { name: /Show checks relationships/ });
+  await expect(checks).toContainText('Pending · ' + review.name);
+  for (const group of ['runs on', 'used by', 'depends on', 'access']) {
+    await expect(explorer.getByRole('button', { name: new RegExp('Show ' + group + ' relationships') })).toBeVisible();
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(checks).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await checks.click();
+  await expect(explorer.getByRole('button', { name: 'Checks', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const linked = explorer.getByRole('button', { name: /Explore Read shipping details/ });
+  await expect(linked).toContainText('Via account · ship_reader');
+  await linked.click();
+  await expect(explorer.getByRole('heading', { name: review.name })).toBeVisible();
+  await expect(explorer.getByRole('link', { name: 'Open record' })).toHaveAttribute('href', '/integration-reviews?review=' + review.id);
+});

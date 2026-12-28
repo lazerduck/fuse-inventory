@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { RelationshipMap } from '../src/api/client'
-import { connectionPath, overviewGroups, relationshipIndex } from '../src/utils/relationships'
+import { connectionPath, overviewGroups, overviewNames, relationshipIndex } from '../src/utils/relationships'
 
 const graph = (hideQueue = false) => relationshipIndex(RelationshipMap.fromJS({
   resources: [
@@ -33,6 +33,22 @@ describe('visible inventory paths', () => {
     expect(reverse.map(s => s.resource.key)).toEqual(['channel-b-q', 'orders', 'checkout'])
     expect(reverse.map(s => s.incoming)).toEqual([false, true, true])
     expect(connectionPath(index, 'mb-b', 'orders').map(s => s.resource.key)).toEqual(['channel-b-q', 'orders'])
+  })
+
+  it('puts changed checks before matches without mutating the visible relationships', () => {
+    const reviews = [
+      { key: 'read', kind: 'Review', name: 'Read orders', status: 'Matched' },
+      { key: 'write', kind: 'Review', name: 'Write orders', status: 'Needs review' },
+      { key: 'delete', kind: 'Review', name: 'Delete orders', status: 'Drift' }
+    ]
+    const index = relationshipIndex(RelationshipMap.fromJS({
+      resources: [{ key: 'worker', kind: 'Instance' }, ...reviews],
+      links: [...reviews, { key: 'hidden' }].map(r => ({ source: r.key, target: 'worker', type: 'Checks' }))
+    }))
+    const bucket = overviewGroups(index.related.get('worker')!)[0]!
+    expect(bucket.label).toBe('Checks')
+    expect(overviewNames(bucket)).toEqual(['Needs review · Write orders', 'Drift · Delete orders', 'Matched · Read orders'])
+    expect(bucket.items.map(i => i.key)).toEqual(['read', 'write', 'delete'])
   })
 
   it('keeps both risk roles visible when one position holds both assignments', () => {

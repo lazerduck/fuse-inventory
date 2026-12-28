@@ -197,11 +197,16 @@ export function overviewGroups(rows: RelatedRow[]): OverviewGroup[] {
 export function overviewNames(group: OverviewGroup) {
   const counts = new Map<string | undefined, number>()
   for (const i of group.items) counts.set(i.name, (counts.get(i.name) ?? 0) + 1)
-  return group.items.map(i => {
+  // Surface changes ahead of healthy checks when a busy record has room for only two names.
+  const items = group.items.every(i => i.kind === ResourceType.Review)
+    ? [...group.items].sort((a, b) => Number(a.status === 'Matched') - Number(b.status === 'Matched'))
+    : group.items
+  return items.map(i => {
     const context = group.label === 'Instances' ? i.environmentName : undefined
     if (context) return context
-    return counts.get(i.name) === 1 ? i.name :
+    const name = counts.get(i.name) === 1 ? i.name :
       [i.name, i.environmentName || i.id?.slice(0, 8)].filter(Boolean).join(' · ')
+    return i.kind === ResourceType.Review && i.status ? [i.status, name].filter(Boolean).join(' · ') : name
   })
 }
 

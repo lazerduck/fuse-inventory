@@ -113,6 +113,36 @@ public class InventoryRelationshipTests
     }
 
     [Fact]
+    public void OnlyShowAMatchForEvidenceBoundToTheCurrentConnectionAndPrincipal()
+    {
+        var source = Guid.NewGuid();
+        var input = new ReviewInput("redis", source, "acl", account, []);
+        var connection = new RedisIntegration(source, "Cache", database, new("redis://cache"), "reader", null, default, default);
+        var data = snapshot with { RedisIntegrations = [connection] };
+        var attempt = new ReviewAttempt(DateTimeOffset.UtcNow, new(ReviewStatus.Matched, "private-evidence", []));
+        var review = new ReviewDefinition(Guid.NewGuid(), Guid.NewGuid(), "Writer permissions", input,
+            0, [], attempt, attempt, [attempt], ReviewSources.Scope(data, input));
+        data = data with { IntegrationReviews = [review] };
+
+        RelationshipResource Result(Snapshot s) =>
+            Assert.Single(InventoryRelationships.Build(s, _ => true).Resources, r => r.Kind == ResourceType.Review);
+        Assert.Equal("Matched", Result(data).Status);
+        Assert.Equal("Pending", Result(data with { IntegrationReviews = [review with { LastAttempt = null }] }).Status);
+        foreach (var changed in new[] {
+            data with { RedisIntegrations = [] },
+            data with { RedisIntegrations = [connection with { Endpoint = new("redis://other") }] },
+            data with { Accounts = [] },
+            data with { IntegrationReviews = [review with { ScopeFingerprint = null }] }
+        })
+        {
+            var row = Result(changed);
+            Assert.Equal("Needs review", row.Status);
+            Assert.Equal(attempt.CheckedAt, row.CheckedAt);
+            Assert.DoesNotContain("private-evidence", JsonSerializer.Serialize(row));
+        }
+    }
+
+    [Fact]
     public void TargetChecksRespectResourceKindAndDoNotExpandAMissingIdentity()
     {
         var source = Guid.NewGuid();
