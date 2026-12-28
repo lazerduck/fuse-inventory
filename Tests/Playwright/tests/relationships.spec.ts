@@ -37,6 +37,8 @@ test('a scoped publish link can be followed from graph to queue to impact', asyn
   const inspector = page.getByRole('complementary', { name: 'Graph inspector' });
   await expect(inspector).toContainText('orders.created');
   await expect(inspector).toContainText('Sends a receipt');
+  await expect(inspector.getByRole('link', { name: /orders.created/ })).toHaveAttribute('href',
+    '/relationships?focus=channel-' + broker.id + '-' + broker.queues[0].id);
   const saved = await (await adminApi.get('/api/application/' + app.id)).json();
   expect(saved.instances[0].dependencies[0]).toMatchObject({
     channelId: broker.queues[0].id, interaction: 'Publishes', severity: 'Partial', purpose: 'Sends a receipt'
@@ -104,8 +106,12 @@ test('a subscription outage only affects its own consumers, while the topic incl
   await expect(page.getByText('1 documented publisher · 2 consumers')).toBeVisible();
   await page.getByRole('link', { name: 'invoices', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'invoices', exact: true })).toBeVisible();
+  const subscriptionUrl = new URL(page.url());
   const preview = page.getByRole('link', { name: 'Preview impact' });
   await preview.click();
+  await expect(page.locator('.selection-context')).toContainText('orders · ' + broker.name);
+  await expect(page.getByRole('link', { name: 'Explore relationships' })).toHaveAttribute('href',
+    '/relationships?focus=' + subscriptionUrl.searchParams.get('focus'));
   await expect(page.locator('.affected-card')).toHaveCount(1);
   await expect(page.locator('.affected-card')).toContainText('Invoice processor ' + suffix);
   await page.goBack();

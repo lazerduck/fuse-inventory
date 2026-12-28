@@ -140,3 +140,38 @@ test('Docker discovery disambiguates instances and prevents a stale report from 
   await page.setViewportSize({ width: 375, height: 812 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
+
+test('account import previews name the service, destination and credential before confirmation', async ({ authenticatedPage: page }) => {
+  const source = { provider: 'postgresql', id: randomUUID(), targetId: randomUUID(), name: 'Orders SQL' };
+  const item = { kind: 'account', name: 'billing_reader', scope: 'cluster', coverage: 'complete' };
+  const instance = randomUUID();
+  let confirmations = 0;
+  await page.route('**/api/IntegrationReviews/catalog', route => route.fulfill({ json: [{ provider: source.provider, sources: [source] }] }));
+  await page.route('**/api/relationships', route => route.fulfill({ json: {
+    resources: [{ key: 'appi-' + instance, kind: 'Instance', name: 'Invoice worker', id: instance, environmentName: 'Live' }],
+    links: [], readableKinds: ['Instance']
+  } }));
+  await page.route('**/api/IntegrationReviews/imports/compare?**', route => route.fulfill({ json: {
+    coverage: 'complete', checkedAt: new Date().toISOString(), candidates: [{ item, match: 'New' }]
+  } }));
+  await page.route('**/api/IntegrationReviews/imports/preview', route => {
+    const selection = route.request().postDataJSON();
+    expect(selection).toMatchObject({ integrationId: source.id, instanceId: instance, item });
+    return route.fulfill({ json: { selection, destination: 'Orders', linkDependency: true, confirmationToken: 'proof' } });
+  });
+  await page.route('**/api/IntegrationReviews/imports/confirm', route => {
+    confirmations++;
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto('/discovery');
+  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Application instance' }).fill('Live Invoice');
+  await page.getByRole('option', { name: /Invoice worker/ }).click();
+  await dialog.getByRole('button', { name: 'Preview import' }).click();
+  await expect(dialog).toContainText('Invoice worker · Live will connect to Orders as billing_reader.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(confirmations).toBe(0);
+});

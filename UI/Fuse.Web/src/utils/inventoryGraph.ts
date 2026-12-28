@@ -1,4 +1,5 @@
 import { RelationshipType, ResourceType, type ApplicationInstanceDependency, type IRelationshipMap } from '../api/client'
+import { dependencyKey } from './dependencyIntent'
 
 export type GraphResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker'
 export interface GraphResourceNode {
@@ -25,6 +26,7 @@ export interface GraphDependencyEdge {
   instanceId: string
   dependency: ApplicationInstanceDependency
   channelName?: string
+  channelKey?: string
   resolvedFromApplication?: boolean
 }
 export interface GraphModel { nodes: GraphResourceNode[]; edges: GraphDependencyEdge[]; warnings: string[] }
@@ -41,6 +43,8 @@ export function buildInventoryGraph(input?: IRelationshipMap): GraphModel {
   const resources = new Map((input?.resources ?? []).map(node => [node.key, node]))
   const hosts = new Map((input?.links ?? []).filter(l => l.type === RelationshipType.HostedOn)
     .map(l => [l.source, resources.get(l.target)]))
+  const subscriptions = new Map((input?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && resources.has(l.target))
+    .map(l => [dependencyKey(l), l.target]))
   const nodes: GraphResourceNode[] = []
   const edges: GraphDependencyEdge[] = []
   for (const n of resources.values()) {
@@ -60,6 +64,7 @@ export function buildInventoryGraph(input?: IRelationshipMap): GraphModel {
     const channel = dependency.channelId && resources.get(`channel-${to.id}-${dependency.channelId}`)
     edges.push({ id: `edge-${from.id}-${dependencyId}`, dependencyId, source, target, applicationId: from.parentId,
       instanceId: from.id, dependency, resolvedFromApplication: link.resolvedFromApplication,
+      channelKey: subscriptions.get(dependencyKey(link)) ?? (channel ? channel.key : undefined),
       channelName: channel ? [channel.kind, channel.name, dependency.subscription].filter(Boolean).join(' · ') : undefined })
   }
   return { nodes, edges, warnings: input?.warnings ?? [] }

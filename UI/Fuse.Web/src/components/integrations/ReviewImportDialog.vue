@@ -11,7 +11,7 @@
       <q-linear-progress v-if="busy" indeterminate />
       <q-card-section class="content">
         <div class="observed" v-if="selected && (item || preview || receipt)">
-          <q-icon :name="selected.kind === 'queue' ? 'inbox' : 'person_outline'" size="24px" color="primary" />
+          <q-icon :name="selected.kind === 'queue' ? 'inbox' : selected.kind === 'client' ? 'badge' : 'person_outline'" size="24px" color="primary" />
           <div><strong>{{ selected.name }}</strong><div class="muted">{{ selected.kind }} · {{ selected.scope }}</div></div>
         </div>
         <p v-if="error" role="alert" class="text-negative">{{ error }}</p>
@@ -36,7 +36,13 @@
           <div class="changes">
             <div><q-icon name="inventory_2" /> {{ preview.existingId ? 'Reuse existing inventory' : 'Create inventory record' }} in <b>{{ preview.destination }}</b>.</div>
             <div v-if="preview.recordOrigin"><q-icon name="link" /> Attach the observed identity to this record.</div>
-            <div v-if="preview.linkDependency"><q-icon name="account_tree" /> {{ chosenInstance }} <b>{{ verb }}</b> {{ preview.selection?.item?.name }}.</div>
+            <div v-if="preview.linkDependency">
+              <q-icon name="account_tree" /> {{ chosenInstance }}
+              <template v-if="preview.selection?.item?.kind === 'account'">
+                will connect to <b>{{ preview.destination }}</b> as <b>{{ preview.selection.item.name }}</b>.
+              </template>
+              <template v-else> <b>{{ verb }}</b> {{ preview.selection?.item?.name }}.</template>
+            </div>
             <div v-else-if="instanceId && selected?.kind !== 'client'"><q-icon name="done" /> The dependency is already documented.</div>
             <div v-else-if="selected?.kind === 'client'"><q-icon name="badge" /> Owner · {{ chosenInstance }}</div>
           </div>

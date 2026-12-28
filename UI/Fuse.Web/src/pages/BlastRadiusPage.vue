@@ -70,6 +70,11 @@
                 </q-item>
               </template>
             </q-select>
+            <div v-if="selectedResource && !unavailable" class="selection-context">
+              <span>{{ selectedResource.caption }}</span>
+              <q-btn dense flat no-caps icon="account_tree" color="primary" label="Explore relationships"
+                :to="{ name: 'relationships', query: { focus: selectedResource.key } }" />
+            </div>
           </div>
         </div>
       </q-card-section>
@@ -413,6 +418,19 @@ const blastRadius = computed(() => {
   flex-direction: column;
   gap: 0.5rem;
 }
+
+.selection-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem;
+  padding-top: .45rem;
+  font-size: .84rem;
+  color: var(--fuse-text-muted);
+  overflow-wrap: anywhere;
+}
+.selection-context .q-btn { font-size: .82rem; }
 
 .kind-btn {
   border-radius: 20px;

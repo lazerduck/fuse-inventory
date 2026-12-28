@@ -22,7 +22,7 @@
         <q-btn flat no-caps align="left" color="primary" class="resource-link" :label="sourceNode?.name ?? edge.source"
           :aria-label="`Inspect source ${sourceNode?.name ?? edge.source}`" @click="emit('select-node', edge.source)" />
         <div v-if="sourceNode?.environmentName" class="text-caption text-grey-7">{{ sourceNode.environmentName }}</div>
-        <div class="direction-label text-caption q-my-sm"><q-icon name="south" color="primary" /> depends on</div>
+        <div class="direction-label text-caption q-my-sm"><q-icon name="south" color="primary" /> {{ interactionLabels[edge.dependency.interaction ?? 'DependsOn'].toLowerCase() }}</div>
         <q-btn flat no-caps align="left" color="primary" class="resource-link" :label="targetNode?.name ?? edge.target"
           :aria-label="`Inspect target ${targetNode?.name ?? edge.target}`" @click="emit('select-node', edge.target)" />
         <div v-if="targetNode" class="text-caption text-grey-7">{{ [kindLabel(targetNode.kind), targetNode.environmentName].filter(Boolean).join(' · ') }}</div>
@@ -31,7 +31,11 @@
       <q-card-section>
         <dl class="detail-list">
           <dt>Interaction</dt><dd>{{ interactionLabels[edge.dependency.interaction ?? 'DependsOn'] }}</dd>
-          <template v-if="edge.channelName"><dt>Channel</dt><dd>{{ edge.channelName }}</dd></template>
+          <template v-if="edge.channelName">
+            <dt>Channel</dt>
+            <dd><router-link v-if="edge.channelKey" :to="{ name: 'relationships', query: { focus: edge.channelKey } }">{{ edge.channelName }}</router-link>
+              <span v-else>{{ edge.channelName }}</span></dd>
+          </template>
           <template v-if="edge.dependency.purpose"><dt>Purpose</dt><dd>{{ edge.dependency.purpose }}</dd></template>
           <template v-if="edge.resolvedFromApplication"><dt>Target match</dt><dd>Only instance in the same environment</dd></template>
           <dt>Port</dt><dd>{{ edge.dependency.port ?? 'Not specified' }}</dd>
