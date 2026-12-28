@@ -34,20 +34,19 @@
         </div>
       </div>
       <div v-if="!startKey || expanded" class="workspace">
-        <div v-if="!startKey" class="picker">
-          <q-select :model-value="focusKey" :options="options" outlined dense use-input hide-selected fill-input
-            map-options emit-value clearable label="Find a resource" aria-label="Find a resource" input-debounce="0"
-            :display-value="focus ? displayName(focus) : ''" @filter="filterOptions" @update:model-value="choose">
-            <template #prepend><q-icon name="search" /></template>
-            <template #option="scope">
-              <q-item v-bind="scope.itemProps">
-                <q-item-section avatar><q-icon :name="scope.opt.icon" /></q-item-section>
-                <q-item-section><q-item-label>{{ scope.opt.label }}</q-item-label><q-item-label caption>{{ scope.opt.type }}</q-item-label></q-item-section>
-              </q-item>
-            </template>
-            <template #no-option><q-item><q-item-section>No matching resources</q-item-section></q-item></template>
-          </q-select>
-          <q-btn flat round icon="refresh" aria-label="Refresh relationships" :loading="query.isFetching.value" @click="query.refetch()" />
+        <div v-if="!startKey" class="picker" :class="{ tracing }">
+          <ResourcePicker :index="index" :selected="focus" label="Find a resource" @pick="choose" />
+          <template v-if="tracing">
+            <q-btn :disable="!destination" flat dense round color="primary" icon="swap_horiz" aria-label="Reverse path"
+              @click="setPath(destination?.key, focusKey)"><q-tooltip>Reverse path</q-tooltip></q-btn>
+            <ResourcePicker :index="index" :selected="destination" :exclude="focusKey" label="Connect to"
+              @pick="key => setPath(focusKey, key ?? '')" />
+            <q-btn flat round icon="close" aria-label="Close path" @click="setPath(focusKey)" />
+          </template>
+          <div v-else class="picker-actions">
+            <q-btn v-if="focus" flat no-caps icon="route" color="primary" label="Trace connection" @click="setPath(focusKey, '')" />
+            <q-btn flat round icon="refresh" aria-label="Refresh relationships" :loading="query.isFetching.value" @click="query.refetch()" />
+          </div>
         </div>
         <div v-if="!focus" class="starting-points">
           <h2>{{ focusKey ? 'Resource unavailable' : 'Start exploring' }}</h2>
@@ -62,6 +61,7 @@
           </div>
           <p v-if="!suggestions.length">No resources are visible yet.</p>
         </div>
+        <ConnectionPath v-else-if="tracing" :index="index" :start="focus" :target-key="targetKey" @open="key => setPath(key)" />
         <template v-else>
           <div class="explorer-toolbar">
             <nav v-if="trail.length" class="trail" aria-label="Exploration path">
@@ -105,6 +105,7 @@
                     <span class="verb">{{ row.caption }}</span>
                     <strong>{{ row.resource.name }}</strong>
                     <span>{{ [styleFor(row.resource)[0], index.context(row.resource)].filter(Boolean).join(' · ') }}</span>
+                    <span v-if="row.resource.owner" class="owner">{{ row.resource.owner }}</span>
                     <span v-if="row.description" class="explanation">{{ row.description }}</span>
                   </span>
                   <q-icon name="chevron_right" class="more" />
@@ -132,7 +133,8 @@ import { useRoute, useRouter } from 'vue-router'
 import type { RelationshipResource } from 'api/client'
 import { useRelationships } from '../../composables/useRelationships'
 import { useFuseStore } from '../../stores/FuseStore'
-import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
+import ConnectionPath from './ConnectionPath.vue'
+import ResourcePicker from './ResourcePicker.vue'
 import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
 import InstanceHealth from './InstanceHealth.vue'
 import { impactRoute, overviewGroups, overviewNames, recordRoute, relationshipIndex, resourceStyle, type RelatedRow } from '../../utils/relationships'
@@ -176,19 +178,18 @@ const sides = computed(() => {
     { name: 'outgoing' as const, title: 'Outgoing', rows: visible.filter(r => !r.incoming) }
   ]
 })
-const filter = ref('')
+const tracing = computed(() => !props.startKey && !!focus.value && typeof route.query.to === 'string')
+const targetKey = computed(() => typeof route.query.to === 'string' ? route.query.to : '')
+const destination = computed(() => index.value.nodes.get(targetKey.value))
+function setPath(start?: string, to?: string) {
+  trail.value = []
+  void router.push({ name: 'relationships', query: { ...route.query, focus: start, to } })
+}
 const styleFor = (node: RelationshipResource) => resourceStyle[node.kind!]
 const displayName = (node: RelationshipResource) => [node.name, index.value.context(node)].filter(Boolean).join(' · ')
 const exploreLabel = (row: RelatedRow) => 'Explore ' + [displayName(row.resource), row.caption, row.description].filter(Boolean).join(' · ')
-const options = computed(() => {
-  const terms = searchTerms(filter.value)
-  return (query.data.value?.resources ?? []).filter(n => n.kind && n.key && matchesSearch(terms, [displayName(n), styleFor(n)[0], n.owner]))
-    .map(n => ({ value: n.key, label: displayName(n), icon: styleFor(n)[1], type: styleFor(n)[0] }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-})
 const suggestions = computed(() => [...index.value.nodes.values()].filter(n => n.kind && n.key)
   .sort((a, b) => (index.value.related.get(b.key!)?.length ?? 0) - (index.value.related.get(a.key!)?.length ?? 0)).slice(0, 6))
-function filterOptions(value: string, update: (f: () => void) => void) { update(() => { filter.value = value }) }
 async function openGroup(category: string) {
   expanded.value = true
   trail.value = []
@@ -199,7 +200,7 @@ async function openGroup(category: string) {
 }
 function navigate(key?: string) {
   if (props.startKey) localKey.value = key
-  else void router.push({ name: 'relationships', query: { ...route.query, focus: key } })
+  else void router.push({ name: 'relationships', query: { ...route.query, focus: key, to: tracing.value && key && key !== targetKey.value ? targetKey.value : undefined } })
 }
 function choose(key?: string | null) {
   trail.value = []

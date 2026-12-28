@@ -197,3 +197,44 @@ export function overviewNames(group: OverviewGroup) {
       [i.name, i.environmentName || i.id?.slice(0, 8)].filter(Boolean).join(' · ')
   })
 }
+
+export type RelationshipIndex = ReturnType<typeof relationshipIndex>
+
+// Build both directions from the same visible, most specific links. A scoped
+// publisher goes through its queue, never straight through the whole broker.
+export function connectionPath(index: RelationshipIndex, start: string, end: string): RelatedRow[] {
+  if (start === end || !index.nodes.has(start) || !index.nodes.has(end)) return []
+  const adjacency = new Map<string, RelatedRow[]>()
+  function add(key: string, row: RelatedRow) {
+    const rows = adjacency.get(key) ?? []
+    rows.push(row)
+    adjacency.set(key, rows)
+  }
+  for (const [key, rows] of index.related) {
+    const node = index.nodes.get(key)
+    if (!node) continue
+    for (const row of rows) {
+      if (row.incoming || !row.resource.key) continue
+      add(key, row)
+      add(row.resource.key, { ...row, resource: node, incoming: true })
+    }
+  }
+
+  const queue = [start]
+  const previous = new Map<string, { from: string; row: RelatedRow }>()
+  for (let i = 0; i < queue.length; i++) {
+    const from = queue[i]!
+    for (const row of adjacency.get(from) ?? []) {
+      const key = row.resource.key!
+      if (key === start || previous.has(key)) continue
+      previous.set(key, { from, row })
+      if (key === end) {
+        const path: RelatedRow[] = []
+        for (let step = previous.get(end); step; step = previous.get(step.from)) path.push(step.row)
+        return path.reverse()
+      }
+      queue.push(key)
+    }
+  }
+  return []
+}

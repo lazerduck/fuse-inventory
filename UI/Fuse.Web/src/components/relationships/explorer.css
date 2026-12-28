@@ -30,6 +30,13 @@
 .picker, .explorer-toolbar { padding: 14px 20px; justify-content: space-between; }
 .picker { border-bottom: 1px solid var(--fuse-panel-border); }
 .picker .q-select { min-width: 0; flex: 1 1 0; max-width: 520px; }
+.picker-actions { display: flex; gap: 6px; align-items: center; }
+@container (max-width: 660px) {
+  .picker .q-select { flex-basis: 100%; max-width: 100%; }
+  .picker-actions { flex: 1; justify-content: space-between; }
+  .picker.tracing { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .tracing .q-btn:first-of-type { transform: rotate(90deg); }
+}
 .explorer-toolbar, .notice, .help, .empty, .starting-points p { color: var(--fuse-text-muted); }
 .help, .trail, .empty, .side header, .notice { font-size: .84rem; }
 .trail { gap: 3px; }
