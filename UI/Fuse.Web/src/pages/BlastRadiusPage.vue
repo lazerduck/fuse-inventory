@@ -313,6 +313,7 @@ const kinds: KindOption[] = [
   { label: 'Message Broker', value: 'MessageBroker', icon: 'swap_horiz' },
   { label: 'Queue', value: 'Queue', icon: 'inbox' },
   { label: 'Topic', value: 'Topic', icon: 'podcasts' },
+  { label: 'Subscription', value: 'Subscription', icon: 'subscriptions' },
   { label: 'Account', value: 'Account', icon: 'person' },
   { label: 'Identity', value: 'Identity', icon: 'badge' },
   { label: 'Secret Provider', value: 'SecretProvider', icon: 'key' }
@@ -362,12 +363,14 @@ const allResourceOptions = computed<ResourceOption[]>(() => {
   const labels = new Map(resources.map(r => [r.key, r.name]))
   const targets = new Map((inventory.data.value?.links ?? []).filter(l => l.type === 'AccountFor')
     .map(l => [l.source, labels.get(l.target)]))
+  const topics = new Map((inventory.data.value?.links ?? []).filter(l => l.type === 'SubscriptionOf')
+    .map(l => [l.source, labels.get(l.target)]))
   const options: ResourceOption[] = []
   for (const r of resources) {
     if (!r.id || !r.key || !r.kind || impactKind(r.kind) !== selectedKind.value) continue
-    const channel = r.kind === 'Queue' || r.kind === 'Topic'
+    const channel = r.kind === 'Queue' || r.kind === 'Topic' || r.kind === 'Subscription'
     const host = channel ? labels.get('mb-' + r.parentId) : targets.get(r.key)
-    const caption = [host, r.environmentName].filter(Boolean).join(' · ')
+    const caption = [topics.get(r.key), host, r.environmentName].filter(Boolean).join(' · ')
     options.push({ label: r.name ?? r.id, caption, value: channel ? r.key : r.id, key: r.key })
   }
   return options.sort((a, b) => a.label.localeCompare(b.label))

@@ -16,7 +16,8 @@ public sealed class RelationshipTools(IFuseStore store, McpToolAuthorization aut
     [Authorize(Policy = McpAuthorizationPolicies.RelationshipRead)]
     [Description("List direct incoming and outgoing relationships for one visible inventory record. " +
         "Use Instance for one deployment, Application for its parent. Follow resource kind and id to explore further. " +
-        "Use parentId for a queue or topic scoped to a broker. Relationships are documented associations, not proof of live traffic.")]
+        "Set parentId to the broker ID for a queue, topic or subscription. For channel links check dependency.interaction " +
+        "to distinguish publishing and consuming. These describe documented associations.")]
     public async Task<ReportPage<RelatedInventoryItem>> Relationships(ResourceType kind, Guid id,
         Guid? parentId = null, int offset = 0, int limit = 50, CancellationToken ct = default)
     {
@@ -28,7 +29,14 @@ public sealed class RelationshipTools(IFuseStore store, McpToolAuthorization aut
         if (matches.Length != 1) throw new McpException("Select a unique visible inventory resource.");
         var key = matches[0].Key;
         var nodes = map.Resources.ToDictionary(r => r.Key);
+        // A focused queue or subscription page can omit the broker link. Carry
+        // its permission-filtered interaction so each result stands on its own.
+        var dependencies = map.Links.Where(l => l.Type == RelationshipType.DependsOn)
+            .ToLookup(l => (l.Source, l.DependencyId), l => l.Dependency);
         var entries = map.Links.Where(l => l.Source == key || l.Target == key)
+            .Select(l => l.Type is RelationshipType.UsesChannel or RelationshipType.ConsumesVia
+                ? l with { Dependency = dependencies[(l.Source, l.DependencyId)].FirstOrDefault() }
+                : l)
             .Select(l => l.Source == key ? new RelatedInventoryItem(l, nodes[l.Target], "outgoing")
                 : new RelatedInventoryItem(l, nodes[l.Source], "incoming"))
             .OrderBy(row => row.Resource.Key, StringComparer.Ordinal).ThenBy(row => row.Relationship.Type)

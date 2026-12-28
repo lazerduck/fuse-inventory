@@ -52,10 +52,38 @@ public sealed partial class McpEndpointTests
             Assert.DoesNotContain(hostId.ToString(), rest.GetRawText());
             Assert.Single(rest.GetProperty("links").EnumerateArray(), l => l.GetProperty("source").GetString() == $"appi-{instanceId}");
             AssertToolDenied(await ReportingCall(reader, "inventory_relationships", new { kind = "Platform", id = hostId }));
+
+            var brokerId = Guid.NewGuid();
+            var topicId = Guid.NewGuid();
+            var consumer = new ApplicationInstanceDependency(Guid.NewGuid(), brokerId, TargetKind.MessageBroker,
+                null, DependencyAuthKind.None, null, null, Interaction: DependencyInteraction.Consumes,
+                ChannelId: topicId, Subscription: "billing", Purpose: "Issue invoices");
+            var updated = app with { Instances = [app.Instances.Single() with { Dependencies = [consumer] }] };
+            await store.UpdateAsync(s => s with {
+                Applications = s.Applications.Select(a => a.Id == app.Id ? updated : a).ToArray(),
+                MessageBrokers = [..s.MessageBrokers, new(brokerId, "Orders", null, "ServiceBus", env.Id, null,
+                    [], default, default, [], [new(topicId, "events", null, ["billing"])])]
+            });
+            var topic = new { kind = "Topic", id = topicId, parentId = brokerId };
+            var topicReport = await ReportPage(admin, "inventory_relationships", topic);
+            var incoming = topicReport.GetProperty("items").EnumerateArray()
+                .Where(item => item.GetProperty("direction").GetString() == "incoming").ToArray();
+            var fromInstance = Assert.Single(incoming, row => row.GetProperty("resource").GetProperty("id").GetGuid() == instanceId);
+            var interaction = fromInstance.GetProperty("relationship").GetProperty("dependency");
+            Assert.Equal("Issue invoices", interaction.GetProperty("purpose").GetString());
+            Assert.Equal("Consumes", interaction.GetProperty("interaction").GetString());
+            var subscription = Assert.Single(incoming, row => row.GetProperty("resource").GetProperty("name").GetString() == "billing");
+            var scoped = await ReportPage(admin, "inventory_relationships", new {
+                kind = "Subscription", id = subscription.GetProperty("resource").GetProperty("id").GetGuid(), parentId = brokerId
+            });
+            Assert.Contains("Issue invoices", scoped.GetRawText());
+            AssertToolDenied(await ReportingCall(reader, "inventory_relationships", topic));
+            Assert.DoesNotContain("billing", (await ReportPage(reader, "inventory_relationships", args)).GetRawText());
         }
         finally
         {
-            await store.UpdateAsync(s => s with { Applications = before.Applications, Platforms = before.Platforms, Environments = before.Environments,
+            await store.UpdateAsync(s => s with { Applications = before.Applications, Platforms = before.Platforms,
+                Environments = before.Environments, MessageBrokers = before.MessageBrokers,
                 AppSettings = before.AppSettings, SecurityContext = before.SecurityContext });
         }
     }

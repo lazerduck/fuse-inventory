@@ -49,7 +49,10 @@
         </h3>
         <div class="channel-list">
           <div v-for="queue in messageBroker.queues" :key="queue.id" class="channel-item">
-            <div class="channel-item-name">{{ queue.name }}</div>
+            <router-link class="channel-item-name" :to="explore(channelKey(queue.id))">
+              {{ queue.name }} <q-icon name="account_tree" size="16px" />
+            </router-link>
+            <div v-if="showUsage" class="channel-usage">{{ usage(queue.id) }}</div>
             <div v-if="queue.description" class="channel-item-desc">{{ queue.description }}</div>
           </div>
         </div>
@@ -63,18 +66,20 @@
         </h3>
         <div class="channel-list">
           <div v-for="topic in messageBroker.topics" :key="topic.id" class="channel-item">
-            <div class="channel-item-name">{{ topic.name }}</div>
+            <router-link class="channel-item-name" :to="explore(channelKey(topic.id))">
+              {{ topic.name }} <q-icon name="account_tree" size="16px" />
+            </router-link>
+            <div v-if="showUsage" class="channel-usage">{{ usage(topic.id) }}</div>
             <div v-if="topic.description" class="channel-item-desc">{{ topic.description }}</div>
             <div v-if="(topic.subscribers ?? []).length > 0" class="channel-subscribers">
-              <span class="subscribers-label">Subscribers:</span>
-              <q-badge
-                v-for="subscriber in topic.subscribers"
-                :key="subscriber"
-                :label="subscriber"
-                color="teal"
-                outline
-                class="subscriber-badge"
-              />
+              <span class="subscribers-label">Subscriptions</span>
+              <template v-for="subscriber in topic.subscribers" :key="subscriber">
+                <router-link v-if="subscription(topic.id, subscriber)" class="subscriber-badge"
+                  :to="explore(subscription(topic.id, subscriber))">
+                  {{ subscriber }} <q-icon name="chevron_right" size="15px" />
+                </router-link>
+                <span v-else>{{ subscriber }}</span>
+              </template>
             </div>
           </div>
         </div>
@@ -99,9 +104,9 @@
       </section>
 
       <!-- Empty state -->
-      <section v-if="!hasAccounts && !hasDependencies" class="detail-section empty-state">
+      <section v-if="showUsage && canSeeAccounts && !lowerContext.length" class="detail-section empty-state">
         <q-icon name="info" size="24px" color="grey-6" />
-        <p class="empty-message">No accounts belong to this broker and nothing depends on it.</p>
+        <p class="empty-message">No accounts or dependencies are documented for this broker.</p>
       </section>
     </div>
   </ReadOnlyShell>
@@ -114,11 +119,11 @@ import { computed } from 'vue'
 import ReadOnlyShell from '../../components/readonly/ReadOnlyShell.vue'
 import type { HigherItem, LowerItem } from '../../types/readonly'
 import { useMessageBrokers } from '../../composables/useMessageBrokers'
-import { useAccounts } from '../../composables/useAccounts'
-import { useApplications } from '../../composables/useApplications'
+import { useRelationships } from '../../composables/useRelationships'
+import { relationshipIndex } from '../../utils/relationships'
 import { useEnvironments } from '../../composables/useEnvironments'
 import { useTags } from '../../composables/useTags'
-import { TargetKind, type TagColor } from 'api/client'
+import { DependencyInteraction, RelationshipType, ResourceType, type TagColor } from 'api/client'
 
 const route = useRoute()
 const router = useRouter()
@@ -126,13 +131,13 @@ const id = computed(() => route.params.id as string)
 
 // Data queries
 const { data: messageBrokersData, isLoading: brokersLoading } = useMessageBrokers()
-const { data: accountsData, isLoading: accountsLoading } = useAccounts()
-const { data: applicationsData, isLoading: appsLoading } = useApplications()
+const relationships = useRelationships()
+const index = computed(() => relationshipIndex(relationships.data.value))
 const { lookup: environmentLookup, isLoading: envsLoading } = useEnvironments()
 const { tagInfoLookup, isLoading: tagsLoading } = useTags()
 
 const isLoading = computed(() =>
-  brokersLoading.value || accountsLoading.value || appsLoading.value || envsLoading.value || tagsLoading.value
+  brokersLoading.value || envsLoading.value || tagsLoading.value
 )
 
 // Find the message broker by ID
@@ -181,71 +186,44 @@ const higherContext = computed<HigherItem[]>(() => {
   return [{ id: messageBroker.value.environmentId, type: 'environment', name: envName }]
 })
 
-// Accounts that belong to this message broker
-const brokerAccounts = computed(() => {
-  if (!accountsData.value || !id.value) return []
-  return accountsData.value.filter(
-    (account) => account.targetKind === TargetKind.MessageBroker && account.targetId === id.value
-  )
-})
-
-// Dependencies that target this message broker
-const brokerDependencies = computed(() => {
-  if (!applicationsData.value || !id.value) return []
-
-  const deps: Array<{
-    depId: string
-    depName: string
-    instanceName: string
-    appName: string
-  }> = []
-
-  for (const app of applicationsData.value) {
-    for (const instance of app.instances ?? []) {
-      for (const dep of instance.dependencies ?? []) {
-        if (dep.targetKind === TargetKind.MessageBroker && dep.targetId === id.value && dep.id) {
-          deps.push({
-            depId: dep.id,
-            depName: `${app.name ?? 'App'} → ${messageBroker.value?.name ?? 'Broker'}`,
-            instanceName: instance.id ?? 'Instance',
-            appName: app.name ?? 'App'
-          })
-        }
-      }
-    }
+const showUsage = computed(() => relationships.isSuccess.value && relationships.data.value?.readableKinds?.includes(ResourceType.Instance))
+const canSeeAccounts = computed(() => relationships.data.value?.readableKinds?.includes(ResourceType.Account))
+const channelKey = (channel?: string) => 'channel-' + id.value + '-' + channel
+const explore = (focus?: string) => ({ name: 'relationships', query: { focus, from: validateDocumentationOrigin(route.query.from) } })
+function subscription(topic: string | undefined, name: string) {
+  return index.value.related.get(channelKey(topic))?.find(r =>
+    r.link.type === RelationshipType.SubscriptionOf && r.resource.name === name)?.resource.key
+}
+const interactions = computed(() => new Map((relationships.data.value?.links ?? [])
+  .filter(l => l.dependency).map(l => [l.dependencyId, l.dependency?.interaction])))
+function usage(channel?: string) {
+  const publishers = new Set<string>()
+  const consumers = new Set<string>()
+  const unspecified = new Set<string>()
+  for (const row of index.value.related.get(channelKey(channel)) ?? []) {
+    if (row.link.type !== RelationshipType.UsesChannel || !row.link.source) continue
+    const mode = interactions.value.get(row.link.dependencyId)
+    const instances = mode === DependencyInteraction.Publishes ? publishers :
+      mode === DependencyInteraction.Consumes ? consumers : unspecified
+    instances.add(row.link.source)
   }
+  return [
+    publishers.size + ' documented ' + (publishers.size === 1 ? 'publisher' : 'publishers'),
+    consumers.size + ' ' + (consumers.size === 1 ? 'consumer' : 'consumers'),
+    unspecified.size ? unspecified.size + ' unspecified' : ''
+  ].filter(Boolean).join(' · ')
+}
 
-  return deps
-})
-
-const hasAccounts = computed(() => brokerAccounts.value.length > 0)
-const hasDependencies = computed(() => brokerDependencies.value.length > 0)
-
-// Lower context: Accounts + Dependencies
 const lowerContext = computed<LowerItem[]>(() => {
   const items: LowerItem[] = []
-
-  for (const account of brokerAccounts.value) {
-    if (!account.id) continue
-    items.push({
-      id: account.id,
-      type: 'account',
-      name: account.userName ?? account.id,
-      route: `/view/account/${account.id}`,
-      subtitle: 'Account'
-    })
+  for (const { link, resource, caption, description } of index.value.related.get('mb-' + id.value) ?? []) {
+    if (link.type === RelationshipType.AccountFor && resource.id)
+      items.push({ id: resource.id, type: 'account', name: resource.name ?? resource.id,
+        route: '/view/account/' + resource.id, subtitle: 'Account' })
+    if (link.type === RelationshipType.DependsOn && link.dependencyId)
+      items.push({ id: link.dependencyId, type: 'dependency', name: [resource.name, resource.environmentName].filter(Boolean).join(' · '),
+        route: '/view/dependency/' + link.dependencyId, subtitle: [caption, description].filter(Boolean).join(' · ') })
   }
-
-  for (const dep of brokerDependencies.value) {
-    items.push({
-      id: dep.depId,
-      type: 'dependency',
-      name: dep.depName,
-      route: `/view/dependency/${dep.depId}`,
-      subtitle: `${dep.appName} → ${dep.instanceName}`
-    })
-  }
-
   return items
 })
 
@@ -365,7 +343,12 @@ function goBack() {
 .channel-item-name {
   font-weight: 600;
   font-size: 0.9rem;
+  color: var(--q-primary);
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
+.channel-item-name:hover, .subscriber-badge:hover { text-decoration: underline; }
+.channel-usage { color: var(--fuse-text-muted); font-size: .82rem; margin-top: .3rem; }
 
 .channel-item-desc {
   color: var(--fuse-text-muted);
@@ -388,6 +371,12 @@ function goBack() {
 }
 
 .subscriber-badge {
-  font-size: 0.75rem;
+  font-size: .8rem;
+  padding: .25rem .45rem;
+  color: var(--q-primary);
+  background: var(--fuse-accent-soft);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
 </style>

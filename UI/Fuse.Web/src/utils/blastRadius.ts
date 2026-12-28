@@ -2,16 +2,16 @@ import { DependencySeverity, RelationshipType, ResourceType, type IRelationshipM
 
 // Keep existing kind=Application deep links pointing at an instance.
 export type ResourceKind = 'Application' | 'DataStore' | 'External' | 'MessageBroker' | 'Platform' |
-  'Account' | 'Identity' | 'Queue' | 'Topic' | 'SecretProvider'
+  'Account' | 'Identity' | 'Queue' | 'Topic' | 'Subscription' | 'SecretProvider'
 export function impactKind(kind: ResourceType): ResourceKind | undefined {
   if (kind === ResourceType.Instance) return 'Application'
   if ([ResourceType.DataStore, ResourceType.External, ResourceType.MessageBroker, ResourceType.Platform,
-    ResourceType.Account, ResourceType.Identity, ResourceType.Queue, ResourceType.Topic, ResourceType.SecretProvider].includes(kind))
+    ResourceType.Account, ResourceType.Identity, ResourceType.Queue, ResourceType.Topic, ResourceType.Subscription, ResourceType.SecretProvider].includes(kind))
     return kind as ResourceKind
 }
 
 const propagating = new Set([RelationshipType.HostedOn, RelationshipType.DependsOn, RelationshipType.UsesChannel,
-  RelationshipType.AuthenticatesAs, RelationshipType.UsesVault, RelationshipType.ConfiguredBy])
+  RelationshipType.ConsumesVia, RelationshipType.AuthenticatesAs, RelationshipType.UsesVault, RelationshipType.ConfiguredBy])
 interface Route { key: string; path: string[]; strength: number }
 interface Affected {
   instanceId: string; appId: string; appName: string; envName: string; reasons: string[]

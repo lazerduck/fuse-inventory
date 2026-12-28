@@ -35886,6 +35886,9 @@ namespace Fuse.Tests.ApiClient
         [Newtonsoft.Json.JsonProperty("nativeId", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
         public string NativeId { get; set; }
 
+        [Newtonsoft.Json.JsonProperty("recordedAt", Required = Newtonsoft.Json.Required.Default, NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public System.DateTimeOffset? RecordedAt { get; set; }
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -37501,6 +37504,12 @@ namespace Fuse.Tests.ApiClient
         [System.Runtime.Serialization.EnumMember(Value = @"ImportedFrom")]
         ImportedFrom = 15,
 
+        [System.Runtime.Serialization.EnumMember(Value = @"SubscriptionOf")]
+        SubscriptionOf = 16,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"ConsumesVia")]
+        ConsumesVia = 17,
+
     }
 
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "14.8.0.0 (NJsonSchema v11.6.2.0 (Newtonsoft.Json v13.0.0.0))")]
@@ -37599,6 +37608,9 @@ namespace Fuse.Tests.ApiClient
 
         [System.Runtime.Serialization.EnumMember(Value = @"Review")]
         Review = 14,
+
+        [System.Runtime.Serialization.EnumMember(Value = @"Subscription")]
+        Subscription = 15,
 
     }
 

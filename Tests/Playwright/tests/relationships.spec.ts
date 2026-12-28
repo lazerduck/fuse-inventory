@@ -64,3 +64,38 @@ test('a scoped publish link can be followed from graph to queue to impact', asyn
   await expect(page.locator('.affected-card')).toContainText(app.name);
   expect(errors).toEqual([]);
 });
+
+test('a subscription outage only affects its own consumers, while the topic includes publishers', async ({ authenticatedPage: page, adminApi }) => {
+  const create = async (path: string, data: object) => {
+    const response = await adminApi.post('/api/' + path, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const suffix = randomUUID().slice(0, 8);
+  const environmentId = (await create('environment', { name: 'Topic ' + suffix })).id;
+  const broker = await create('messageBroker', {
+    name: 'Service Bus ' + suffix, kind: 'AzureServiceBus', environmentId,
+    topics: [{ name: 'orders', subscribers: ['invoices', 'notifications'] }]
+  });
+  for (const [name, subscription] of [['Checkout', undefined], ['Invoice processor', 'invoices'], ['Notifier', 'notifications']]) {
+    const app = await create('application', { name: name + ' ' + suffix });
+    const instance = await create('application/' + app.id + '/instances', { environmentId });
+    await create('application/' + app.id + '/instances/' + instance.id + '/dependencies', {
+      targetKind: 'MessageBroker', targetId: broker.id, channelId: broker.topics[0].id, subscription,
+      interaction: subscription ? 'Consumes' : 'Publishes', authKind: 'None', severity: 'Full'
+    });
+  }
+  await page.goto('/view/message-broker/' + broker.id);
+  await expect(page.getByText('1 documented publisher · 2 consumers')).toBeVisible();
+  await page.getByRole('link', { name: 'invoices', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'invoices', exact: true })).toBeVisible();
+  const preview = page.getByRole('link', { name: 'Preview impact' });
+  await preview.click();
+  await expect(page.locator('.affected-card')).toHaveCount(1);
+  await expect(page.locator('.affected-card')).toContainText('Invoice processor ' + suffix);
+  await page.goBack();
+  await page.getByRole('button', { name: /^Explore orders ·/ }).click();
+  await expect(page.getByRole('heading', { name: 'orders', exact: true })).toBeVisible();
+  await preview.click();
+  await expect(page.locator('.affected-card')).toHaveCount(3);
+});

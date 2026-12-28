@@ -160,7 +160,7 @@ const origin = computed(() => validateDocumentationOrigin(route.query.from))
 const record = computed(() => focus.value && focusKey.value !== props.startKey ? recordRoute(focus.value, origin.value) : undefined)
 const recordLabel = computed(() => {
   const kind = focus.value?.kind
-  if (kind === 'Queue' || kind === 'Topic') return 'Open broker'
+  if (kind === 'Queue' || kind === 'Topic' || kind === 'Subscription') return 'Open broker'
   if (kind === 'Integration' || kind === 'SecretProvider') return 'Open integrations'
   return 'Open record'
 })

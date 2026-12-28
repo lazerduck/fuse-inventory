@@ -193,6 +193,7 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                 current.RecordOrigin && !preview.RecordOrigin || current.LinkDependency && !preview.LinkDependency || preview.ExistingId.HasValue && current.ExistingId != preview.ExistingId) return s;
             var item = selection.Item;
             var now = DateTime.UtcNow;
+            var origin = Origin(s, selection) with { RecordedAt = now };
             var id = current.ExistingId ?? Guid.NewGuid();
             var isClient = item.Kind == "client";
             var target = isClient ? selection.InstanceId!.Value : source.TargetId!.Value;
@@ -201,19 +202,18 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
             {
                 if (item.Kind == "queue")
                     s = s with { MessageBrokers = s.MessageBrokers.Select(b => b.Id == target ? b with {
-                        Queues = [.. b.Queues ?? [], new BrokerQueue(id, item.Name, null) { ImportedFrom = Origin(s, selection) }], UpdatedAt = now } : b).ToArray() };
+                        Queues = [.. b.Queues ?? [], new BrokerQueue(id, item.Name, null) { ImportedFrom = origin }], UpdatedAt = now } : b).ToArray() };
                 else
                 {
                     Dictionary<string, string>? parameters = isClient ? new() { ["keycloakIssuer"] = item.Scope, ["keycloakClientId"] = item.Name }
                         : selection.Provider == "mongodb" ? new() { ["authSource"] = item.Scope } : null;
                     var account = new Models.Account(id, target, kind, isClient ? AuthKind.OAuthClient : AuthKind.UserPassword,
-                        new(SecretBindingKind.None, null, null), isClient ? null : item.Name, parameters, [], [], now, now) { ImportedFrom = Origin(s, selection) };
+                        new(SecretBindingKind.None, null, null), isClient ? null : item.Name, parameters, [], [], now, now) { ImportedFrom = origin };
                     s = s with { Accounts = [.. s.Accounts, account] };
                 }
             }
             if (current.RecordOrigin)
             {
-                var origin = Origin(s, selection);
                 if (item.Kind == "queue")
                     s = s with { MessageBrokers = s.MessageBrokers.Select(b => b.Id != target ? b : b with {
                         Queues = b.Queues!.Select(q => q.Id == id ? q with { ImportedFrom = origin } : q).ToArray(), UpdatedAt = now

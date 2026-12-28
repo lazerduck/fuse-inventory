@@ -1,4 +1,5 @@
 using Fuse.Core.Areas.Application;
+using Fuse.Core.Areas.Relationships;
 using Fuse.Core.Commands;
 using Fuse.Core.Helpers;
 using Fuse.Core.Models;
@@ -51,6 +52,15 @@ public class DependencyInteractionTests
         Assert.Equal("Invoice orders", saved.Purpose);
         Assert.Equal("billing", saved.Subscription);
         Assert.Equal(DependencySeverity.Partial, saved.Severity);
+        var map = InventoryRelationships.Build(store.Current!, _ => true);
+        var subscription = Assert.Single(map.Resources, n => n.Kind == ResourceType.Subscription);
+        Assert.Equal("billing", subscription.Name);
+        Assert.Equal($"channel-{broker}-{topic}", Assert.Single(map.Links, l => l.Source == subscription.Key).Target);
+        var via = Assert.Single(map.Links, l => l.Target == subscription.Key);
+        Assert.Equal(RelationshipType.ConsumesVia, via.Type);
+        Assert.Equal(saved.Id, via.DependencyId);
+        Assert.DoesNotContain(InventoryRelationships.Build(store.Current!, k => k == ApplicationPermissions.ReadKey).Resources,
+            n => n.Kind == ResourceType.Subscription);
         Assert.Empty(SnapshotValidator.Validate(store.Current!));
         var edit = new UpdateMessageBroker(broker, "Orders", null, "RabbitMQ", env, null,
             [new("inbox", null)], [new("events", null, ["shipping"])]);

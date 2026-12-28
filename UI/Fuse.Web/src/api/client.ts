@@ -35914,6 +35914,7 @@ export class InventoryOrigin implements IInventoryOrigin {
   externalName?: string | undefined;
   coverage?: string | undefined;
   nativeId?: string | undefined;
+  recordedAt?: Date | undefined;
 
   constructor(data?: IInventoryOrigin) {
     if (data) {
@@ -35933,6 +35934,9 @@ export class InventoryOrigin implements IInventoryOrigin {
       this.externalName = _data["externalName"];
       this.coverage = _data["coverage"];
       this.nativeId = _data["nativeId"];
+      this.recordedAt = _data["recordedAt"]
+        ? new Date(_data["recordedAt"].toString())
+        : (undefined as any);
     }
   }
 
@@ -35952,6 +35956,9 @@ export class InventoryOrigin implements IInventoryOrigin {
     data["externalName"] = this.externalName;
     data["coverage"] = this.coverage;
     data["nativeId"] = this.nativeId;
+    data["recordedAt"] = this.recordedAt
+      ? this.recordedAt.toISOString()
+      : (undefined as any);
     return data;
   }
 }
@@ -35964,6 +35971,7 @@ export interface IInventoryOrigin {
   externalName?: string | undefined;
   coverage?: string | undefined;
   nativeId?: string | undefined;
+  recordedAt?: Date | undefined;
 }
 
 export class InventoryRelationship implements IInventoryRelationship {
@@ -40030,6 +40038,8 @@ export enum RelationshipType {
   Inspects = "Inspects",
   Checks = "Checks",
   ImportedFrom = "ImportedFrom",
+  SubscriptionOf = "SubscriptionOf",
+  ConsumesVia = "ConsumesVia",
 }
 
 export class ResetPasswordRequest implements IResetPasswordRequest {
@@ -40196,6 +40206,7 @@ export enum ResourceType {
   Risk = "Risk",
   Integration = "Integration",
   Review = "Review",
+  Subscription = "Subscription",
 }
 
 export class ResponsibilityAssignment implements IResponsibilityAssignment {

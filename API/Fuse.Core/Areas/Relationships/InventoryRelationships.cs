@@ -18,13 +18,13 @@ namespace Fuse.Core.Areas.Relationships;
 public enum ResourceType
 {
     Application, Instance, DataStore, External, MessageBroker, Queue, Topic,
-    Platform, Account, Identity, SecretProvider, Position, Risk, Integration, Review
+    Platform, Account, Identity, SecretProvider, Position, Risk, Integration, Review, Subscription
 }
 
 public enum RelationshipType
 {
     InstanceOf, HostedOn, DependsOn, UsesChannel, ChannelOf, AuthenticatesAs, AccountFor,
-    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks, ImportedFrom
+    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks, ImportedFrom, SubscriptionOf, ConsumesVia
 }
 
 // Keys are type-scoped. Existing graph deep links keep their appi-, ds-, mb- and ext- prefixes.
@@ -89,6 +89,14 @@ public sealed class InventoryRelationships
             links.Add(new(source, target, type, detail, dependencyId));
     }
 
+    // Subscribers in the persisted broker model are scoped, case-sensitive names.
+    // Derive a stable, URL-safe identifier without inventing a second persisted list.
+    private static Guid SubscriptionId(Guid broker, Guid topic, string name)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes($"{broker:N}/{topic:N}/{name}");
+        return new Guid(System.Security.Cryptography.SHA256.HashData(bytes).AsSpan(0, 16));
+    }
+
     private void Resources()
     {
         if (Allow(PlatformPermissions.ReadKey, ResourceType.Platform))
@@ -115,7 +123,7 @@ public sealed class InventoryRelationships
                     EnvironmentName: environments.GetValueOrDefault(d.EnvironmentId), Description: d.Description);
                 if (d.PlatformId.HasValue) Link(key, $"platform-{d.PlatformId}", RelationshipType.HostedOn);
             }
-        if (Allow(MessageBrokerPermissions.ReadKey, ResourceType.MessageBroker, ResourceType.Queue, ResourceType.Topic))
+        if (Allow(MessageBrokerPermissions.ReadKey, ResourceType.MessageBroker, ResourceType.Queue, ResourceType.Topic, ResourceType.Subscription))
             foreach (var b in snapshot.MessageBrokers)
             {
                 var key = $"mb-{b.Id}";
@@ -128,7 +136,18 @@ public sealed class InventoryRelationships
                     Link(channel, key, RelationshipType.ChannelOf);
                 }
                 foreach (var queue in b.Queues ?? []) Channel(queue.Id, queue.Name, ResourceType.Queue);
-                foreach (var topic in b.Topics ?? []) Channel(topic.Id, topic.Name, ResourceType.Topic);
+                foreach (var topic in b.Topics ?? [])
+                {
+                    Channel(topic.Id, topic.Name, ResourceType.Topic);
+                    foreach (var name in (topic.Subscribers ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal))
+                    {
+                        var id = SubscriptionId(b.Id, topic.Id, name);
+                        var subscription = $"subscription-{id}";
+                        nodes[subscription] = new(subscription, ResourceType.Subscription, id, name, b.Id,
+                            EnvironmentId(b.EnvironmentId), environments.GetValueOrDefault(b.EnvironmentId));
+                        Link(subscription, $"channel-{b.Id}-{topic.Id}", RelationshipType.SubscriptionOf);
+                    }
+                }
             }
 
         if (!Allow(ApplicationPermissions.ReadKey, ResourceType.Application, ResourceType.Instance)) return;
@@ -203,6 +222,12 @@ public sealed class InventoryRelationships
                 var channel = $"channel-{d.TargetId}-{id}";
                 if (!nodes.ContainsKey(channel)) warnings.Add($"{app.Name}: the linked queue or topic is missing.");
                 Link(source, channel, RelationshipType.UsesChannel, d.Subscription, d.Id);
+                if (d.Subscription is { } name && d.Interaction == DependencyInteraction.Consumes)
+                {
+                    var subscription = $"subscription-{SubscriptionId(d.TargetId, id, name)}";
+                    if (!nodes.ContainsKey(subscription)) warnings.Add($"{app.Name}: the linked subscription is missing.");
+                    Link(source, subscription, RelationshipType.ConsumesVia, dependencyId: d.Id);
+                }
             }
             if (safe.AccountId.HasValue) Link(source, $"account-{safe.AccountId}", RelationshipType.AuthenticatesAs, nodes[target].Name, d.Id);
             if (safe.IdentityId.HasValue) Link(source, $"identity-{safe.IdentityId}", RelationshipType.AuthenticatesAs, nodes[target].Name, d.Id);
@@ -289,7 +314,11 @@ public sealed class InventoryRelationships
         void Origin(string item, InventoryOrigin? origin)
         {
             if (origin is not null)
-                Link(item, $"integration-{origin.Provider}-{origin.IntegrationId}", RelationshipType.ImportedFrom);
+            {
+                var detail = origin.RecordedAt is DateTime at ? $"Recorded {at:yyyy-MM-dd}" : null;
+                if (origin.Coverage == "limited") detail = detail is null ? "Limited visibility" : $"{detail} · Limited visibility";
+                Link(item, $"integration-{origin.Provider}-{origin.IntegrationId}", RelationshipType.ImportedFrom, detail);
+            }
         }
         if (readable.Contains(ResourceType.Account))
             foreach (var account in snapshot.Accounts) Origin($"account-{account.Id}", account.ImportedFrom);

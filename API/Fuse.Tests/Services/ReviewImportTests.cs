@@ -197,6 +197,7 @@ public class ReviewImportTests
         var adopted = Assert.Single((await store.GetAsync()).MessageBrokers.Single().Queues!);
         Assert.Equal("documented manually", adopted.Description);
         Assert.Equal(vhost, adopted.ImportedFrom!.Scope);
+        Assert.NotNull(adopted.ImportedFrom.RecordedAt);
     }
 
     [Fact]

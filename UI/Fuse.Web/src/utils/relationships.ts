@@ -11,7 +11,7 @@ export const resourceStyle: Record<ResourceType, [string, string, string?]> = {
   DataStore: ['Data store', 'storage', 'viewDatastore'],
   External: ['External resource', 'language', 'viewExternal'],
   MessageBroker: ['Message broker', 'hub', 'viewMessageBroker'],
-  Queue: ['Queue', 'inbox'], Topic: ['Topic', 'podcasts'],
+  Queue: ['Queue', 'inbox'], Topic: ['Topic', 'podcasts'], Subscription: ['Subscription', 'subscriptions'],
   Platform: ['Platform', 'dns', 'viewPlatform'],
   Account: ['Account', 'person', 'viewAccount'],
   Identity: ['Identity', 'badge', 'viewIdentity'],
@@ -23,6 +23,7 @@ export const resourceStyle: Record<ResourceType, [string, string, string?]> = {
 
 const captions: Record<RelationshipType, [string, string]> = {
   DependsOn: ['Dependencies', 'Depends on'], UsesChannel: ['Dependencies', 'Uses'],
+  SubscriptionOf: ['Infrastructure', 'Subscription on'], ConsumesVia: ['Dependencies', 'Consumes via'],
   HostedOn: ['Infrastructure', 'Runs on'], ChannelOf: ['Infrastructure', 'Belongs to'],
   InstanceOf: ['Infrastructure', 'Instance of'], ConfiguredBy: ['Infrastructure', 'Configured by'],
   AuthenticatesAs: ['Access', 'Authenticates as'], AccountFor: ['Access', 'Account for'],
@@ -35,7 +36,7 @@ export function recordRoute(node: RelationshipResource, from?: string): RouteLoc
   if (!node.kind || !node.id) return
   const name = resourceStyle[node.kind][2]
   if (name) return { name, params: { id: node.id }, query: from ? { from } : {} }
-  if (node.kind === ResourceType.Queue || node.kind === ResourceType.Topic)
+  if (node.kind === ResourceType.Queue || node.kind === ResourceType.Topic || node.kind === ResourceType.Subscription)
     return { name: 'viewMessageBroker', params: { id: node.parentId }, query: from ? { from } : {} }
   if (node.kind === ResourceType.Review) return { name: 'integrationReviews', query: { review: node.id } }
   if (node.kind === ResourceType.SecretProvider) return { name: 'secretProviders' }
@@ -47,7 +48,7 @@ export function recordRoute(node: RelationshipResource, from?: string): RouteLoc
 
 export function impactRoute(node: RelationshipResource) {
   const kind = node.kind && impactKind(node.kind)
-  if (kind) return { name: 'blastRadius', query: { kind, id: kind === 'Queue' || kind === 'Topic' ? node.key : node.id } }
+  if (kind) return { name: 'blastRadius', query: { kind, id: kind === 'Queue' || kind === 'Topic' || kind === 'Subscription' ? node.key : node.id } }
 }
 
 export interface RelatedRow {
@@ -62,6 +63,8 @@ export interface RelatedRow {
 export function relationshipIndex(map?: IRelationshipMap) {
   const nodes = new Map((map?.resources ?? []).map(n => [n.key, n]))
   const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [l.dependencyId, l.dependency]))
+  const subscriptions = new Set((map?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && nodes.has(l.target))
+    .map(l => l.dependencyId))
   const related = new Map<string, RelatedRow[]>()
   function append(key: string, row: RelatedRow) {
     const list = related.get(key) ?? []
@@ -75,15 +78,19 @@ export function relationshipIndex(map?: IRelationshipMap) {
     if (!source?.kind || !target?.kind) continue
     const [group, verb] = captions[link.type]
     const dep = dependencies.get(link.dependencyId)
-    const operational = link.type === RelationshipType.DependsOn || link.type === RelationshipType.UsesChannel
-    const caption = operational && dep?.interaction ? interactionLabels[dep.interaction] : verb
-    const context = operational ? [dep?.subscription, dep?.purpose, dep?.severity === 'Partial' ? 'Partial impact' : undefined,
+    const via = link.type === RelationshipType.ConsumesVia
+    const operational = link.type === RelationshipType.DependsOn || link.type === RelationshipType.UsesChannel || via
+    const caption = operational && !via && dep?.interaction ? interactionLabels[dep.interaction] : verb
+    const credential = dep?.accountId ? nodes.get('account-' + dep.accountId) : dep?.identityId ? nodes.get('identity-' + dep.identityId) : undefined
+    const context = operational ? [via ? undefined : dep?.subscription, dep?.purpose, credential ? 'As ' + credential.name : undefined, dep?.severity === 'Partial' ? 'Partial impact' : undefined,
       link.resolvedFromApplication ? 'Matched by environment' : undefined] : [link.detail]
     const channel = dep?.channelId && nodes.get(`channel-${dep.targetId}-${dep.channelId}`)
-    const description = link.type === RelationshipType.AuthenticatesAs ? '' : context.filter(Boolean).join(' · ')
+    const description = link.type === RelationshipType.AuthenticatesAs && link.detail ? 'For ' + link.detail : context.filter(Boolean).join(' · ')
     // A scoped dependency appears once on each page. Show the channel on the instance
     // and its broker as context, and retain the direct incoming link on the broker.
-    if (link.type !== RelationshipType.DependsOn || !channel) {
+    const summarized = (link.type === RelationshipType.DependsOn && channel) ||
+      (link.type === RelationshipType.UsesChannel && subscriptions.has(link.dependencyId))
+    if (!summarized) {
       append(link.source, { link, resource: target, group, caption, description, incoming: false })
     }
     if (source !== target) {
@@ -92,9 +99,11 @@ export function relationshipIndex(map?: IRelationshipMap) {
     }
   }
   function context(node: RelationshipResource) {
-    const broker = node.kind === 'Queue' || node.kind === 'Topic' ? nodes.get('mb-' + node.parentId)?.name : undefined
+    const topic = node.kind === 'Subscription' && node.key
+      ? related.get(node.key)?.find(r => r.link.type === RelationshipType.SubscriptionOf)?.resource.name : undefined
+    const broker = node.kind === 'Queue' || node.kind === 'Topic' || node.kind === 'Subscription' ? nodes.get('mb-' + node.parentId)?.name : undefined
     const accountTarget = node.kind === 'Account' && node.key ? related.get(node.key)?.find(r => r.link.type === RelationshipType.AccountFor)?.resource.name : undefined
-    return [broker, accountTarget, node.environmentName, providerNames[node.provider ?? ''] ?? node.provider, node.status].filter(Boolean).join(' · ')
+    return [topic, broker, accountTarget, node.environmentName, providerNames[node.provider ?? ''] ?? node.provider, node.status].filter(Boolean).join(' · ')
   }
   return { nodes, related, context }
 }
@@ -122,12 +131,16 @@ export function overviewGroups(rows: RelatedRow[]): OverviewGroup[] {
         break
       case RelationshipType.DependsOn:
       case RelationshipType.UsesChannel:
+      case RelationshipType.ConsumesVia:
         label = incoming ? 'Used by' : 'Depends on'
         icon = incoming ? 'south_east' : 'north_east'
         break
       case RelationshipType.HostedOn:
         label = incoming ? 'Hosts' : 'Runs on'
         icon = 'dns'
+        break
+      case RelationshipType.SubscriptionOf:
+        label = incoming ? 'Subscriptions' : 'Topic'
         break
       case RelationshipType.ChannelOf:
         label = incoming ? 'Queues and topics' : 'Broker'
