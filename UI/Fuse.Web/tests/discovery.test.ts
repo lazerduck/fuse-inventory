@@ -60,7 +60,7 @@ describe('discovery and relationship navigation', () => {
         { source: 'hidden', target: 'mb-b', type: 'DependsOn' }
       ]
     })
-    expect(instanceOptions(map.resources)).toEqual([{ value: '1', label: 'Checkout · Production · 1' }])
+    expect(instanceOptions(map.resources)).toEqual([{ value: '1', label: 'Checkout · Production' }])
     const index = relationshipIndex(map)
     expect(index.related.get('appi-1')).toHaveLength(1)
     expect(index.related.get('appi-1')![0]).toMatchObject({ caption: 'Publishes to', incoming: false, description: 'Send confirmation · Partial impact' })

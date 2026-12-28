@@ -553,7 +553,9 @@ const pageKey = computed(() => {
 })
 const canExplore = computed(() => ['application', 'datastores', 'platforms', 'messagebrokers', 'externalresources',
   'accounts', 'identities', 'positions', 'risks', 'secretproviders'].some(key => fuseStore.hasPermission(key + ':read')))
-const canSeeDiscovery = computed(() => fuseStore.hasPermission('integrationreviews:read') && fuseStore.hasPermission('integrationreviews:import'))
+const canSeeDiscovery = computed(() =>
+  (fuseStore.hasPermission('integrationreviews:read') && fuseStore.hasPermission('integrationreviews:import')) ||
+  (fuseStore.hasPermission('platforms:read') && fuseStore.hasPermission('application:read')))
 const canSeeIntegrations = computed(() => fuseStore.hasPermission('integrationreviews:read') ||
   integrationProviders.some(p => fuseStore.hasPermission(p.permission + ':read')))
 const focusedProvider = computed(() => route.query?.connection ?

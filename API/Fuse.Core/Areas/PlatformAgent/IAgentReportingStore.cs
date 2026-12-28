@@ -1,3 +1,4 @@
+using Fuse.AgentProtocol;
 using Fuse.Core.Helpers;
 using Fuse.Core.Models;
 
@@ -27,8 +28,17 @@ public sealed record AgentFleetDevice(Guid PlatformId, string PlatformName, Plat
 
 public sealed record AgentInvitation(string Ticket, DateTime ExpiresAt);
 
+// Private reporting state. The API projects visible hosts and resolves hints before returning data.
+// EnrollmentId distinguishes a replacement agent, even when a container ID is reused.
+public sealed record DockerObservation(AgentTarget Target, Guid EnrollmentId, DateTime LastSeenAt, DateTime? CheckedAt,
+    DateTime? ObservedAt, string Coverage, DockerWorkload[] Items)
+{
+    public bool CanLink => Coverage is "complete" or "limited";
+}
+
 public interface IAgentReportingStore
 {
+    IReadOnlyList<DockerObservation> DockerHosts(AgentTarget? target = null);
     Task<IReadOnlyList<AgentFleetDevice>> FleetAsync(CancellationToken ct);
     Task<AgentReportingStatus?> StatusAsync(AgentTarget target, CancellationToken ct);
     Task<Result<AgentInvitation>> InviteAsync(AgentTarget target, bool replace, CancellationToken ct);

@@ -142,7 +142,12 @@ public sealed class InventoryRelationships
                 nodes[instance] = new(instance, ResourceType.Instance, i.Id, app.Name, app.Id, EnvironmentId(i.EnvironmentId),
                     environments.GetValueOrDefault(i.EnvironmentId), app.Owner, i.Version ?? app.Version, app.Description);
                 Link(instance, key, RelationshipType.InstanceOf);
-                if (i.PlatformId.HasValue) Link(instance, $"platform-{i.PlatformId}", RelationshipType.HostedOn);
+                if (i.PlatformId.HasValue)
+                {
+                    var evidence = i.DockerEvidence is { Count: > 0 }
+                        ? $"Confirmed from Docker · {i.DockerEvidence.Max(e => e.ConfirmedAt):yyyy-MM-dd}" : null;
+                    Link(instance, $"platform-{i.PlatformId}", RelationshipType.HostedOn, evidence);
+                }
                 if (i.AppConfigurationProviderId.HasValue) Link(instance, $"vault-{i.AppConfigurationProviderId}", RelationshipType.ConfiguredBy);
                 if (i.ApiKey is { Kind: SecretBindingKind.AzureKeyVault, AzureKeyVault: {} binding } && can(ApplicationPermissions.ReadInstanceAPIKey))
                     Link(instance, $"vault-{binding.ProviderId}", RelationshipType.UsesVault);

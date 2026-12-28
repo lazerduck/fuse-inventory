@@ -79,7 +79,12 @@ export function canImport(row: DiscoveryRow, can: (permission: string) => boolea
 }
 
 export function instanceOptions(resources: RelationshipResource[] = []) {
-  return resources.filter(i => i.kind === ResourceType.Instance && i.id).map(i => ({
-    value: i.id!, label: [i.name, i.environmentName, i.version, i.id!.slice(0, 8)].filter(Boolean).join(' · ')
-  })).sort((a, b) => a.label.localeCompare(b.label))
+  const options = resources.filter(i => i.kind === ResourceType.Instance && i.id).map(i => ({
+    value: i.id!, label: [i.name, i.environmentName, i.version].filter(Boolean).join(' · ')
+  }))
+  const counts = new Map<string, number>()
+  for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1)
+  for (const option of options)
+    if (counts.get(option.label)! > 1) option.label += ' · ' + option.value.slice(0, 8)
+  return options.sort((a, b) => a.label.localeCompare(b.label))
 }

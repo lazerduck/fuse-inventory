@@ -664,6 +664,29 @@ export interface IFuseApiClient {
   /**
    * @return OK
    */
+  dockerDiscovery(signal?: AbortSignal): Promise<DockerHostView[]>;
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  dockerLinkPreview(
+    body: DockerSelection | undefined,
+    signal?: AbortSignal,
+  ): Promise<DockerLinkPreview>;
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  dockerLinkConfirm(
+    body: ConfirmDockerLink | undefined,
+    signal?: AbortSignal,
+  ): Promise<DockerReceipt>;
+
+  /**
+   * @return OK
+   */
   entraStatus(signal?: AbortSignal): Promise<EntraStatusInfo>;
 
   /**
@@ -8429,6 +8452,181 @@ export class FuseApiClient implements IFuseApiClient {
       });
     }
     return Promise.resolve<void>(null as any);
+  }
+
+  /**
+   * @return OK
+   */
+  dockerDiscovery(signal?: AbortSignal): Promise<DockerHostView[]> {
+    let url_ = this.baseUrl + "/api/discovery/docker";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "GET",
+      signal,
+      headers: {
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDockerDiscovery(_response);
+    });
+  }
+
+  protected processDockerDiscovery(
+    response: Response,
+  ): Promise<DockerHostView[]> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        if (Array.isArray(resultData200)) {
+          result200 = [] as any;
+          for (let item of resultData200)
+            result200!.push(DockerHostView.fromJS(item));
+        } else {
+          result200 = null as any;
+        }
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<DockerHostView[]>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  dockerLinkPreview(
+    body: DockerSelection | undefined,
+    signal?: AbortSignal,
+  ): Promise<DockerLinkPreview> {
+    let url_ = this.baseUrl + "/api/discovery/docker/preview";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDockerLinkPreview(_response);
+    });
+  }
+
+  protected processDockerLinkPreview(
+    response: Response,
+  ): Promise<DockerLinkPreview> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = DockerLinkPreview.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<DockerLinkPreview>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return OK
+   */
+  dockerLinkConfirm(
+    body: ConfirmDockerLink | undefined,
+    signal?: AbortSignal,
+  ): Promise<DockerReceipt> {
+    let url_ = this.baseUrl + "/api/discovery/docker/confirm";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDockerLinkConfirm(_response);
+    });
+  }
+
+  protected processDockerLinkConfirm(
+    response: Response,
+  ): Promise<DockerReceipt> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        result200 = DockerReceipt.fromJS(resultData200);
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<DockerReceipt>(null as any);
   }
 
   /**
@@ -27286,6 +27484,46 @@ export interface IAgentReportingStatus {
   supportsAssessment?: boolean;
 }
 
+export class AgentTarget implements IAgentTarget {
+  platformId?: string;
+  nodeId?: string | undefined;
+
+  constructor(data?: IAgentTarget) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.platformId = _data["platformId"];
+      this.nodeId = _data["nodeId"];
+    }
+  }
+
+  static fromJS(data: any): AgentTarget {
+    data = typeof data === "object" ? data : {};
+    let result = new AgentTarget();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["platformId"] = this.platformId;
+    data["nodeId"] = this.nodeId;
+    return data;
+  }
+}
+
+export interface IAgentTarget {
+  platformId?: string;
+  nodeId?: string | undefined;
+}
+
 export class AgentTelemetry implements IAgentTelemetry {
   cpuAveragePercent?: number | undefined;
   cpuPeakPercent?: number | undefined;
@@ -27987,6 +28225,7 @@ export class ApplicationInstance implements IApplicationInstance {
   apiKey?: SecretBinding;
   appConfigurationProviderId?: string | undefined;
   appConfigurationKeySuffix?: string | undefined;
+  dockerEvidence?: DockerHostingEvidence[] | undefined;
 
   constructor(data?: IApplicationInstance) {
     if (data) {
@@ -28026,6 +28265,11 @@ export class ApplicationInstance implements IApplicationInstance {
         : (undefined as any);
       this.appConfigurationProviderId = _data["appConfigurationProviderId"];
       this.appConfigurationKeySuffix = _data["appConfigurationKeySuffix"];
+      if (Array.isArray(_data["dockerEvidence"])) {
+        this.dockerEvidence = [] as any;
+        for (let item of _data["dockerEvidence"])
+          this.dockerEvidence!.push(DockerHostingEvidence.fromJS(item));
+      }
     }
   }
 
@@ -28063,6 +28307,11 @@ export class ApplicationInstance implements IApplicationInstance {
     data["apiKey"] = this.apiKey ? this.apiKey.toJSON() : (undefined as any);
     data["appConfigurationProviderId"] = this.appConfigurationProviderId;
     data["appConfigurationKeySuffix"] = this.appConfigurationKeySuffix;
+    if (Array.isArray(this.dockerEvidence)) {
+      data["dockerEvidence"] = [];
+      for (let item of this.dockerEvidence)
+        data["dockerEvidence"].push(item ? item.toJSON() : (undefined as any));
+    }
     return data;
   }
 }
@@ -28082,6 +28331,7 @@ export interface IApplicationInstance {
   apiKey?: SecretBinding;
   appConfigurationProviderId?: string | undefined;
   appConfigurationKeySuffix?: string | undefined;
+  dockerEvidence?: DockerHostingEvidence[] | undefined;
 }
 
 export class ApplicationInstanceDependency implements IApplicationInstanceDependency {
@@ -28473,6 +28723,7 @@ export enum AuditAction {
   PlatformAgentInvitationIssued = "PlatformAgentInvitationIssued",
   PlatformAgentRevoked = "PlatformAgentRevoked",
   PlatformAgentAssessmentRequested = "PlatformAgentAssessmentRequested",
+  DockerWorkloadLinked = "DockerWorkloadLinked",
 }
 
 export enum AuditArea {
@@ -30410,6 +30661,42 @@ export interface IConfiguredIntegration {
   provider?: string | undefined;
   id?: string;
   name?: string | undefined;
+}
+
+export class ConfirmDockerLink implements IConfirmDockerLink {
+  confirmationToken?: string | undefined;
+
+  constructor(data?: IConfirmDockerLink) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.confirmationToken = _data["confirmationToken"];
+    }
+  }
+
+  static fromJS(data: any): ConfirmDockerLink {
+    data = typeof data === "object" ? data : {};
+    let result = new ConfirmDockerLink();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["confirmationToken"] = this.confirmationToken;
+    return data;
+  }
+}
+
+export interface IConfirmDockerLink {
+  confirmationToken?: string | undefined;
 }
 
 export class CosmosDbConnection implements ICosmosDbConnection {
@@ -33307,6 +33594,369 @@ export interface IDiscoveryReport {
   checkedAt?: Date;
   coverage?: string | undefined;
   candidates?: DiscoveryCandidate[] | undefined;
+}
+
+export class DockerCandidate implements IDockerCandidate {
+  containerId?: string | undefined;
+  name?: string | undefined;
+  image?: string | undefined;
+  project?: string | undefined;
+  service?: string | undefined;
+  match?: DockerMatch;
+  reason?: string | undefined;
+  instanceId?: string | undefined;
+  options?: string[] | undefined;
+
+  constructor(data?: IDockerCandidate) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.containerId = _data["containerId"];
+      this.name = _data["name"];
+      this.image = _data["image"];
+      this.project = _data["project"];
+      this.service = _data["service"];
+      this.match = _data["match"];
+      this.reason = _data["reason"];
+      this.instanceId = _data["instanceId"];
+      if (Array.isArray(_data["options"])) {
+        this.options = [] as any;
+        for (let item of _data["options"]) this.options!.push(item);
+      }
+    }
+  }
+
+  static fromJS(data: any): DockerCandidate {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerCandidate();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["containerId"] = this.containerId;
+    data["name"] = this.name;
+    data["image"] = this.image;
+    data["project"] = this.project;
+    data["service"] = this.service;
+    data["match"] = this.match;
+    data["reason"] = this.reason;
+    data["instanceId"] = this.instanceId;
+    if (Array.isArray(this.options)) {
+      data["options"] = [];
+      for (let item of this.options) data["options"].push(item);
+    }
+    return data;
+  }
+}
+
+export interface IDockerCandidate {
+  containerId?: string | undefined;
+  name?: string | undefined;
+  image?: string | undefined;
+  project?: string | undefined;
+  service?: string | undefined;
+  match?: DockerMatch;
+  reason?: string | undefined;
+  instanceId?: string | undefined;
+  options?: string[] | undefined;
+}
+
+export class DockerHostView implements IDockerHostView {
+  target?: AgentTarget;
+  platform?: string | undefined;
+  node?: string | undefined;
+  coverage?: string | undefined;
+  lastSeenAt?: Date;
+  checkedAt?: Date | undefined;
+  observedAt?: Date | undefined;
+  candidates?: DockerCandidate[] | undefined;
+
+  constructor(data?: IDockerHostView) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.target = _data["target"]
+        ? AgentTarget.fromJS(_data["target"])
+        : (undefined as any);
+      this.platform = _data["platform"];
+      this.node = _data["node"];
+      this.coverage = _data["coverage"];
+      this.lastSeenAt = _data["lastSeenAt"]
+        ? new Date(_data["lastSeenAt"].toString())
+        : (undefined as any);
+      this.checkedAt = _data["checkedAt"]
+        ? new Date(_data["checkedAt"].toString())
+        : (undefined as any);
+      this.observedAt = _data["observedAt"]
+        ? new Date(_data["observedAt"].toString())
+        : (undefined as any);
+      if (Array.isArray(_data["candidates"])) {
+        this.candidates = [] as any;
+        for (let item of _data["candidates"])
+          this.candidates!.push(DockerCandidate.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): DockerHostView {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerHostView();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["target"] = this.target ? this.target.toJSON() : (undefined as any);
+    data["platform"] = this.platform;
+    data["node"] = this.node;
+    data["coverage"] = this.coverage;
+    data["lastSeenAt"] = this.lastSeenAt
+      ? this.lastSeenAt.toISOString()
+      : (undefined as any);
+    data["checkedAt"] = this.checkedAt
+      ? this.checkedAt.toISOString()
+      : (undefined as any);
+    data["observedAt"] = this.observedAt
+      ? this.observedAt.toISOString()
+      : (undefined as any);
+    if (Array.isArray(this.candidates)) {
+      data["candidates"] = [];
+      for (let item of this.candidates)
+        data["candidates"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IDockerHostView {
+  target?: AgentTarget;
+  platform?: string | undefined;
+  node?: string | undefined;
+  coverage?: string | undefined;
+  lastSeenAt?: Date;
+  checkedAt?: Date | undefined;
+  observedAt?: Date | undefined;
+  candidates?: DockerCandidate[] | undefined;
+}
+
+export class DockerHostingEvidence implements IDockerHostingEvidence {
+  workloadId?: string;
+  confirmedAt?: Date;
+
+  constructor(data?: IDockerHostingEvidence) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.workloadId = _data["workloadId"];
+      this.confirmedAt = _data["confirmedAt"]
+        ? new Date(_data["confirmedAt"].toString())
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): DockerHostingEvidence {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerHostingEvidence();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["workloadId"] = this.workloadId;
+    data["confirmedAt"] = this.confirmedAt
+      ? this.confirmedAt.toISOString()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface IDockerHostingEvidence {
+  workloadId?: string;
+  confirmedAt?: Date;
+}
+
+export class DockerLinkPreview implements IDockerLinkPreview {
+  workload?: string | undefined;
+  image?: string | undefined;
+  platform?: string | undefined;
+  node?: string | undefined;
+  application?: string | undefined;
+  setPlatform?: boolean;
+  confirmationToken?: string | undefined;
+
+  constructor(data?: IDockerLinkPreview) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.workload = _data["workload"];
+      this.image = _data["image"];
+      this.platform = _data["platform"];
+      this.node = _data["node"];
+      this.application = _data["application"];
+      this.setPlatform = _data["setPlatform"];
+      this.confirmationToken = _data["confirmationToken"];
+    }
+  }
+
+  static fromJS(data: any): DockerLinkPreview {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerLinkPreview();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["workload"] = this.workload;
+    data["image"] = this.image;
+    data["platform"] = this.platform;
+    data["node"] = this.node;
+    data["application"] = this.application;
+    data["setPlatform"] = this.setPlatform;
+    data["confirmationToken"] = this.confirmationToken;
+    return data;
+  }
+}
+
+export interface IDockerLinkPreview {
+  workload?: string | undefined;
+  image?: string | undefined;
+  platform?: string | undefined;
+  node?: string | undefined;
+  application?: string | undefined;
+  setPlatform?: boolean;
+  confirmationToken?: string | undefined;
+}
+
+export enum DockerMatch {
+  Suggested = "Suggested",
+  Ambiguous = "Ambiguous",
+  Unmatched = "Unmatched",
+  Conflict = "Conflict",
+  Linked = "Linked",
+  Inactive = "Inactive",
+}
+
+export class DockerReceipt implements IDockerReceipt {
+  instanceId?: string;
+  platformId?: string;
+  linked?: boolean;
+
+  constructor(data?: IDockerReceipt) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.instanceId = _data["instanceId"];
+      this.platformId = _data["platformId"];
+      this.linked = _data["linked"];
+    }
+  }
+
+  static fromJS(data: any): DockerReceipt {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerReceipt();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["instanceId"] = this.instanceId;
+    data["platformId"] = this.platformId;
+    data["linked"] = this.linked;
+    return data;
+  }
+}
+
+export interface IDockerReceipt {
+  instanceId?: string;
+  platformId?: string;
+  linked?: boolean;
+}
+
+export class DockerSelection implements IDockerSelection {
+  target?: AgentTarget;
+  containerId?: string | undefined;
+  instanceId?: string;
+
+  constructor(data?: IDockerSelection) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.target = _data["target"]
+        ? AgentTarget.fromJS(_data["target"])
+        : (undefined as any);
+      this.containerId = _data["containerId"];
+      this.instanceId = _data["instanceId"];
+    }
+  }
+
+  static fromJS(data: any): DockerSelection {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerSelection();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["target"] = this.target ? this.target.toJSON() : (undefined as any);
+    data["containerId"] = this.containerId;
+    data["instanceId"] = this.instanceId;
+    return data;
+  }
+}
+
+export interface IDockerSelection {
+  target?: AgentTarget;
+  containerId?: string | undefined;
+  instanceId?: string;
 }
 
 export class DocumentationGap implements IDocumentationGap {

@@ -62,7 +62,7 @@ public sealed class AgentConnectionEndpoint(
                 if (await store.PairAsync(ticket, credential, ct)) return new { ok = true };
                 break;
             case { Type: "checkin", Credential: { } credential, Hostname: { } name, Version: { } version }:
-                var report = new AgentCheckIn(request.ProtocolVersion, request.Telemetry, request.Assessment, request.CompletedJobId);
+                var report = new AgentCheckIn(request.ProtocolVersion, request.Telemetry, request.Assessment, request.CompletedJobId, request.Docker);
                 var result = await store.ReportAsync(credential, name, version, report, ct);
                 if (result != null) return new { ok = true, result.Job };
                 break;
@@ -97,5 +97,5 @@ public sealed class AgentConnectionEndpoint(
 
     private sealed record AgentRequest(string? Type, string? Credential, string? Ticket, string? Hostname, string? Version,
         int ProtocolVersion = 1, AgentTelemetry? Telemetry = null, AgentAssessment? Assessment = null,
-        Guid? CompletedJobId = null, string? Architecture = null);
+        Guid? CompletedJobId = null, string? Architecture = null, Fuse.AgentProtocol.DockerReport? Docker = null);
 }

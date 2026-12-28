@@ -332,6 +332,7 @@ public class ApplicationService : IApplicationService
                         {
                             EnvironmentId = command.EnvironmentId,
                             PlatformId = command.PlatformId,
+                            DockerEvidence = command.PlatformId == currentInstance.PlatformId ? currentInstance.DockerEvidence : null,
                             BaseUri = command.BaseUri,
                             HealthUri = command.HealthUri,
                             OpenApiUri = command.OpenApiUri,

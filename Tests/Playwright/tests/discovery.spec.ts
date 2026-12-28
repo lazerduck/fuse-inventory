@@ -67,3 +67,64 @@ test('discovery keeps partial results, isolates failed sources and previews a sc
   await page.setViewportSize({ width: 360, height: 800 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+test('Docker discovery disambiguates instances and prevents a stale report from offering a link', async ({ authenticatedPage: page }) => {
+  const platformId = randomUUID();
+  const instanceId = randomUUID();
+  const otherId = randomUUID();
+  const containerId = '0'.repeat(64);
+  const host = 'Container host';
+  const now = new Date().toISOString();
+  const candidate = {
+    containerId, name: 'checkout-1', image: 'demo/checkout:v2', project: 'shop', service: 'checkout',
+    match: 'Ambiguous', options: [instanceId, otherId], reason: 'Choose the correct environment.'
+  };
+  let state = 'limited';
+  let saved = false;
+  await page.route('**/api/relationships', route => route.fulfill({ json: {
+    resources: [instanceId, otherId].map((id, i) => ({ key: 'appi-' + id, id, kind: 'Instance', name: 'Checkout',
+      environmentName: i ? 'Test' : 'Production' })), links: [], readableKinds: ['Instance']
+  } }));
+  await page.route('**/api/discovery/docker', route => route.fulfill({ json: [{
+    platform: host, target: { platformId }, coverage: state, lastSeenAt: now, observedAt: now,
+    candidates: [state === 'stale' ? { ...candidate, match: 'Inactive' } :
+      saved ? { ...candidate, instanceId, match: 'Linked', reason: 'Confirmed association.' } : candidate]
+  }] }));
+  await page.route('**/api/discovery/docker/preview', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ target: { platformId }, containerId, instanceId });
+    return route.fulfill({ json: { workload: candidate.name, image: candidate.image, platform: host,
+      application: 'Checkout', setPlatform: true, confirmationToken: 'example-token' } });
+  });
+  await page.route('**/api/discovery/docker/confirm', route => {
+    expect(route.request().postDataJSON()).toEqual({ confirmationToken: 'example-token' });
+    saved = true;
+    return route.fulfill({ json: { instanceId, platformId, linked: true } });
+  });
+  await page.goto('/discovery?tab=docker');
+  await expect(page.getByText(/Only part of the inventory/)).toBeVisible();
+  await page.getByRole('button', { name: 'Match instance' }).click();
+  const dialog = page.getByRole('dialog');
+  const preview = dialog.getByRole('button', { name: 'Preview link' });
+  await expect(preview).toBeDisabled();
+  await dialog.getByRole('combobox', { name: 'Application instance' }).click();
+  await page.getByRole('option', { name: /Production/ }).click();
+  await preview.click();
+  await expect(dialog).toContainText('Runs on');
+  await expect(dialog).toContainText('Checkout · Production');
+  await expect(dialog).toContainText(host);
+  expect(saved).toBe(false);
+  await dialog.getByRole('button', { name: 'Confirm link' }).click();
+  await expect(dialog.getByRole('link', { name: 'Explore relationships' })).toHaveAttribute('href', '/relationships?focus=appi-' + instanceId);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByText('Confirmed association.')).toBeVisible();
+  state = 'stale';
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText(/No recent report/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Review link|Match instance/ })).toHaveCount(0);
+  await page.getByText('Set up Docker discovery').click();
+  await page.getByRole('combobox', { name: /Instance for label/ }).click();
+  await page.getByRole('option', { name: /Production/ }).click();
+  await expect(page.getByText(/io.fuse-inventory.instance-id/)).toContainText(instanceId);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

@@ -1,3 +1,5 @@
+using Fuse.AgentProtocol;
+
 namespace Fuse.Core.Areas.PlatformAgent;
 
 public sealed record AgentDiskReading(string Id, string Path, long? TotalBytes, long? AvailableBytes);
@@ -26,7 +28,7 @@ public sealed record AgentAssessment(DateTime CheckedAt, DateTime? IndexUpdatedA
 public sealed record AgentCheckJob(Guid Id, string State, DateTime RequestedAt, DateTime? CompletedAt = null);
 
 public sealed record AgentCheckIn(int ProtocolVersion = 1, AgentTelemetry? Telemetry = null,
-    AgentAssessment? Assessment = null, Guid? CompletedJobId = null);
+    AgentAssessment? Assessment = null, Guid? CompletedJobId = null, DockerReport? Docker = null);
 
 public sealed record AgentJobDelivery(Guid Id, string Type);
 public sealed record AgentCheckInResult(AgentJobDelivery? Job = null);

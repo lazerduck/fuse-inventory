@@ -159,7 +159,8 @@ public enum AuditAction
     IntegrationPasswordBindingChanged,
     PlatformAgentInvitationIssued,
     PlatformAgentRevoked,
-    PlatformAgentAssessmentRequested
+    PlatformAgentAssessmentRequested,
+    DockerWorkloadLinked
 }
 
 /// <summary>

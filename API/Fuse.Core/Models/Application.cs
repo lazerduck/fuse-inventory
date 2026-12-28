@@ -42,7 +42,14 @@ public record ApplicationInstance
     SecretBinding? ApiKey = null,
     Guid? AppConfigurationProviderId = null,
     string? AppConfigurationKeySuffix = null
-);
+)
+{
+    // Keep only an opaque, enrolment-scoped association. Live container metadata
+    // belongs to the reporting store and must not leak through application reads.
+    public IReadOnlyList<DockerHostingEvidence>? DockerEvidence { get; init; }
+}
+
+public sealed record DockerHostingEvidence(Guid WorkloadId, DateTime ConfirmedAt);
 
 public record ApplicationInstanceDependency
 (

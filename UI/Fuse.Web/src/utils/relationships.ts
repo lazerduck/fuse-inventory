@@ -2,6 +2,7 @@ import { RelationshipType, ResourceType, type InventoryRelationship, type IRelat
 import type { RouteLocationRaw } from 'vue-router'
 import { interactionLabels } from './dependencyIntent'
 import { impactKind } from './blastRadius'
+import { providerNames } from '../components/integrations/reviewDisplay'
 import { integrationProviders } from '../components/integrations/integrationProviders'
 
 export const resourceStyle: Record<ResourceType, [string, string, string?]> = {
@@ -93,7 +94,7 @@ export function relationshipIndex(map?: IRelationshipMap) {
   function context(node: RelationshipResource) {
     const broker = node.kind === 'Queue' || node.kind === 'Topic' ? nodes.get('mb-' + node.parentId)?.name : undefined
     const accountTarget = node.kind === 'Account' && node.key ? related.get(node.key)?.find(r => r.link.type === RelationshipType.AccountFor)?.resource.name : undefined
-    return [broker, accountTarget, node.environmentName, node.provider, node.status].filter(Boolean).join(' · ')
+    return [broker, accountTarget, node.environmentName, providerNames[node.provider ?? ''] ?? node.provider, node.status].filter(Boolean).join(' · ')
   }
   return { nodes, related, context }
 }

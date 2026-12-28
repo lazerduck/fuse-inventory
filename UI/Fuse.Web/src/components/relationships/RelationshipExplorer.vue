@@ -68,6 +68,9 @@
               </dl>
               <div v-if="record || impact" class="actions">
                 <q-btn v-if="record" dense flat color="primary" no-caps icon="description" :label="recordLabel" :to="record" />
+                <q-btn v-if="focus.kind === 'Platform' && store.hasPermission('application:read')" dense flat no-caps
+                  color="primary" icon="view_in_ar" label="Docker workloads"
+                  :to="{ name: 'discovery', query: { tab: 'docker', platformId: focus.id } }" />
                 <q-btn v-if="impact" dense flat color="primary" no-caps icon="crisis_alert" label="Preview impact" :to="impact" />
               </div>
             </article>
