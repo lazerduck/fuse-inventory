@@ -6,14 +6,33 @@
       <q-btn flat no-caps dense color="primary" label="Retry relationships" @click="query.refetch()" />
     </div>
     <template v-else>
-      <button v-if="startKey && start" class="summary" :aria-expanded="expanded" @click="expanded = !expanded">
+      <button v-if="startKey && start" class="summary" :class="{ overview: !!summaries.length || !!start.owner || start.kind === 'Instance' }"
+        :aria-expanded="expanded" @click="expanded ? expanded = false : openGroup('All')">
         <q-icon name="account_tree" class="text-primary" size="21px" />
         <strong>Relationships</strong>
-        <span class="summary-metric"><b>{{ incoming }}</b> incoming</span>
-        <span class="summary-metric"><b>{{ initial.length - incoming }}</b> outgoing</span>
+        <span class="metrics">
+          <span class="summary-metric"><b>{{ incoming }}</b> incoming</span>
+          <span class="summary-metric"><b>{{ initial.length - incoming }}</b> outgoing</span>
+        </span>
         <span v-if="risks" class="risk-count"><q-icon name="warning_amber" /> {{ risks }} active {{ risks === 1 ? 'risk' : 'risks' }}</span>
         <span class="summary-action">{{ expanded ? 'Close' : 'Explore' }} <q-icon :name="expanded ? 'expand_less' : 'expand_more'" /></span>
       </button>
+      <div v-if="start && !expanded && (summaries.length || start.owner || start.kind === 'Instance')" class="highlights">
+        <div v-if="start.owner || start.kind === 'Instance'" class="facts">
+          <span v-if="start.owner"><q-icon name="groups" size="18px" /> {{ start.owner }}</span>
+          <span v-if="start.version"><q-icon name="sell" size="15px" /> {{ start.version }}</span>
+          <InstanceHealth v-if="start.kind === 'Instance' && start.id" :instance-id="start.id" />
+        </div>
+        <div class="overview-grid" v-if="summaries.length">
+          <button v-for="{ label, group: category, icon, names } in summaries" :key="category + label" type="button"
+            class="overview-item" :aria-label="'Show ' + label.toLowerCase() + ' relationships · ' + names.slice(0, 2).join(', ')"
+            @click="openGroup(category)">
+            <span class="overview-title"><q-icon :name="icon" size="17px" /> {{ label }} <b>{{ names.length }}</b></span>
+            <span class="overview-text">{{ names.slice(0, 2).join(', ') }}{{ names.length > 2 ? ' +' + (names.length - 2) : '' }}</span>
+            <q-tooltip v-if="names.length > 1">{{ names.slice(0, 8).join(' · ') }}{{ names.length > 8 ? ' …' : '' }}</q-tooltip>
+          </button>
+        </div>
+      </div>
       <div v-if="!startKey || expanded" class="workspace">
         <div v-if="!startKey" class="picker">
           <q-select :model-value="focusKey" :options="options" outlined dense use-input hide-selected fill-input
@@ -61,6 +80,7 @@
               <div class="focus-kind"><q-icon :name="styleFor(focus)[1]" size="19px" /> {{ styleFor(focus)[0] }}</div>
               <h2>{{ focus.name }}</h2>
               <span v-if="index.context(focus)" class="focus-context">{{ index.context(focus) }}</span>
+              <InstanceHealth v-if="focus.kind === 'Instance' && focus.id" :instance-id="focus.id" />
               <dl v-if="focus.owner || focus.version || focus.checkedAt">
                 <template v-if="focus.owner"><dt>Owner</dt><dd>{{ focus.owner }}</dd></template>
                 <template v-if="focus.version"><dt>Version</dt><dd>{{ focus.version }}</dd></template>
@@ -114,7 +134,8 @@ import { useRelationships } from '../../composables/useRelationships'
 import { useFuseStore } from '../../stores/FuseStore'
 import { matchesSearch, searchTerms } from '../../utils/inventorySearch'
 import { validateDocumentationOrigin } from '../../utils/documentationNavigation'
-import { impactRoute, recordRoute, relationshipIndex, resourceStyle, type RelatedRow } from '../../utils/relationships'
+import InstanceHealth from './InstanceHealth.vue'
+import { impactRoute, overviewGroups, overviewNames, recordRoute, relationshipIndex, resourceStyle, type RelatedRow } from '../../utils/relationships'
 
 const props = defineProps<{ startKey?: string }>()
 const route = useRoute()
@@ -130,6 +151,9 @@ const focus = computed(() => index.value.nodes.get(focusKey.value))
 const focusCard = ref<HTMLElement>()
 const start = computed(() => index.value.nodes.get(props.startKey))
 const initial = computed(() => index.value.related.get(props.startKey ?? '') ?? [])
+const summaries = computed(() => overviewGroups(initial.value).slice(0, 4).map(bucket => ({
+  label: bucket.label, group: bucket.group, icon: bucket.icon, names: overviewNames(bucket)
+})))
 const incoming = computed(() => initial.value.filter(r => r.incoming).length)
 const risks = computed(() => initial.value.filter(r => r.resource.kind === 'Risk' && !['Closed', 'Mitigated'].includes(r.resource.status ?? '')).length)
 const origin = computed(() => validateDocumentationOrigin(route.query.from))
@@ -165,6 +189,14 @@ const options = computed(() => {
 const suggestions = computed(() => [...index.value.nodes.values()].filter(n => n.kind && n.key)
   .sort((a, b) => (index.value.related.get(b.key!)?.length ?? 0) - (index.value.related.get(a.key!)?.length ?? 0)).slice(0, 6))
 function filterOptions(value: string, update: (f: () => void) => void) { update(() => { filter.value = value }) }
+async function openGroup(category: string) {
+  expanded.value = true
+  trail.value = []
+  localKey.value = props.startKey
+  await nextTick()
+  group.value = category
+  focusCard.value?.focus({ preventScroll: true })
+}
 function navigate(key?: string) {
   if (props.startKey) localKey.value = key
   else void router.push({ name: 'relationships', query: { ...route.query, focus: key } })

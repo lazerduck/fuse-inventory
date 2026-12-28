@@ -44,7 +44,9 @@ test('a scoped publish link can be followed from graph to queue to impact', asyn
 
   await page.goto('/view/instance/' + instance.id);
   const explorer = page.getByRole('region', { name: 'Inventory relationships' });
-  await explorer.getByRole('button', { name: /Relationships.*Explore/ }).click();
+  await expect(explorer.getByRole('button', { name: /Show depends on relationships/ })).toContainText('orders.created');
+  await explorer.getByRole('button', { name: /Show depends on relationships/ }).click();
+  await expect(explorer.getByRole('button', { name: 'Dependencies', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await explorer.getByRole('button', { name: /Explore orders.created/ }).click();
   await expect(explorer.getByRole('heading', { name: 'orders.created' })).toBeVisible();
   await expect(explorer).not.toContainText(worker.name);

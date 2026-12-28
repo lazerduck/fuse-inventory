@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DiscoveryMatch, DiscoveryReport, RelationshipMap, ReviewSource } from 'api/client'
 import { canImport, canInspect, discoveryRows, instanceOptions } from '../src/utils/discovery'
-import { relationshipIndex } from '../src/utils/relationships'
+import { overviewGroups, overviewNames, relationshipIndex } from '../src/utils/relationships'
 
 const source = new ReviewSource({ provider: 'rabbitmq', id: 'connection', name: 'Messaging', targetId: 'broker' })
 const allow = () => true
@@ -63,6 +63,10 @@ describe('discovery and relationship navigation', () => {
     expect(instanceOptions(map.resources)).toEqual([{ value: '1', label: 'Checkout · Production' }])
     const index = relationshipIndex(map)
     expect(index.related.get('appi-1')).toHaveLength(1)
+    const group = overviewGroups(index.related.get('appi-1')!)[0]!
+    expect(group.label).toBe('Depends on')
+    expect(overviewNames(group)).toEqual(['orders'])
+    expect(overviewGroups(index.related.get('mb-b')!)[0]?.label).toBe('Used by')
     expect(index.related.get('appi-1')![0]).toMatchObject({ caption: 'Publishes to', incoming: false, description: 'Send confirmation · Partial impact' })
     expect(index.related.get('mb-b')).toHaveLength(1)
     expect(index.related.get('mb-b')![0]).toMatchObject({ caption: 'Publishes to', incoming: true, description: 'orders · Send confirmation · Partial impact' })

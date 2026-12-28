@@ -98,3 +98,89 @@ export function relationshipIndex(map?: IRelationshipMap) {
   }
   return { nodes, related, context }
 }
+
+export interface OverviewGroup {
+  label: string
+  group: string
+  icon: string
+  items: RelationshipResource[]
+}
+
+// Keep this read model derived from visible links. Hidden neighbours must not influence
+// either the displayed names or the counts in a record summary.
+export function overviewGroups(rows: RelatedRow[]): OverviewGroup[] {
+  const buckets = new Map<string, OverviewGroup>()
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const { resource, link, incoming, group } = row
+    let label = group
+    let icon = resourceStyle[resource.kind!][1]
+    switch (link.type) {
+      case RelationshipType.InstanceOf:
+        if (!incoming) continue // The parent is already in the documentation breadcrumb.
+        label = 'Instances'
+        break
+      case RelationshipType.DependsOn:
+      case RelationshipType.UsesChannel:
+        label = incoming ? 'Used by' : 'Depends on'
+        icon = incoming ? 'south_east' : 'north_east'
+        break
+      case RelationshipType.HostedOn:
+        label = incoming ? 'Hosts' : 'Runs on'
+        icon = 'dns'
+        break
+      case RelationshipType.ChannelOf:
+        label = incoming ? 'Queues and topics' : 'Broker'
+        break
+      case RelationshipType.AccountFor:
+        label = incoming ? 'Accounts' : 'Account for'
+        break
+      case RelationshipType.AuthenticatesAs:
+        label = incoming ? 'Used by' : 'Access'
+        icon = incoming ? 'south_east' : 'key'
+        break
+      case RelationshipType.OwnsIdentity:
+        label = incoming ? 'Owned by' : 'Identities'
+        break
+      case RelationshipType.AssignedTo:
+        label = incoming ? 'Assigned identities' : 'Assignments'
+        break
+      case RelationshipType.UsesVault:
+        label = incoming ? 'Credentials for' : 'Secret provider'
+        break
+      case RelationshipType.ResponsibleFor:
+        label = incoming ? 'Responsibility' : 'Responsible for'
+        break
+      case RelationshipType.Affects:
+        label = incoming ? 'Risks' : 'Affects'
+        break
+      case RelationshipType.Inspects:
+        label = incoming ? 'Connections' : 'Inspects'
+        break
+      case RelationshipType.ImportedFrom:
+        label = incoming ? 'Imported items' : 'Imported from'
+        break
+    }
+    const key = group + '/' + label
+    const bucket = buckets.get(key) ?? { label, group, icon, items: [] as RelationshipResource[] }
+    const identity = key + '/' + resource.key
+    if (seen.has(identity)) continue
+    seen.add(identity)
+    bucket.items.push(resource)
+    buckets.set(key, bucket)
+  }
+  const priority = ['Runs on', 'Hosts', 'Instances', 'Used by', 'Depends on', 'Access', 'Accounts', 'Responsibility', 'Checks']
+  const rank = (bucket: OverviewGroup) => priority.indexOf(bucket.label) < 0 ? priority.length : priority.indexOf(bucket.label)
+  return [...buckets.values()].sort((a, b) => rank(a) - rank(b))
+}
+
+export function overviewNames(group: OverviewGroup) {
+  const counts = new Map<string | undefined, number>()
+  for (const i of group.items) counts.set(i.name, (counts.get(i.name) ?? 0) + 1)
+  return group.items.map(i => {
+    const context = group.label === 'Instances' ? i.environmentName : undefined
+    if (context) return context
+    return counts.get(i.name) === 1 ? i.name :
+      [i.name, i.environmentName || i.id?.slice(0, 8)].filter(Boolean).join(' · ')
+  })
+}
