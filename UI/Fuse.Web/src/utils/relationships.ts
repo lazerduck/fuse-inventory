@@ -29,6 +29,7 @@ const captions: Record<RelationshipType, [string, string]> = {
   AuthenticatesAs: ['Access', 'Authenticates as'], AccountFor: ['Access', 'Account for'],
   OwnsIdentity: ['Access', 'Owns'], AssignedTo: ['Access', 'Assigned to'], UsesVault: ['Access', 'Uses credentials from'],
   ResponsibleFor: ['Ownership', 'Responsible for'], Affects: ['Risks', 'Affects'],
+  OwnsRisk: ['Ownership', 'Owns risk'], RiskApproverFor: ['Ownership', 'Approver for'],
   Inspects: ['Checks', 'Inspects'], Checks: ['Checks', 'Checks'], ImportedFrom: ['Checks', 'Imported from']
 }
 
@@ -163,6 +164,12 @@ export function overviewGroups(rows: RelatedRow[]): OverviewGroup[] {
         break
       case RelationshipType.ResponsibleFor:
         label = incoming ? 'Responsibility' : 'Responsible for'
+        break
+      case RelationshipType.OwnsRisk:
+        label = incoming ? 'Risk owner' : 'Owned risks'
+        break
+      case RelationshipType.RiskApproverFor:
+        label = incoming ? 'Risk approver' : 'Risks for approval'
         break
       case RelationshipType.Affects:
         label = incoming ? 'Risks' : 'Affects'

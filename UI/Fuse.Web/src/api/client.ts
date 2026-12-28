@@ -40104,6 +40104,8 @@ export enum RelationshipType {
   ImportedFrom = "ImportedFrom",
   SubscriptionOf = "SubscriptionOf",
   ConsumesVia = "ConsumesVia",
+  OwnsRisk = "OwnsRisk",
+  RiskApproverFor = "RiskApproverFor",
 }
 
 export class ResetPasswordRequest implements IResetPasswordRequest {

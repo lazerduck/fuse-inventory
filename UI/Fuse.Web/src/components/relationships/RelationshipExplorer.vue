@@ -157,7 +157,9 @@ const summaries = computed(() => overviewGroups(initial.value).slice(0, 4).map(b
   label: bucket.label, group: bucket.group, icon: bucket.icon, names: overviewNames(bucket)
 })))
 const incoming = computed(() => initial.value.filter(r => r.incoming).length)
-const risks = computed(() => initial.value.filter(r => r.resource.kind === 'Risk' && !['Closed', 'Mitigated'].includes(r.resource.status ?? '')).length)
+const risks = computed(() => new Set(initial.value
+  .filter(r => r.resource.kind === 'Risk' && !['Closed', 'Mitigated'].includes(r.resource.status ?? ''))
+  .map(r => r.resource.key)).size)
 const origin = computed(() => validateDocumentationOrigin(route.query.from))
 const record = computed(() => focus.value && focusKey.value !== props.startKey ? recordRoute(focus.value, origin.value) : undefined)
 const recordLabel = computed(() => {

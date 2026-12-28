@@ -120,3 +120,31 @@ test('a subscription outage only affects its own consumers, while the topic incl
   await preview.click();
   await expect(page.locator('.affected-card')).toHaveCount(3);
 });
+
+test('a risk distinguishes its owner from its assigned approver in both directions', async ({ authenticatedPage: page, adminApi }) => {
+  const create = async (path: string, data: object) => {
+    const response = await adminApi.post('/api/' + path, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const suffix = randomUUID().slice(0, 8);
+  const application = await create('application', { name: 'Shop ' + suffix });
+  const owner = await create('position', { name: 'Service owner ' + suffix });
+  const approver = await create('position', { name: 'Change lead ' + suffix });
+  const risk = await create('risk', {
+    title: 'Recovery ' + suffix, impact: 'High', likelihood: 'Low', status: 'Identified',
+    ownerPositionId: owner.id, approverPositionId: approver.id, targetType: 'Application', targetId: application.id
+  });
+  await page.goto('/view/risk/' + risk.id);
+  const explorer = page.getByRole('region', { name: 'Inventory relationships' });
+  await expect(explorer.getByRole('button', { name: /^Show risk owner relationships/ })).toContainText(owner.name);
+  await expect(explorer.getByRole('button', { name: /^Show affects relationships/ })).toContainText(application.name);
+  await explorer.getByRole('button', { name: /^Show risk approver relationships/ }).click();
+  await expect(explorer.getByRole('button', { name: /Explore Service owner .*Owns risk/ })).toBeVisible();
+  await explorer.getByRole('button', { name: /Explore Change lead .*Approver for/ }).click();
+  await expect(explorer.getByRole('heading', { name: approver.name })).toBeVisible();
+  await expect(explorer.getByRole('button', { name: /Explore Recovery .*Approver for/ })).toBeVisible();
+  await explorer.getByRole('link', { name: 'Open record' }).click();
+  await expect(page).toHaveURL(new RegExp('/view/position/' + approver.id));
+  await expect(explorer.getByRole('button', { name: /^Show risks for approval relationships/ })).toContainText(risk.title);
+});

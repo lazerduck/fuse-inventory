@@ -82,6 +82,34 @@ public class InventoryRelationshipTests
     }
 
     [Fact]
+    public void RiskOwnershipAndApprovalAreDistinctAndRequireBothVisibleEndpoints()
+    {
+        var owner = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var risk = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        var data = snapshot with
+        {
+            Positions = [new(owner, "Technical owner", null, [], now, now), new(approver, "Change lead", null, [], now, now)],
+            Risks = [new(risk, "Single node", null, RiskImpact.High, RiskLikelihood.Low, RiskStatus.Identified,
+                owner, approver, "DataStore", database, null, null, null, [], null, now, now)]
+        };
+        var visible = InventoryRelationships.Build(data, _ => true);
+        Assert.Contains(visible.Links, l => l.Source == $"position-{owner}" && l.Target == $"risk-{risk}" && l.Type == RelationshipType.OwnsRisk);
+        Assert.Contains(visible.Links, l => l.Source == $"position-{approver}" && l.Target == $"risk-{risk}" && l.Type == RelationshipType.RiskApproverFor);
+        Assert.Contains(visible.Links, l => l.Source == $"risk-{risk}" && l.Target == $"ds-{database}" && l.Type == RelationshipType.Affects);
+
+        var withoutPositions = InventoryRelationships.Build(data, k => k != "positions:read");
+        Assert.DoesNotContain(owner.ToString(), JsonSerializer.Serialize(withoutPositions));
+        Assert.DoesNotContain(approver.ToString(), JsonSerializer.Serialize(withoutPositions));
+        Assert.Single(withoutPositions.Links, l => l.Type == RelationshipType.Affects);
+        var withoutRisks = InventoryRelationships.Build(data, k => k != "risks:read");
+        Assert.DoesNotContain(risk.ToString(), JsonSerializer.Serialize(withoutRisks));
+        var unassigned = data with { Risks = [data.Risks.Single() with { ApproverPositionId = null }] };
+        Assert.DoesNotContain(InventoryRelationships.Build(unassigned, _ => true).Links, l => l.Type == RelationshipType.RiskApproverFor);
+    }
+
+    [Fact]
     public void RestrictedCallersCannotLearnAboutHiddenTargetsOrAuthenticationReferences()
     {
         var map = InventoryRelationships.Build(snapshot, k => k is ApplicationPermissions.ReadKey or DataStorePermissions.ReadKey);

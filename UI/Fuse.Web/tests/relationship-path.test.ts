@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { RelationshipMap } from '../src/api/client'
-import { connectionPath, relationshipIndex } from '../src/utils/relationships'
+import { connectionPath, overviewGroups, relationshipIndex } from '../src/utils/relationships'
 
 const graph = (hideQueue = false) => relationshipIndex(RelationshipMap.fromJS({
   resources: [
@@ -33,6 +33,15 @@ describe('visible inventory paths', () => {
     expect(reverse.map(s => s.resource.key)).toEqual(['channel-b-q', 'orders', 'checkout'])
     expect(reverse.map(s => s.incoming)).toEqual([false, true, true])
     expect(connectionPath(index, 'mb-b', 'orders').map(s => s.resource.key)).toEqual(['channel-b-q', 'orders'])
+  })
+
+  it('keeps both risk roles visible when one position holds both assignments', () => {
+    const index = relationshipIndex(RelationshipMap.fromJS({
+      resources: [{ key: 'lead', kind: 'Position' }, { key: 'risk', kind: 'Risk' }],
+      links: ['OwnsRisk', 'RiskApproverFor'].map(type => ({ source: 'lead', target: 'risk', type }))
+    }))
+    expect(overviewGroups(index.related.get('risk')!).map(group => group.label)).toEqual(['Risk owner', 'Risk approver'])
+    expect(overviewGroups(index.related.get('lead')!).map(group => group.label)).toEqual(['Owned risks', 'Risks for approval'])
   })
 
   it('does not join records through a hidden endpoint or loop back to the origin', () => {

@@ -11,7 +11,7 @@ A trace can cross shared infrastructure, ownership, risk or access. The arrows s
 
 ## Start on a record
 
-Application, instance, platform, data store, broker, external resource, account, identity, risk and position documentation pages include a **Relationships** overview. The named groups are shortcuts into the embedded explorer. Choose **Full explorer** for the search and trace tools. Instance health appears when an existing monitoring result is available.
+Application, instance, platform, data store, broker, external resource, account, identity, risk and position documentation pages include a **Relationships** overview. The named groups are shortcuts into the embedded explorer. On a risk, follow the owner and approver separately or open the affected resource. An approver assignment does not mean the risk has already been approved. Choose **Full explorer** for the search and trace tools. Instance health appears when an existing monitoring result is available.
 
 The inventory graph, documentation explorer, impact preview and MCP report use a common, permission-filtered projection. The graph keeps its deployment-level layout. The explorer also shows individual queues, topics, subscriptions and related records. Accounts can lead to a secret provider without disclosing a credential or its secret name. Inspect the access context on a dependency to distinguish a configured account from a standalone grant.
 

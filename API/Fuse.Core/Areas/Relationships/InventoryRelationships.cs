@@ -24,7 +24,8 @@ public enum ResourceType
 public enum RelationshipType
 {
     InstanceOf, HostedOn, DependsOn, UsesChannel, ChannelOf, AuthenticatesAs, AccountFor,
-    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks, ImportedFrom, SubscriptionOf, ConsumesVia
+    OwnsIdentity, AssignedTo, UsesVault, ConfiguredBy, ResponsibleFor, Affects, Inspects, Checks, ImportedFrom, SubscriptionOf, ConsumesVia,
+    OwnsRisk, RiskApproverFor
 }
 
 // Keys are type-scoped. Existing graph deep links keep their appi-, ds-, mb- and ext- prefixes.
@@ -292,6 +293,9 @@ public sealed class InventoryRelationships
         {
             var key = $"risk-{risk.Id}";
             nodes[key] = new(key, ResourceType.Risk, risk.Id, risk.Title, Status: risk.Status.ToString());
+            Link($"position-{risk.OwnerPositionId}", key, RelationshipType.OwnsRisk);
+            if (risk.ApproverPositionId is Guid approver)
+                Link($"position-{approver}", key, RelationshipType.RiskApproverFor);
             var target = risk.TargetType switch
             {
                 "Application" => $"app-{risk.TargetId}",
