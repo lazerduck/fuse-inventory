@@ -117,8 +117,17 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
     private static Result<ImportPreview> Prepare(Snapshot s, ImportSelection selection, ReviewSource source)
     {
         var item = selection.Item;
-        var instance = selection.InstanceId is null ? null : s.Applications.SelectMany(a => a.Instances).FirstOrDefault(i => i.Id == selection.InstanceId);
-        if (selection.InstanceId.HasValue && instance is null || item.Kind == "client" && instance is null)
+        Models.Application? application = null;
+        ApplicationInstance? instance = null;
+        if (selection.InstanceId is Guid instanceId)
+        {
+            var matches = s.Applications.SelectMany(app => app.Instances.Where(i => i.Id == instanceId)
+                .Select(i => (App: app, Instance: i))).Take(2).ToArray();
+            if (matches.Length > 1)
+                return Result<ImportPreview>.Failure("This instance ID is ambiguous. Resolve the duplicates before importing.", ErrorType.Conflict);
+            if (matches.Length == 1) (application, instance) = matches[0];
+        }
+        if (instance is null && (selection.InstanceId.HasValue || item.Kind == "client"))
             return Result<ImportPreview>.Failure("Select an existing application instance.");
         if (selection.Interaction != DependencyInteraction.DependsOn && (instance is null || item.Kind != "queue" ||
             selection.Interaction is not (DependencyInteraction.Publishes or DependencyInteraction.Consumes)))
@@ -152,7 +161,6 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
             (item.Kind == "queue" ? d.ChannelId == existing[0] &&
                 (selection.Interaction == DependencyInteraction.DependsOn || d.Interaction == selection.Interaction)
                 : d.AccountId == existing[0]));
-        var application = instance is null ? null : s.Applications.Single(a => a.Instances.Any(i => i.Id == instance.Id));
         var destination = Kind(selection) switch {
             TargetKind.Application => application?.Name, TargetKind.MessageBroker => s.MessageBrokers.FirstOrDefault(b => b.Id == target)?.Name,
             _ => s.DataStores.FirstOrDefault(d => d.Id == target)?.Name

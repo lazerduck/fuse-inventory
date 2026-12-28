@@ -56,6 +56,7 @@ public sealed class InventoryRelationships
     private readonly HashSet<ResourceType> readable = [];
     private readonly Dictionary<Guid, string> environments;
     private readonly Dictionary<Guid, Models.Application> applications;
+    private readonly HashSet<Guid> duplicateInstances;
 
     private InventoryRelationships(Snapshot snapshot, Func<string, bool> can)
     {
@@ -63,6 +64,12 @@ public sealed class InventoryRelationships
         this.can = can;
         environments = can(EnvironmentPermissions.ReadKey) ? snapshot.Environments.ToDictionary(e => e.Id, e => e.Name) : [];
         applications = can(ApplicationPermissions.ReadKey) ? snapshot.Applications.ToDictionary(a => a.Id) : [];
+        // Old snapshots can contain duplicate instance IDs. Never join two
+        // deployments' credentials, dependencies or owners through one key.
+        duplicateInstances = applications.Values.SelectMany(a => a.Instances).CountBy(i => i.Id)
+            .Where(pair => pair.Value > 1).Select(pair => pair.Key).ToHashSet();
+        foreach (var id in duplicateInstances)
+            warnings.Add($"Instance {id} occurs more than once. Correct the duplicate ID to include its relationships.");
     }
 
     public static RelationshipMap Build(Snapshot snapshot, Func<string, bool> allows)
@@ -157,6 +164,7 @@ public sealed class InventoryRelationships
             nodes[key] = new(key, ResourceType.Application, app.Id, app.Name, Owner: app.Owner, Version: app.Version, Description: app.Description);
             foreach (var i in app.Instances)
             {
+                if (duplicateInstances.Contains(i.Id)) continue;
                 var instance = $"appi-{i.Id}";
                 nodes[instance] = new(instance, ResourceType.Instance, i.Id, app.Name, app.Id, EnvironmentId(i.EnvironmentId),
                     environments.GetValueOrDefault(i.EnvironmentId), app.Owner, i.Version ?? app.Version, app.Description);
@@ -178,6 +186,7 @@ public sealed class InventoryRelationships
 
     private string? Target(TargetKind kind, Guid id) => kind switch
     {
+        TargetKind.Application when duplicateInstances.Contains(id) => null,
         TargetKind.Application => nodes.ContainsKey($"appi-{id}") ? $"appi-{id}" : $"app-{id}",
         TargetKind.DataStore when readable.Contains(ResourceType.DataStore) => $"ds-{id}",
         TargetKind.MessageBroker when readable.Contains(ResourceType.MessageBroker) => $"mb-{id}",
@@ -191,6 +200,7 @@ public sealed class InventoryRelationships
         foreach (var instance in app.Instances)
         foreach (var d in instance.Dependencies)
         {
+            if (duplicateInstances.Contains(instance.Id)) continue;
             var source = $"appi-{instance.Id}";
             var target = Target(d.TargetKind, d.TargetId);
             if (target is null) continue;

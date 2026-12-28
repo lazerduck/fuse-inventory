@@ -104,6 +104,17 @@ public class ReviewImportTests
     }
 
     [Fact]
+    public async Task RejectsAnAmbiguousInstanceIdEvenIfItChangedAfterPreview()
+    {
+        await Seed();
+        var plan = (await service.PreviewAsync(Queue(), default)).Value!;
+        await store.UpdateAsync(s => s with { Applications = [..s.Applications, s.Applications.Single() with { Id = Guid.NewGuid() }] });
+        Assert.Equal(ErrorType.Conflict, (await service.PreviewAsync(Queue(), default)).ErrorType);
+        Assert.Equal(ErrorType.Conflict, (await service.ApplyAsync(plan, default)).ErrorType);
+        Assert.Null(store.Current!.MessageBrokers.Single().Queues);
+    }
+
+    [Fact]
     public async Task ComparisonFiltersAccountsAndClassifiesExistingNewAndUnobservedWithoutWriting()
     {
         await Seed();

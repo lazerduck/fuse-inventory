@@ -42,8 +42,8 @@ internal static class DependencyRules
             return dependency.Subscription is null ? null : "Choose a topic before selecting a subscription.";
         if (dependency.TargetKind != TargetKind.MessageBroker || broker is null || broker.Id != dependency.TargetId)
             return "Only a message broker dependency can specify a queue or topic.";
-        var topic = broker.Topics?.FirstOrDefault(t => t.Id == channel);
-        var queue = broker.Queues?.FirstOrDefault(q => q.Id == channel);
+        var topic = broker.Topics?.FirstOrDefault(t => t?.Id == channel);
+        var queue = broker.Queues?.FirstOrDefault(q => q?.Id == channel);
         if ((topic is null) == (queue is null)) return "Select a queue or topic on this broker.";
         if (dependency.Subscription is {} subscription &&
             (string.IsNullOrWhiteSpace(subscription) || dependency.Interaction != DependencyInteraction.Consumes ||

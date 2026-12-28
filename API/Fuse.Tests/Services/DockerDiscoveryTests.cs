@@ -83,6 +83,21 @@ public sealed class DockerDiscoveryTests
     }
 
     [Fact]
+    public async Task LegacyDuplicateInstanceIdsCannotJoinRecordsOrReceiveDiscoveryWrites()
+    {
+        await Seed();
+        var second = Current.Applications.Single() with { Id = Guid.NewGuid(), Name = "Other app" };
+        await store.UpdateAsync(s => s with { Applications = [..s.Applications, second] });
+        var map = InventoryRelationships.Build(Current, _ => true);
+        Assert.DoesNotContain(map.Resources, n => n.Kind == ResourceType.Instance);
+        Assert.Contains("duplicate ID", Assert.Single(map.Warnings));
+        Assert.Empty(InventoryRelationships.Build(Current, k => k == PlatformPermissions.ReadKey).Warnings);
+        host = host with { Items = [item with { InstanceId = instance }] };
+        Assert.Equal(DockerMatch.Conflict, Candidate.Match);
+        Assert.False(service.Preview(Current, Selection).IsSuccess);
+    }
+
+    [Fact]
     public async Task ConflictingReplicasCannotClaimDifferentInstances()
     {
         await Seed();

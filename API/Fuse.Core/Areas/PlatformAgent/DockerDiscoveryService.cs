@@ -82,7 +82,8 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
 
         public InventoryIndex(Snapshot inventory)
         {
-            Instances = inventory.Applications.SelectMany(a => a.Instances.Select(i => new Entry(a, i))).ToDictionary(e => e.Instance.Id);
+            Instances = inventory.Applications.SelectMany(a => a.Instances.Select(i => new Entry(a, i)))
+                .GroupBy(e => e.Instance.Id).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
             names = Instances.Values.ToLookup(e => e.Application.Name, StringComparer.OrdinalIgnoreCase);
             var associations = Instances.Values.SelectMany(e => (e.Instance.DockerEvidence ?? [])
                 .Select(d => (e.Instance, Evidence: d))).ToArray();
@@ -113,7 +114,7 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
                 return new(DockerMatch.Linked, "Confirmed from this reporting host.", known[0]);
             if (hints.Length == 1)
                 return Instances.TryGetValue(hints[0], out var entry) ? Suggest(entry, "Matches the instance label.")
-                    : new(DockerMatch.Conflict, "The labelled instance no longer exists.");
+                    : new(DockerMatch.Conflict, "The labelled instance is missing or its ID is ambiguous.");
 
             var first = group.First();
             var name = first.Service ?? first.Name;
