@@ -32,6 +32,7 @@ public class ReviewImportTests
     private readonly Mock<IRabbitMqIntegrationService> rabbit = new();
     private readonly Mock<IMongoDbIntegrationService> mongo = new();
     private readonly Mock<IKeycloakIntegrationService> kc = new();
+    private readonly Mock<IServiceBusIntegrationService> bus = new();
     private readonly FakeAuditService audit = new();
     private readonly ReviewImportService service;
     private readonly DateTime now = DateTime.UtcNow;
@@ -45,7 +46,7 @@ public class ReviewImportTests
     public ReviewImportTests()
     {
         service = new(store, audit, Mock.Of<ICurrentUser>(), Mock.Of<IPostgreSqlIntegrationService>(), Mock.Of<IRedisIntegrationService>(),
-            mongo.Object, rabbit.Object, kc.Object, Mock.Of<IServiceBusIntegrationService>());
+            mongo.Object, rabbit.Object, kc.Object, bus.Object);
         rabbit.Setup(r => r.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
             Result<RabbitMqDiscoveryResponse>.Success(new(integration, now, vhost, "connected", coverage, "complete", "denied",
                 hasQueue ? [new("orders", "queues", vhost, "classic")] : [], [], ["publisher"], [], [], [])));
@@ -228,6 +229,48 @@ public class ReviewImportTests
         Assert.Equal("documented manually", adopted.Description);
         Assert.Equal(vhost, adopted.ImportedFrom!.Scope);
         Assert.NotNull(adopted.ImportedFrom.RecordedAt);
+    }
+
+    [Fact]
+    public async Task ServiceBusReusesTheDocumentedPathAcrossDifferentCasingAndLimitedVisibility()
+    {
+        await Seed();
+        var queueId = Guid.NewGuid();
+        var connection = new ServiceBusConnection(integration, "namespace", brokerId,
+            $"/subscriptions/{Guid.NewGuid()}/resourceGroups/test/providers/Microsoft.ServiceBus/namespaces/orders",
+            SecretProviderAuthMode.ManagedIdentity, now, now);
+        await store.UpdateAsync(s => s with {
+            RabbitMqIntegrations = [], ServiceBusIntegrations = [connection],
+            MessageBrokers = [s.MessageBrokers.Single() with {
+                Kind = "Azure Service Bus", Queues = [new(queueId, "Orders/Payments", "Keep this description")] }]
+        });
+        var source = ReviewSources.All(store.Current!).Single();
+        var name = "orders~payments";
+        var visibility = "denied"; // A direct queue read can succeed even if listing the namespace fails.
+        bus.Setup(x => x.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            Result<ServiceBusDiscoveryResponse>.Success(new(connection.NamespaceResourceId, now, visibility,
+                [new(name, "Active", new("unknown", []))], new("unknown", []), [])));
+        async Task<DiscoveryCandidate> Scan() =>
+            Assert.Single((await service.CompareAsync(source, (_, _) => true, default)).Value!.Candidates);
+        var found = await Scan();
+        Assert.Equal(DiscoveryMatch.Documented, found.Match);
+        Assert.Equal("limited", found.Item.Coverage);
+        var preview = (await service.PreviewAsync(new("servicebus", integration, found.Item,
+            instance, DependencyInteraction.Publishes), default)).Value!;
+        Assert.True(preview.RecordOrigin);
+        Assert.True((await service.ApplyAsync(preview, default)).Value!.Linked);
+        Assert.False((await service.ApplyAsync(preview, default)).Value!.Linked);
+        visibility = "visible";
+        name = "Orders/Payments";
+        Assert.Equal(DiscoveryMatch.Linked, (await Scan()).Match);
+        var saved = store.Current!;
+        var channel = Assert.Single(saved.MessageBrokers.Single().Queues!);
+        Assert.Equal("Keep this description", channel.Description);
+        Assert.Equal(queueId, channel.Id);
+        Assert.Equal(queueId, Assert.Single(saved.Applications.Single().Instances.Single().Dependencies).ChannelId);
+        await store.UpdateAsync(s => s with { MessageBrokers = [s.MessageBrokers.Single() with {
+            Queues = [channel, new(Guid.NewGuid(), "ORDERS~PAYMENTS", null)] }] });
+        Assert.Equal(DiscoveryMatch.Conflict, (await Scan()).Match);
     }
 
     [Fact]

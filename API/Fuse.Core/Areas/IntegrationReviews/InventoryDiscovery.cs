@@ -29,7 +29,7 @@ public sealed partial class ReviewImportService
             ct.ThrowIfCancellationRequested();
             var selection = new ImportSelection(source.Provider, source.Id, item);
             if (!canRead(snapshot, selection)) continue;
-            observed.Add((item.Kind, item.Scope, item.Name));
+            observed.Add((item.Kind, item.Scope, NameKey(source.Provider, item.Name)));
             if (item.Kind == "client")
             {
                 var owners = snapshot.Accounts.Where(a => MatchesClient(a, item) ||
@@ -65,7 +65,7 @@ public sealed partial class ReviewImportService
         void AddPrevious(Guid id, string kind, InventoryOrigin? origin)
         {
             if (origin is null || origin.IntegrationId != source.Id || origin.Provider != source.Provider ||
-                observed.Contains((kind, origin.Scope, origin.ExternalName))) return;
+                observed.Contains((kind, origin.Scope, NameKey(source.Provider, origin.ExternalName)))) return;
             var item = new ObservedItem(kind, origin.ExternalName, origin.Scope, "unknown", origin.NativeId);
             var selection = new ImportSelection(source.Provider, source.Id, item);
             if (!observation.CanEstablishAbsence(item) || !canRead(snapshot, selection) || Origin(snapshot, selection).ResourceFingerprint != origin.ResourceFingerprint) return;

@@ -143,7 +143,8 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                 : s.Accounts.Single(a => a.Id == existing[0]).ImportedFrom;
             needsOrigin = prior is null;
             if (prior is not null && (prior.Provider != origin.Provider || prior.ResourceFingerprint != origin.ResourceFingerprint ||
-                prior.Scope != origin.Scope || prior.ExternalName != origin.ExternalName || prior.NativeId != origin.NativeId))
+                prior.Scope != origin.Scope || NameKey(prior.Provider, prior.ExternalName) != NameKey(origin.Provider, origin.ExternalName) ||
+                prior.NativeId != origin.NativeId))
                 return Result<ImportPreview>.Failure("This inventory name belongs to a different observed scope.", ErrorType.Conflict);
         }
         var link = instance is not null && item.Kind != "client" && !instance.Dependencies.Any(d =>
@@ -183,10 +184,20 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
         Uri.TryCreate(a.Parameters?.GetValueOrDefault("keycloakIssuer"), UriKind.Absolute, out var issuer) &&
         KeycloakRealm.Valid(issuer) && KeycloakRealm.Identity(issuer) == item.Scope;
 
+    // Azure Resource Manager addresses Service Bus queues case-insensitively
+    // and encodes path separators as '~'. RabbitMQ names remain exact.
+    private static string NameKey(string provider, string name) =>
+        provider == "servicebus" ? name.Replace('/', '~').ToUpperInvariant() : name;
+
     private static Guid[] Existing(Snapshot s, ImportSelection selection, Guid target)
     {
         var item = selection.Item;
-        if (item.Kind == "queue") return s.MessageBrokers.First(b => b.Id == target).Queues?.Where(q => q.Name == item.Name).Select(q => q.Id).ToArray() ?? [];
+        if (item.Kind == "queue")
+        {
+            var key = NameKey(selection.Provider, item.Name);
+            return s.MessageBrokers.First(b => b.Id == target).Queues?
+                .Where(q => NameKey(selection.Provider, q.Name) == key).Select(q => q.Id).ToArray() ?? [];
+        }
         return s.Accounts.Where(a => a.TargetId == target && a.TargetKind == Kind(selection) && (item.Kind == "client"
                 ? MatchesClient(a, item)
                 : a.AuthKind == AuthKind.UserPassword && a.UserName == item.Name && (selection.Provider != "mongodb" || a.Parameters?.GetValueOrDefault("authSource") == item.Scope)))
