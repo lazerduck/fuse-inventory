@@ -60,7 +60,7 @@
       <q-card-actions align="right" class="q-pa-md">
         <q-btn flat no-caps :label="receipt ? 'Done' : 'Cancel'" :disable="busy" @click="emit('close')" />
         <q-btn v-if="receipt && focus" no-caps unelevated color="primary" label="Explore relationships"
-          :to="{ name: 'relationships', query: { focus } }" />
+          :to="{ name: 'relationships', query: { focus } }" @click="emit('explore')" />
         <template v-else-if="preview">
           <q-btn v-if="!inference" flat no-caps label="Back" :disable="busy" @click="preview = undefined; error = ''" />
           <q-btn no-caps unelevated color="primary" :label="inference ? 'Confirm link' : 'Confirm import'" :loading="busy" @click="confirm" />
@@ -93,7 +93,7 @@ const props = defineProps<{
   requireInstance?: boolean
   ownerInstanceId?: string
 }>()
-const emit = defineEmits<{ close: []; imported: [] }>()
+const emit = defineEmits<{ close: []; imported: []; explore: [] }>()
 const client = useFuseClient()
 const store = useFuseStore()
 const cache = useQueryClient()

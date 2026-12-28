@@ -30,6 +30,8 @@ export function applicationLinks(results: ScanResult[], rows: DiscoveryRow[]) {
     }
   }
   return links.sort((a, b) => dispositions[a.link.disposition!].rank - dispositions[b.link.disposition!].rank ||
+    // Prioritise live activity over registration-only hints.
+    Number(a.row.source.provider === 'keycloak') - Number(b.row.source.provider === 'keycloak') ||
     (a.link.application ?? '').localeCompare(b.link.application ?? ''))
 }
 
@@ -48,7 +50,9 @@ export function linkReason({ row, link }: LinkRow) {
         ? `A PostgreSQL session used ${name}. Its application name matched ${app} in this database’s environment.`
         : `${count} PostgreSQL sessions used ${name}. Their application names matched ${app} in this database’s environment.`
     case 'rabbitmq':
-      return `RabbitMQ reported an active consumer on ${name}. Its connection name matched ${app} in this broker’s environment.`
+      return count === 1
+        ? `RabbitMQ reported an active consumer on ${name}. Its connection name matched ${app} in this broker’s environment.`
+        : `RabbitMQ reported ${count} active consumers on ${name}. Their connection names matched ${app} in this broker’s environment.`
     case 'keycloak':
       return `The client ID ${name} matched ${app}. Only one deployment matched across all environments. A registration alone cannot confirm a sign-in.`
     default:

@@ -18,7 +18,8 @@
         Client IDs must match one instance across all environments.</p>
       <p>Clients supply these names. Review the evidence before adding a dependency or assigning an owner.
         Missing activity never removes a documented link.</p>
-      <div v-for="{ source, report } in reports" :key="source.id">
+      <p v-if="scope">Counts below cover each entire connection. Only matches for {{ scope.focus.name }} are shown here.</p>
+      <div v-for="{ source, report } in reports" :key="source.provider + '-' + source.id">
         {{ sourceName(source) }} · {{ report?.applicationLinks?.unmatched }} unmatched · {{ report?.applicationLinks?.ambiguous }} ambiguous
       </div>
     </div>
@@ -26,10 +27,10 @@
     <div v-if="links.length">
       <article v-for="item in shown" :key="item.key" class="link-row" :aria-label="'Application link for ' + item.link.application">
         <div class="pair">
-          <router-link class="app" :to="instance(item)">
+          <component :is="isCurrent(item) ? 'div' : RouterLink" class="app" :to="isCurrent(item) ? undefined : instance(item)">
             <q-icon name="layers" size="18px" />
             <span><strong>{{ item.link.application }}</strong><small v-if="environments.get(item.link.instanceId!)">{{ environments.get(item.link.instanceId!) }}</small></span>
-          </router-link>
+          </component>
           <div class="verb">
             <span>{{ verb(item) }}</span><q-icon name="east" size="17px" />
           </div>
@@ -47,8 +48,10 @@
         </div>
         <div class="actions">
           <q-btn v-if="canReviewLink(item, store.hasPermission)" outline color="primary" no-caps label="Review link"
-            :disable="busy" @click="emit('review', item)" />
-          <q-btn v-else flat color="primary" no-caps label="Explore" icon-right="arrow_forward" :to="instance(item)" />
+            :disable="busy" @click="active = item" />
+          <q-btn v-else-if="!isCurrent(item) || item.row.focus" flat color="primary" no-caps label="Explore" icon-right="arrow_forward"
+            :to="isCurrent(item) ? { name: 'relationships', query: { focus: item.row.focus } } : instance(item)" />
+          <span v-else class="muted">Read only</span>
         </div>
         <div v-if="expanded === item.key" class="evidence">
           <q-icon name="fact_check" size="20px" color="primary" />
@@ -69,28 +72,37 @@
       </div>
     </div>
   </section>
+  <ReviewImportDialog v-if="active" :open="true" :source="active.row.source" :item="active.row.candidate.item"
+    :instances="instances" :inference="active" @close="active = undefined"
+    @imported="emit('imported', active.row.source)" @explore="active = undefined; emit('explore')" />
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { LinkDisposition, type RelationshipResource } from 'api/client'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import { LinkDisposition, type RelationshipResource, type ReviewSource } from 'api/client'
+import ReviewImportDialog from '../integrations/ReviewImportDialog.vue'
+import type { LinkScope } from '../../utils/linkScope'
 import { useFuseStore } from '../../stores/FuseStore'
 import { applicationLinks, canReviewLink, dispositions, linkReason, type LinkRow } from '../../utils/applicationLinks'
-import { sourceName, type DiscoveryRow, type ScanResult } from '../../utils/discovery'
+import { instanceOptions, sourceName, type DiscoveryRow, type ScanResult } from '../../utils/discovery'
 
-const props = defineProps<{ rows: DiscoveryRow[], results: ScanResult[], resources?: RelationshipResource[], busy: boolean }>()
-const emit = defineEmits<{ review: [item: LinkRow] }>()
+const props = defineProps<{ rows: DiscoveryRow[], results: ScanResult[], resources?: RelationshipResource[], busy: boolean, scope?: LinkScope }>()
+const emit = defineEmits<{ imported: [source: ReviewSource], explore: [] }>()
+const active = shallowRef<LinkRow>()
+const instances = computed(() => instanceOptions(props.resources))
+const isCurrent = (item: LinkRow) => props.scope?.focus.kind === 'Instance' && props.scope.focus.id === item.link.instanceId
 const store = useFuseStore()
 const limit = ref(5)
 const showRules = ref(false)
 const expanded = ref('')
 const reports = computed(() => props.results.filter(r => r.report?.applicationLinks))
-const links = computed(() => applicationLinks(props.results, props.rows))
+const links = computed(() => applicationLinks(props.results, props.rows).filter(l => !props.scope || props.scope.includes(l)))
 const shown = computed(() => links.value.slice(0, limit.value))
 const environments = computed(() => new Map(props.resources?.filter(r => r.kind === 'Instance').map(r => [r.id, r.environmentName])))
 const instance = (item: LinkRow) => ({ name: 'relationships', query: { focus: 'appi-' + item.link.instanceId } })
 const meta = (item: LinkRow) => dispositions[item.link.disposition!]
 const verb = (item: LinkRow) => item.row.source.provider === 'postgresql' ? 'Connects to'
-  : item.row.source.provider === 'rabbitmq' ? 'Consumes from' : 'Owns client'
+  : item.row.source.provider === 'rabbitmq' ? 'Consumes from' : item.link.disposition === LinkDisposition.Documented ? 'Owns client' : 'May own client'
 function observed({ row, link }: LinkRow) {
   const n = link.observations ?? 1
   if (row.source.provider === 'postgresql') return link.item?.name + ' · ' + n + (n === 1 ? ' session' : ' sessions')
@@ -103,8 +115,9 @@ const summary = computed(() => {
     return n ? n + ' ' + (status === LinkDisposition.CheckExisting ? 'to check' : dispositions[status].label.toLowerCase()) : ''
   }).filter(Boolean)
   const ambiguous = reports.value.reduce((sum, r) => sum + (r.report?.applicationLinks?.ambiguous ?? 0), 0)
-  if (ambiguous) parts.push(ambiguous + ' ambiguous')
-  return parts.join(' · ') || 'No unique matches found. Check client names and visibility.'
+  if (ambiguous && !props.scope) parts.push(ambiguous + ' ambiguous')
+  return parts.join(' · ') || (props.busy ? 'Checking visible activity…' : props.scope
+    ? 'No unique match for this record in the visible results.' : 'No unique matches found. Check client names and visibility.')
 })
 const warnings = computed(() => reports.value.flatMap(({ source, report }) => {
   switch (report?.applicationLinks?.coverage) {
@@ -126,8 +139,8 @@ watch(() => props.results, () => { expanded.value = ''; limit.value = 5 })
 .pair { grid-template-columns: minmax(0,1fr) 9.2rem minmax(0,1.12fr); gap: .75rem; }
 .app, .verb, .explain, .evidence { display: flex; align-items: center; gap: .55rem; }
 .app { color: inherit; text-decoration: none; }
-.app:hover strong { text-decoration: underline; }
-.app .q-icon, .app:hover { color: var(--q-primary); }
+a.app:hover strong { text-decoration: underline; }
+.app .q-icon, a.app:hover { color: var(--q-primary); }
 .verb { color: var(--fuse-text-muted); font-size: .81rem; }
 .verb .q-icon { color: var(--q-primary); }
 small { display: block; font-size: .81rem; color: var(--fuse-text-muted); margin-block-start: .16rem; }

@@ -46,7 +46,7 @@
     </section>
 
     <ApplicationLinks v-if="store.hasPermission('application:read')" :rows="rows" :results="results"
-      :resources="data?.resources" :busy="!!progress" @review="reviewLink" />
+      :resources="data?.resources" :busy="!!progress" @imported="inspect" />
     <div v-if="!results.length && !progress && !cancelled" class="panel empty">
       <q-icon name="compare_arrows" size="36px" color="primary" />
       <h2>See what’s already documented</h2>
@@ -106,8 +106,8 @@
       </div>
     </section>
     <ReviewImportDialog v-if="active" :open="true" :source="active.source" :item="active.candidate.item"
-      :instances="instances" :inference="inference" :owner-instance-id="active.candidate.ownerInstanceId" :require-instance="active.match === DiscoveryMatch.Linked"
-      @close="active = undefined; inference = undefined" @imported="inspect(active.source)" />
+      :instances="instances" :owner-instance-id="active.candidate.ownerInstanceId" :require-instance="active.match === DiscoveryMatch.Linked"
+      @close="active = undefined" @imported="inspect(active.source)" />
   </template>
 </template>
 
@@ -121,7 +121,6 @@ import { canImport, filters, instanceOptions, matchDetails, sourceName, type Dis
 import { integrationProviders } from '../integrations/integrationProviders'
 import { providerNames } from '../integrations/reviewDisplay'
 import ApplicationLinks from './ApplicationLinks.vue'
-import type { LinkRow } from '../../utils/applicationLinks'
 import ReviewImportDialog from '../integrations/ReviewImportDialog.vue'
 
 const store = useFuseStore()
@@ -132,11 +131,6 @@ const options = computed(() => [{ label: 'All connections (' + sources.value.len
   ...sources.value.map(s => ({ label: sourceName(s), value: s.id! }))])
 const noCoverage = computed(() => results.value.every(r => !r.report || ['unavailable', 'denied'].includes(r.report.coverage ?? '')))
 const active = shallowRef<DiscoveryRow>()
-const inference = shallowRef<LinkRow>()
-function reviewLink(item: LinkRow) {
-  inference.value = item
-  active.value = item.row
-}
 const search = ref('')
 const filterIndex = ref(0)
 const page = ref(1)

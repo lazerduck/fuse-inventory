@@ -83,11 +83,13 @@ export function relationshipIndex(map?: IRelationshipMap) {
     const operational = link.type === RelationshipType.DependsOn || link.type === RelationshipType.UsesChannel || via
     const caption = operational && !via && dep?.interaction ? interactionLabels[dep.interaction] : verb
     const credential = dep?.accountId ? nodes.get('account-' + dep.accountId) : dep?.identityId ? nodes.get('identity-' + dep.identityId) : undefined
+    const confirmation = dep?.discoveryConfirmedAt ? 'Confirmed via discovery · ' + dep.discoveryConfirmedAt.toLocaleDateString() : undefined
     const context = operational ? [via ? undefined : dep?.subscription, dep?.purpose, credential ? 'As ' + credential.name : undefined, dep?.severity === 'Partial' ? 'Partial impact' : undefined,
       link.resolvedFromApplication ? 'Matched by environment' : undefined,
-      dep?.discoveryConfirmedAt ? 'Confirmed via discovery · ' + dep.discoveryConfirmedAt.toLocaleDateString() : undefined] : [link.detail]
+      confirmation] : [link.detail]
     const channel = dep?.channelId && nodes.get(`channel-${dep.targetId}-${dep.channelId}`)
-    const description = link.type === RelationshipType.AuthenticatesAs && link.detail ? 'For ' + link.detail : context.filter(Boolean).join(' · ')
+    const description = link.type === RelationshipType.AuthenticatesAs && link.detail
+      ? ['For ' + link.detail, confirmation].filter(Boolean).join(' · ') : context.filter(Boolean).join(' · ')
     // A scoped dependency appears once on each page. Show the channel on the instance
     // and its broker as context, and retain the direct incoming link on the broker.
     const summarized = (link.type === RelationshipType.DependsOn && channel) ||
