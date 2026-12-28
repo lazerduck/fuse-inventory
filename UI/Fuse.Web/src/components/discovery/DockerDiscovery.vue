@@ -11,7 +11,7 @@
         <div class="heading">
           <span class="icon"><q-icon name="view_in_ar" size="24px" /></span>
           <div><h2>Docker workloads</h2>
-            <span class="muted">{{ currentCount }} observed · {{ linkedCount }} linked · {{ reportingCount }} active {{ reportingCount === 1 ? 'host' : 'hosts' }}</span>
+            <span class="muted">{{ currentCount }} observed · {{ linkedCount }} linked<span v-if="missingCount"> · {{ missingCount }} unobserved</span> · {{ reportingCount }} active {{ reportingCount === 1 ? 'host' : 'hosts' }}</span>
           </div>
         </div>
         <q-input v-if="hosts.length" outlined dense clearable class="search" v-model="search" label="Search hosts or workloads">
@@ -37,7 +37,7 @@
       <h2>No matching workloads or hosts</h2>
       <q-btn flat no-caps color="primary" label="Clear search" @click="search = ''" />
     </div>
-    <section v-for="{ host, rows } in visible" :key="host.target!.platformId + '/' + host.target!.nodeId" class="panel"
+    <section v-for="{ host, rows, missing } in visible" :key="host.target!.platformId + '/' + host.target!.nodeId" class="panel"
       :aria-label="hostName(host)">
       <div class="host">
         <div class="heading">
@@ -55,6 +55,23 @@
           :to="{ name: 'relationships', query: { focus: 'platform-' + host.target!.platformId } }"><q-tooltip>Explore platform</q-tooltip></q-btn>
       </div>
       <p v-if="notice(host)" class="note">{{ notice(host) }}</p>
+      <article v-for="row in missing" :key="row.instanceId" class="workload" :aria-label="'Unobserved workloads for ' + names.get(row.instanceId!)">
+        <div class="observed">
+          <span class="icon"><q-icon name="layers" size="21px" /></span>
+          <div>
+            <strong>{{ names.get(row.instanceId!) || 'Application instance' }}</strong>
+            <div class="muted">{{ row.count }} {{ row.count === 1 ? 'workload' : 'workloads' }} · Last confirmed {{ row.lastConfirmedAt?.toLocaleDateString() }}</div>
+          </div>
+        </div>
+        <div class="resolution">
+          <span class="match Unobserved"><q-icon name="visibility_off" size="16px" /> Unobserved</span>
+          <div class="muted">Check the service and discovery label. Hosting is unchanged.</div>
+        </div>
+        <div class="actions">
+          <q-btn flat no-caps color="primary" icon="account_tree" label="Explore instance"
+            :to="{ name: 'relationships', query: { focus: 'appi-' + row.instanceId } }" />
+        </div>
+      </article>
       <article v-for="item in rows" :key="item.containerId" class="workload" :aria-label="item.name">
         <div class="observed">
           <span class="icon"><q-icon name="view_in_ar" size="21px" /></span>
@@ -135,14 +152,17 @@ const current = computed(() => hosts.value.filter(isCurrent).flatMap(h => h.cand
 const reportingCount = computed(() => hosts.value.filter(isCurrent).length)
 const currentCount = computed(() => current.value.length)
 const linkedCount = computed(() => current.value.filter(i => i.match === DockerMatch.Linked).length)
+const missingCount = computed(() => hosts.value.flatMap(h => h.unobserved ?? []).reduce((sum, row) => sum + (row.count ?? 0), 0))
 const visible = computed(() => {
   const query = search.value?.trim().toLowerCase()
   return hosts.value.flatMap(host => {
     const rows = host.candidates ?? []
-    if (!query || hostName(host).toLowerCase().includes(query)) return [{ host, rows }]
+    const missing = host.unobserved ?? []
+    if (!query || hostName(host).toLowerCase().includes(query)) return [{ host, rows, missing }]
     const matches = rows.filter(i => [i.name, i.project, i.image, i.service, i.instanceId && names.value.get(i.instanceId), i.match]
       .join(' ').toLowerCase().includes(query))
-    return matches.length ? [{ host, rows: matches }] : []
+    const absent = missing.filter(i => ('Unobserved ' + (names.value.get(i.instanceId!) ?? '')).toLowerCase().includes(query))
+    return matches.length || absent.length ? [{ host, rows: matches, missing: absent }] : []
   })
 })
 const reviewable = (i: DockerCandidate) => i.match === DockerMatch.Suggested || i.match === DockerMatch.Ambiguous || i.match === DockerMatch.Unmatched

@@ -18,7 +18,7 @@ public sealed class DockerDiscoveryTests
         Assert.Equal("/usr/bin/docker", command.FileName);
         Assert.False(command.UseShellExecute);
         Assert.Equal(["--host", "unix:///var/run/docker.sock", "container", "ls", "--no-trunc",
-            "--filter", "status=running", "--filter", "label=io.fuse-inventory.discover=true", "--format"],
+            "--last", "51", "--filter", "status=running", "--filter", "label=io.fuse-inventory.discover=true", "--format"],
             command.ArgumentList.SkipLast(1));
         var format = command.ArgumentList.Last();
         Assert.Contains(".ID", format);

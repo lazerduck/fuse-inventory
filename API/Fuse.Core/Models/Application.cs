@@ -49,7 +49,7 @@ public record ApplicationInstance
     public IReadOnlyList<DockerHostingEvidence>? DockerEvidence { get; init; }
 }
 
-public sealed record DockerHostingEvidence(Guid WorkloadId, DateTime ConfirmedAt);
+public sealed record DockerHostingEvidence(Guid WorkloadId, DateTime ConfirmedAt, Guid? SourceId = null);
 
 public record ApplicationInstanceDependency
 (

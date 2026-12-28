@@ -28,6 +28,8 @@ internal static class DockerDiscovery
             ArgumentList =
             {
                 "--host", "unix:///var/run/docker.sock", "container", "ls", "--no-trunc",
+                // Read one extra matching row to distinguish an exact fit from a partial listing.
+                "--last", (DockerReport.MaxItems + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--filter", "status=running", "--filter", "label=io.fuse-inventory.discover=true",
                 "--format", Format
             }

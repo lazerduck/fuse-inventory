@@ -33679,6 +33679,7 @@ export class DockerHostView implements IDockerHostView {
   checkedAt?: Date | undefined;
   observedAt?: Date | undefined;
   candidates?: DockerCandidate[] | undefined;
+  unobserved?: DockerMissing[] | undefined;
 
   constructor(data?: IDockerHostView) {
     if (data) {
@@ -33711,6 +33712,11 @@ export class DockerHostView implements IDockerHostView {
         for (let item of _data["candidates"])
           this.candidates!.push(DockerCandidate.fromJS(item));
       }
+      if (Array.isArray(_data["unobserved"])) {
+        this.unobserved = [] as any;
+        for (let item of _data["unobserved"])
+          this.unobserved!.push(DockerMissing.fromJS(item));
+      }
     }
   }
 
@@ -33741,6 +33747,11 @@ export class DockerHostView implements IDockerHostView {
       for (let item of this.candidates)
         data["candidates"].push(item ? item.toJSON() : (undefined as any));
     }
+    if (Array.isArray(this.unobserved)) {
+      data["unobserved"] = [];
+      for (let item of this.unobserved)
+        data["unobserved"].push(item ? item.toJSON() : (undefined as any));
+    }
     return data;
   }
 }
@@ -33754,11 +33765,13 @@ export interface IDockerHostView {
   checkedAt?: Date | undefined;
   observedAt?: Date | undefined;
   candidates?: DockerCandidate[] | undefined;
+  unobserved?: DockerMissing[] | undefined;
 }
 
 export class DockerHostingEvidence implements IDockerHostingEvidence {
   workloadId?: string;
   confirmedAt?: Date;
+  sourceId?: string | undefined;
 
   constructor(data?: IDockerHostingEvidence) {
     if (data) {
@@ -33775,6 +33788,7 @@ export class DockerHostingEvidence implements IDockerHostingEvidence {
       this.confirmedAt = _data["confirmedAt"]
         ? new Date(_data["confirmedAt"].toString())
         : (undefined as any);
+      this.sourceId = _data["sourceId"];
     }
   }
 
@@ -33791,6 +33805,7 @@ export class DockerHostingEvidence implements IDockerHostingEvidence {
     data["confirmedAt"] = this.confirmedAt
       ? this.confirmedAt.toISOString()
       : (undefined as any);
+    data["sourceId"] = this.sourceId;
     return data;
   }
 }
@@ -33798,6 +33813,7 @@ export class DockerHostingEvidence implements IDockerHostingEvidence {
 export interface IDockerHostingEvidence {
   workloadId?: string;
   confirmedAt?: Date;
+  sourceId?: string | undefined;
 }
 
 export class DockerLinkPreview implements IDockerLinkPreview {
@@ -33867,6 +33883,54 @@ export enum DockerMatch {
   Conflict = "Conflict",
   Linked = "Linked",
   Inactive = "Inactive",
+}
+
+export class DockerMissing implements IDockerMissing {
+  instanceId?: string;
+  count?: number;
+  lastConfirmedAt?: Date;
+
+  constructor(data?: IDockerMissing) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.instanceId = _data["instanceId"];
+      this.count = _data["count"];
+      this.lastConfirmedAt = _data["lastConfirmedAt"]
+        ? new Date(_data["lastConfirmedAt"].toString())
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): DockerMissing {
+    data = typeof data === "object" ? data : {};
+    let result = new DockerMissing();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["instanceId"] = this.instanceId;
+    data["count"] = this.count;
+    data["lastConfirmedAt"] = this.lastConfirmedAt
+      ? this.lastConfirmedAt.toISOString()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface IDockerMissing {
+  instanceId?: string;
+  count?: number;
+  lastConfirmedAt?: Date;
 }
 
 export class DockerReceipt implements IDockerReceipt {

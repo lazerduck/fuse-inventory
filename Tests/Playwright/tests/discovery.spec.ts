@@ -87,7 +87,8 @@ test('Docker discovery disambiguates instances and prevents a stale report from 
   } }));
   await page.route('**/api/discovery/docker', route => route.fulfill({ json: [{
     platform: host, target: { platformId }, coverage: state, lastSeenAt: now, observedAt: now,
-    candidates: [state === 'stale' ? { ...candidate, match: 'Inactive' } :
+    unobserved: state === 'complete' ? [{ instanceId, count: 1, lastConfirmedAt: now }] : [],
+    candidates: state === 'complete' ? [] : [state === 'stale' ? { ...candidate, match: 'Inactive' } :
       saved ? { ...candidate, instanceId, match: 'Linked', reason: 'Confirmed association.' } : candidate]
   }] }));
   await page.route('**/api/discovery/docker/preview', route => {
@@ -117,9 +118,16 @@ test('Docker discovery disambiguates instances and prevents a stale report from 
   await expect(dialog.getByRole('link', { name: 'Explore relationships' })).toHaveAttribute('href', '/relationships?focus=appi-' + instanceId);
   await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('Confirmed association.')).toBeVisible();
+  state = 'complete';
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  const absent = page.getByRole('article', { name: /Unobserved workloads for Checkout/ });
+  await expect(absent).toContainText('Hosting is unchanged');
+  await expect(absent.getByRole('link', { name: 'Explore instance' })).toHaveAttribute('href', '/relationships?focus=appi-' + instanceId);
+  await expect(page.getByRole('button', { name: /Review link|Match instance/ })).toHaveCount(0);
   state = 'stale';
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(page.getByText(/No recent report/)).toBeVisible();
+  await expect(absent).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Review link|Match instance/ })).toHaveCount(0);
   await page.getByText('Set up Docker discovery').click();
   await page.getByRole('combobox', { name: /Instance for label/ }).click();

@@ -12,10 +12,12 @@ public enum DockerMatch { Suggested, Ambiguous, Unmatched, Conflict, Linked, Ina
 
 public sealed record DockerCandidate(string ContainerId, string Name, string Image, string? Project, string? Service,
     DockerMatch Match, string Reason, Guid? InstanceId = null, Guid[]? Options = null);
+public sealed record DockerMissing(Guid InstanceId, int Count, DateTime LastConfirmedAt);
 public sealed record DockerHostView(AgentTarget Target, string Platform, string? Node, string Coverage,
-    DateTime LastSeenAt, DateTime? CheckedAt, DateTime? ObservedAt, IReadOnlyList<DockerCandidate> Candidates);
+    DateTime LastSeenAt, DateTime? CheckedAt, DateTime? ObservedAt, IReadOnlyList<DockerCandidate> Candidates,
+    IReadOnlyList<DockerMissing> Unobserved);
 public sealed record DockerSelection(AgentTarget Target, string ContainerId, Guid InstanceId);
-public sealed record DockerLinkPlan(DockerSelection Selection, Guid WorkloadId, string Workload, string Image,
+public sealed record DockerLinkPlan(DockerSelection Selection, Guid WorkloadId, Guid SourceId, string Workload, string Image,
     string Platform, string? Node, Guid ApplicationId, string Application, Guid EnvironmentId, bool SetPlatform, string Reason);
 public sealed record DockerReceipt(Guid InstanceId, Guid PlatformId, bool Linked);
 
@@ -30,14 +32,17 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
             if (!host.Target.ExistsIn(inventory)) continue;
             var (platform, node) = Names(inventory, host.Target);
             var candidates = new List<DockerCandidate>();
+            var seen = new HashSet<Guid>();
             foreach (var group in host.Items.GroupBy(item => Identity(host, item)))
             {
+                seen.Add(group.Key);
                 var match = index.Match(host, group.Key, group);
                 foreach (var item in group)
                     candidates.Add(new(item.ContainerId, item.Name, item.Image, item.Project, item.Service,
                         match.Match, match.Reason, match.InstanceId, match.Options));
             }
-            results.Add(new(host.Target, platform, node, host.Coverage, host.LastSeenAt, host.CheckedAt, host.ObservedAt, candidates));
+            results.Add(new(host.Target, platform, node, host.Coverage, host.LastSeenAt, host.CheckedAt, host.ObservedAt,
+                candidates, index.Unobserved(host, seen)));
         }
         return results.OrderBy(x => x.Platform).ThenBy(x => x.Node).ToArray();
     }
@@ -58,6 +63,14 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
         return new Guid(SHA256.HashData(bytes).AsSpan(0, 16));
     }
 
+    // Store a one-way reference to the reporting source so a different node
+    // or a newly paired agent can never establish absence on the original host.
+    private static Guid SourceId(DockerObservation host)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { host.EnrollmentId, host.Target });
+        return new Guid(SHA256.HashData(bytes).AsSpan(0, 16));
+    }
+
     private sealed record Resolution(DockerMatch Match, string Reason, Guid? InstanceId = null, Guid[]? Options = null);
     private sealed record Entry(Models.Application Application, ApplicationInstance Instance);
     private sealed class InventoryIndex
@@ -65,13 +78,26 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
         public readonly Dictionary<Guid, Entry> Instances;
         private readonly ILookup<string, Entry> names;
         private readonly ILookup<Guid, Guid> evidence;
+        private readonly ILookup<Guid?, (ApplicationInstance Instance, DockerHostingEvidence Evidence)> bySource;
 
         public InventoryIndex(Snapshot inventory)
         {
             Instances = inventory.Applications.SelectMany(a => a.Instances.Select(i => new Entry(a, i))).ToDictionary(e => e.Instance.Id);
             names = Instances.Values.ToLookup(e => e.Application.Name, StringComparer.OrdinalIgnoreCase);
-            evidence = Instances.Values.SelectMany(e => (e.Instance.DockerEvidence ?? [])
-                .Select(d => (d.WorkloadId, e.Instance.Id))).ToLookup(x => x.WorkloadId, x => x.Id);
+            var associations = Instances.Values.SelectMany(e => (e.Instance.DockerEvidence ?? [])
+                .Select(d => (e.Instance, Evidence: d))).ToArray();
+            evidence = associations.ToLookup(x => x.Evidence.WorkloadId, x => x.Instance.Id);
+            bySource = associations.ToLookup(x => x.Evidence.SourceId);
+        }
+
+        public DockerMissing[] Unobserved(DockerObservation host, HashSet<Guid> seen)
+        {
+            if (host.Coverage != "complete") return [];
+            return bySource[SourceId(host)]
+                .Where(row => row.Instance.PlatformId == host.Target.PlatformId && !seen.Contains(row.Evidence.WorkloadId))
+                .GroupBy(row => row.Instance.Id)
+                .Select(group => new DockerMissing(group.Key, group.Count(), group.Max(row => row.Evidence.ConfirmedAt)))
+                .ToArray();
         }
 
         public Resolution Match(DockerObservation host, Guid key, IEnumerable<DockerWorkload> group)
@@ -132,7 +158,7 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
             return Result<DockerLinkPlan>.Failure("This instance is already hosted elsewhere. Check it before moving it.", ErrorType.Conflict);
 
         var (platform, node) = Names(inventory, selection.Target);
-        return Result<DockerLinkPlan>.Success(new(selection, key, item.Name, item.Image, platform, node,
+        return Result<DockerLinkPlan>.Success(new(selection, key, SourceId(host), item.Name, item.Image, platform, node,
             entry.Application.Id, entry.Application.Name, entry.Instance.EnvironmentId, entry.Instance.PlatformId is null, match.Reason));
     }
 
@@ -163,7 +189,7 @@ public sealed class DockerDiscoveryService(IAgentReportingStore agents, IFuseSto
             var updated = instance with
             {
                 PlatformId = platformId, UpdatedAt = now,
-                DockerEvidence = [.. evidence, new(plan.WorkloadId, now)]
+                DockerEvidence = [.. evidence, new(plan.WorkloadId, now, plan.SourceId)]
             };
             var changed = app with
             {

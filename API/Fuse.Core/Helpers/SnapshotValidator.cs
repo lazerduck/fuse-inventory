@@ -185,6 +185,7 @@ public static class SnapshotValidator
                 errs.Add("RabbitMQ integration requires an existing RabbitMQ message broker.");
         if(s.RabbitMqIntegrations.GroupBy(x=>x.MessageBrokerId).Any(x=>x.Count()>1) || s.RabbitMqIntegrations.GroupBy(x=>x.Id).Any(x=>x.Count()>1)) errs.Add("Duplicate RabbitMQ integration.");
         // Applications and Instances
+        var workloads = new HashSet<Guid>();
         foreach (var app in s.Applications)
         {
             TagsMustExist(app.TagIds, $"Application {app.Id}");
@@ -196,6 +197,11 @@ public static class SnapshotValidator
                 if (inst.PlatformId is Guid ipid && !platforms.ContainsKey(ipid))
                     errs.Add($"ApplicationInstance {inst.Id}: platform {inst.PlatformId} not found");
                 TagsMustExist(inst.TagIds, $"ApplicationInstance {inst.Id}");
+
+                foreach (var entry in inst.DockerEvidence ?? [])
+                    if (!inst.PlatformId.HasValue || entry is null || entry.WorkloadId == Guid.Empty ||
+                        entry.SourceId == Guid.Empty || entry.ConfirmedAt == default || !workloads.Add(entry.WorkloadId))
+                        errs.Add($"ApplicationInstance {inst.Id}: invalid or duplicate Docker association");
 
                 if (inst.Dependencies.Select(d => d.Id).Distinct().Count() != inst.Dependencies.Count)
                     errs.Add($"ApplicationInstance {inst.Id}: duplicate dependency IDs");

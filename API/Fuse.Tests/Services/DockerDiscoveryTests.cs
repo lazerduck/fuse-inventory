@@ -147,6 +147,50 @@ public sealed class DockerDiscoveryTests
         Assert.Null(Instance.DockerEvidence);
     }
 
+    [Fact]
+    public async Task OnlyCompleteReportsFromTheOriginalEnrollmentCanFlagMissingWorkloads()
+    {
+        await Seed();
+        var plan = service.Preview(Current, Selection).Value!;
+        Assert.True((await service.ApplyAsync(plan, _ => true, default)).IsSuccess);
+        var saved = Current;
+        Assert.Empty(SnapshotValidator.Validate(saved));
+        var original = host;
+        foreach (var changed in new[]
+        {
+            original with { Items = [], Coverage = "limited" },
+            original with { Items = [], Coverage = "unavailable" },
+            original with { Items = [], Coverage = "stale" },
+            original with { Items = [], Coverage = "disabled" },
+            original with { Items = [], EnrollmentId = Guid.NewGuid() },
+            original with { Items = [item with { ContainerId = new string('b', 64), Name = "shop-worker-4" }] }
+        })
+        {
+            host = changed;
+            Assert.Empty(Assert.Single(service.Discover(Current)).Unobserved);
+        }
+
+        host = original with { Items = [] };
+        var missing = Assert.Single(Assert.Single(service.Discover(Current)).Unobserved);
+        Assert.Equal(instance, missing.InstanceId);
+        Assert.Equal(1, missing.Count);
+        Assert.Equal(Instance.DockerEvidence!.Single().ConfirmedAt, missing.LastConfirmedAt);
+        Assert.Same(saved, Current);
+        Assert.Equal(platform, Instance.PlatformId);
+        host = original;
+        Assert.Empty(Assert.Single(service.Discover(Current)).Unobserved);
+        Assert.Equal(DockerMatch.Linked, Candidate.Match);
+        Assert.Single(audit.Logs);
+
+        var entry = Instance.DockerEvidence!.Single();
+        foreach (var invalid in new DockerHostingEvidence[][] { [entry, entry], [null!], [entry with { WorkloadId = Guid.Empty }] })
+        {
+            var broken = saved with { Applications = [saved.Applications.Single() with
+                { Instances = [Instance with { DockerEvidence = invalid }] }] };
+            Assert.Contains(SnapshotValidator.Validate(broken), error => error.Contains("Docker association"));
+        }
+    }
+
     private Task Grant(params string[] permissions) => store.UpdateAsync(s => s with
     {
         SecurityContext = s.SecurityContext with { Posture = SecurityPosture.FullyRestricted,
