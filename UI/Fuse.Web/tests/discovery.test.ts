@@ -30,6 +30,7 @@ describe('discovery and relationship navigation', () => {
 
   it('retains scope, includes only safe actions and avoids treating a failed read as evidence', () => {
     const rows = discoveryRows([{ source, report }, { source, error: 'failed' },
+      { source, report: new DiscoveryReport({ ...report, coverage: 'denied' }) },
       { source, report: new DiscoveryReport({ ...report, coverage: 'unavailable' }) }])
     expect(rows).toHaveLength(5)
     expect(new Set(rows.map(r => r.key)).size).toBe(5)

@@ -19,7 +19,7 @@ public sealed partial class ReviewImportService
         var snapshot = await store.GetAsync(ct);
         if (!ReviewSources.All(snapshot).Contains(source))
             return Result<DiscoveryReport>.Failure("The connection changed during discovery. Refresh and try again.", ErrorType.Conflict);
-        if (observation.Coverage == "unavailable")
+        if (observation.Coverage is "denied" or "unavailable")
             return Result<DiscoveryReport>.Success(new(observation.CheckedAt, observation.Coverage, []));
 
         var candidates = new List<DiscoveryCandidate>();
@@ -68,7 +68,7 @@ public sealed partial class ReviewImportService
                 observed.Contains((kind, origin.Scope, origin.ExternalName))) return;
             var item = new ObservedItem(kind, origin.ExternalName, origin.Scope, "unknown", origin.NativeId);
             var selection = new ImportSelection(source.Provider, source.Id, item);
-            if (!canRead(snapshot, selection) || Origin(snapshot, selection).ResourceFingerprint != origin.ResourceFingerprint) return;
+            if (!observation.CanEstablishAbsence(item) || !canRead(snapshot, selection) || Origin(snapshot, selection).ResourceFingerprint != origin.ResourceFingerprint) return;
             candidates.Add(new(item, DiscoveryMatch.Unobserved, id,
                 "Previously imported but absent from this result. Check the connection and visibility before changing inventory."));
         }

@@ -18,8 +18,7 @@
         </p>
         <template v-else-if="!preview">
           <div><strong>{{ hostName }}</strong><div class="muted">{{ item.reason }}</div></div>
-          <q-select v-if="choices.length" v-model="instanceId" outlined map-options emit-value
-            :options="choices" label="Application instance" :readonly="!!item.instanceId" :disable="busy" />
+          <InstancePicker v-if="choices.length" v-model="instanceId" :options="choices" :readonly="!!item.instanceId" :disable="busy" />
           <p v-else>No matching application instances are available. Refresh discovery or add the instance first.</p>
           <p class="muted">Preview verifies the latest report. Fuse will never move an instance from another platform here.</p>
         </template>
@@ -55,6 +54,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { ConfirmDockerLink, DockerSelection, type DockerHostView, type DockerCandidate, type DockerLinkPreview, type DockerReceipt } from 'api/client'
 import { useFuseClient } from '../../composables/useFuseClient'
+import InstancePicker from './InstancePicker.vue'
 import { reviewError } from '../integrations/reviewDisplay'
 
 const props = defineProps<{ host: DockerHostView; item: DockerCandidate; instances: { value: string; label: string }[] }>()

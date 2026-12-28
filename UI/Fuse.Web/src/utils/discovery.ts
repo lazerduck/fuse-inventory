@@ -54,7 +54,7 @@ export function inventoryKey(source: ReviewSource, kind?: string, id?: string) {
 export function discoveryRows(results: ScanResult[]) {
   const rows: DiscoveryRow[] = []
   for (const { source, report } of results) {
-    if (report?.coverage === 'unavailable') continue
+    if (report?.coverage === 'unavailable' || report?.coverage === 'denied') continue
     for (const candidate of report?.candidates ?? []) {
       const { item, match, inventoryId } = candidate
       if (!item || !match || !matchDetails[match]) continue

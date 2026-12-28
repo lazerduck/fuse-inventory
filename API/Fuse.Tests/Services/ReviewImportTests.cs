@@ -130,7 +130,9 @@ public class ReviewImportTests
         coverage = "partial";
         var missing = await Compare();
         Assert.Equal("limited", missing.Coverage);
-        Assert.Equal(id, Assert.Single(missing.Candidates, x => x.Match == DiscoveryMatch.Unobserved).InventoryId);
+        Assert.DoesNotContain(missing.Candidates, x => x.Match == DiscoveryMatch.Unobserved);
+        coverage = "complete";
+        Assert.Equal(id, Assert.Single((await Compare()).Candidates, x => x.Match == DiscoveryMatch.Unobserved).InventoryId);
         rabbit.Setup(r => r.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(
             Result<RabbitMqDiscoveryResponse>.Failure("internal connection error"));
         var failed = await Compare();
@@ -247,6 +249,35 @@ public class ReviewImportTests
         var accounts = (await store.GetAsync()).Accounts;
         Assert.Equal(sources.Order(), accounts.Select(a => a.ImportedFrom!.Scope).Order());
         Assert.All(accounts, a => Assert.Equal(a.Parameters!["authSource"], a.ImportedFrom!.Scope));
+    }
+
+    [Fact]
+    public async Task AnAuthenticatedButDeniedClientListCannotSuggestAClientDisappeared()
+    {
+        await Seed();
+        var connection = new KeycloakIntegration(integration, "realm", new("https://kc.test/realms/commerce"),
+            "reader", "protected", now, now);
+        await store.UpdateAsync(s => s with { KeycloakIntegrations = [connection] });
+        var source = ReviewSources.All(store.Current!).Single(s => s.Provider == "keycloak");
+        var status = "complete";
+        bool visible = true;
+        kc.Setup(k => k.DiscoverAsync(integration, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            Result<KeycloakDiscoveryResponse>.Success(new(connection.Issuer, now, "authenticated", status,
+                visible ? [new("client-id", "web", true, false, null, "denied", [], [])] : [], [])));
+        var plan = (await service.PreviewAsync(new("keycloak", integration,
+            new("client", "web", connection.Issuer.AbsoluteUri), instance), default)).Value!;
+        Assert.True((await service.ApplyAsync(plan, default)).Value!.Created);
+        visible = false;
+        foreach (var (providerStatus, expected) in new[] { ("denied", "denied"), ("timeout", "unavailable"),
+            ("limited", "limited"), ("complete", "complete") })
+        {
+            status = providerStatus;
+            var report = (await service.CompareAsync(source, (_, _) => true, default)).Value!;
+            Assert.Equal(expected, report.Coverage);
+            if (expected == "complete") Assert.Equal(DiscoveryMatch.Unobserved, Assert.Single(report.Candidates).Match);
+            else Assert.Empty(report.Candidates);
+            Assert.Single(store.Current!.Accounts);
+        }
     }
 
     [Fact]

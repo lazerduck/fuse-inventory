@@ -36,6 +36,7 @@
           <span v-if="error">{{ error }}</span>
           <span v-else-if="report?.coverage === 'complete'">Complete</span>
           <span v-else-if="report?.coverage === 'limited'">Limited visibility · Some items may be hidden</span>
+          <span v-else-if="report?.coverage === 'denied'">Access denied · Check the inspector’s read permissions</span>
           <span v-else>Unavailable · Check the connection and access</span>
           <span class="muted checked" v-if="report?.checkedAt">{{ report.checkedAt.toLocaleString() }}</span>
           <q-btn dense flat no-caps color="primary" icon="refresh" :aria-label="'Recheck ' + source.name"
@@ -124,7 +125,7 @@ const { data } = useRelationships()
 const instances = computed(() => instanceOptions(data.value?.resources))
 const options = computed(() => [{ label: 'All connections (' + sources.value.length + ')', value: '' },
   ...sources.value.map(s => ({ label: sourceName(s), value: s.id! }))])
-const noCoverage = computed(() => results.value.every(r => !r.report || r.report.coverage === 'unavailable'))
+const noCoverage = computed(() => results.value.every(r => !r.report || ['unavailable', 'denied'].includes(r.report.coverage ?? '')))
 const active = shallowRef<DiscoveryRow>()
 const search = ref('')
 const filterIndex = ref(0)

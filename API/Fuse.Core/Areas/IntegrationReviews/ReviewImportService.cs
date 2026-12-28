@@ -25,18 +25,30 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
     public async Task<IReadOnlyList<ObservedItem>> DiscoverAsync(string provider, Guid id, CancellationToken ct) =>
         (await ObserveAsync(provider, id, ct)).Items;
 
-    private sealed record Observation(IReadOnlyList<ObservedItem> Items, string Coverage, DateTimeOffset CheckedAt);
+    private sealed record Observation(IReadOnlyList<ObservedItem> Items, string Coverage, DateTimeOffset CheckedAt,
+        Func<ObservedItem, bool>? CompleteScope = null)
+    {
+        public bool CanEstablishAbsence(ObservedItem item) => Coverage == "complete" || CompleteScope?.Invoke(item) == true;
+    }
 
     // Preserve the difference between a successful empty list and a failed inspection,
     // even for providers that report failures in a successful transport response.
     private async Task<Observation> ObserveAsync(string provider, Guid id, CancellationToken ct)
     {
-        static Observation Read(DateTimeOffset at, string status, IEnumerable<ObservedItem> rows)
+        static Observation Read(DateTimeOffset at, string status, IEnumerable<ObservedItem> rows,
+            Func<ObservedItem, bool>? completeScope = null)
         {
             var items = rows.Distinct().OrderBy(i => i.Kind).ThenBy(i => i.Name, StringComparer.Ordinal)
                 .ThenBy(i => i.Scope, StringComparer.Ordinal).ToArray();
-            var coverage = status == "unavailable" && items.Length == 0 ? "unavailable" : Coverage(status);
-            return new(items, coverage, at);
+            var coverage = status switch
+            {
+                "complete" or "visible" => "complete",
+                "limited" or "partial" or "limit-reached" or "truncated" => "limited",
+                _ when items.Length > 0 => "limited",
+                "denied" or "permission-denied" => "denied",
+                _ => "unavailable"
+            };
+            return new(items, coverage, at, completeScope);
         }
 
         switch (provider)
@@ -45,20 +57,32 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                 return Read(pg.ObservedAt, pg.ConnectionStatus == "connected" ? pg.RolesStatus : "unavailable",
                     pg.Roles.Where(r => r.CanLogin).Select(r => new ObservedItem("account", r.Name, "cluster", Coverage(pg.RolesStatus))));
             case "redis" when (await redis.DiscoverAsync(id, ct)).Value is {} cache:
-                var acl = cache.AclComplete ? cache.AclStatus : "limited";
+                var acl = !cache.AclComplete && cache.AclStatus == "complete" ? "limited" : cache.AclStatus;
                 return Read(cache.ObservedAt, cache.ConnectionStatus == "connected" ? acl : "unavailable",
                     cache.Users.Select(r => new ObservedItem("account", r.Username, "server", Coverage(acl))));
             case "mongodb" when (await mongo.DiscoverAsync(id, ct)).Value is {} db:
-                var complete = db.UserScopes.Count > 0 && db.UserScopes.All(u => u.Status == "complete");
-                return Read(db.ObservedAt, db.ConnectionStatus != "authenticated" ? "unavailable" : complete ? "complete" : "limited",
+                var scopes = db.UserScopes.ToDictionary(u => u.AuthenticationDatabase, u => u.Status, StringComparer.Ordinal);
+                var mongoCoverage = db.ConnectionStatus != "authenticated" || scopes.Count == 0 ? "unavailable"
+                    : scopes.Values.All(status => status == "complete") ? "complete"
+                    : scopes.Values.All(status => status == "denied") ? "denied" : "limited";
+                return Read(db.ObservedAt, mongoCoverage,
                     db.Users.Select(r => new ObservedItem("account", r.Username, r.AuthenticationDatabase,
-                        Coverage(db.UserScopes.FirstOrDefault(u => u.AuthenticationDatabase == r.AuthenticationDatabase)?.Status))));
+                        Coverage(scopes.GetValueOrDefault(r.AuthenticationDatabase)))),
+                    item => db.ConnectionStatus == "authenticated" && scopes.GetValueOrDefault(item.Scope) == "complete");
             case "servicebus" when (await bus.DiscoverAsync(id, ct)).Value is {} serviceBus:
-                return Read(serviceBus.ObservedAt, serviceBus.QueueVisibility is "visible" or "limited" ? serviceBus.QueueVisibility : "unavailable",
+                return Read(serviceBus.ObservedAt, serviceBus.QueueVisibility,
                     serviceBus.Queues.Select(q => new ObservedItem("queue", q.Name, "namespace", Coverage(serviceBus.QueueVisibility))));
             case "rabbitmq" when (await rabbit.DiscoverAsync(id, ct)).Value is {} mq:
-                var scope = mq.TopologyStatus == "complete" && mq.UsersStatus == "complete" ? "complete" : "limited";
-                return Read(mq.ObservedAt, mq.ConnectionStatus == "connected" ? scope : "unavailable", RabbitItems(mq));
+                var scope = (mq.TopologyStatus, mq.UsersStatus) switch
+                {
+                    ("complete", "complete") => "complete",
+                    ("denied", "denied") => "denied",
+                    ("complete" or "partial", _) or (_, "complete" or "partial") => "limited",
+                    _ => "unavailable"
+                };
+                return Read(mq.ObservedAt, mq.ConnectionStatus == "connected" ? scope : "unavailable", RabbitItems(mq),
+                    item => mq.ConnectionStatus == "connected" &&
+                        (item.Kind == "queue" ? mq.TopologyStatus : mq.UsersStatus) == "complete");
             case "keycloak" when (await keycloak.DiscoverAsync(id, ct)).Value is {} kc:
                 return Read(kc.ObservedAt, kc.ConnectionStatus == "authenticated" ? kc.ClientsStatus : "unavailable", ClientItems(kc));
             default:

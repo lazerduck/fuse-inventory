@@ -14,7 +14,7 @@
       <div>
         <h3>2. Label a Compose service</h3>
         <p>Choose an instance for an exact match, or leave it blank for name matching. Add the labels to the service and redeploy it.</p>
-        <q-select outlined dense v-model="instance" map-options emit-value clearable :options="instances" label="Instance for label (optional)" />
+        <InstancePicker dense v-model="instance" :options="instances" label="Instance for label (optional)" />
         <div class="snippet"><code>{{ labels }}</code>
           <q-btn flat dense round icon="content_copy" aria-label="Copy Compose labels" @click="copy(labels, 'Labels')" /></div>
         <p>The next check-in includes the container ID, name, image, Compose project and service, and any instance hint.</p>
@@ -25,6 +25,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import InstancePicker from './InstancePicker.vue'
 import { copyToClipboard } from 'quasar'
 
 defineProps<{ initiallyOpen: boolean; instances: { value: string; label: string }[] }>()

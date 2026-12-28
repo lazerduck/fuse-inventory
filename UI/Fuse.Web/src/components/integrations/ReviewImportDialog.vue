@@ -25,8 +25,8 @@
             <q-select v-model="selected" outlined label="Observed item" :options="items" :option-label="itemLabel" :disable="busy" />
             <p v-if="!busy && !items.length && !error">No importable items are visible with this connection and your permissions.</p>
           </template>
-          <q-select v-if="showInstance && instances.length" v-model="instanceId" outlined label="Application instance"
-            :options="instances" map-options emit-value clearable :disable="busy || !!ownerInstanceId"
+          <InstancePicker v-if="showInstance && instances.length" v-model="instanceId"
+            :options="instances" :disable="busy" :readonly="!!ownerInstanceId"
             :hint="selected?.kind === 'client' ? 'Choose the application that owns this client.' : requireInstance ? 'Choose the instance to link.' : 'Optional. Add a dependency to an application instance.'" />
           <p v-else-if="needsInstance">No application instances are available. Add an instance or check your permissions first.</p>
           <q-select v-if="withQueue" v-model="interaction" outlined label="Queue interaction" :options="directions" map-options emit-value :disable="busy" />
@@ -67,6 +67,7 @@ import { useFuseClient } from '../../composables/useFuseClient'
 import { useFuseStore } from '../../stores/FuseStore'
 import { interactionLabels, interactionsFor } from '../../utils/dependencyIntent'
 import { inventoryKey, sourceName } from '../../utils/discovery'
+import InstancePicker from '../discovery/InstancePicker.vue'
 import { reviewError } from './reviewDisplay'
 
 const props = defineProps<{
