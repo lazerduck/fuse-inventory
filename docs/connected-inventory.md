@@ -59,6 +59,27 @@ Review the destination and dependency in the preview, then confirm. The server b
 
 Connection inspection is on demand. For recurring checks of a documented expectation, see [integration reviews](integration-reviews.md).
 
+## Find application links
+
+Use **Find links** on a record in **Relationships** to check its visible connections. For example, start on an Orders database to find applications that use it. Start on an instance to check the databases and brokers in its environment and any eligible Keycloak realms. Applications include all their visible instances. For a broader comparison, use **Discovery → Connections → Inspect**. Opening a record alone does not contact providers.
+
+| Source | Evidence to supply | What Fuse can propose |
+| --- | --- | --- |
+| PostgreSQL | Set `application_name` on a client connection. The inspector needs visibility of its session and login role in the configured database. | A database dependency using the exact observed login. The session alone cannot establish read or write intent. |
+| RabbitMQ | Give the consuming connection a client-provided name. The management user needs access to queue topology, consumers and named connections in that virtual host. | A **Consumes from** dependency on the exact queue. A registered consumer does not prove message delivery. |
+| Keycloak | Make the client ID visible to the realm inspector. | A possible owner for the client registration. The registration alone cannot establish sign-in activity. |
+
+For example, `invoice-processor` matches **Invoice processor**. Case, spaces, hyphens, dots and underscores can differ. Fuse preserves word boundaries and requires a single matching instance in the destination environment. A realm has no destination environment, so its client ID must identify one instance across the whole inventory. Missing, ambiguous or potentially truncated names are skipped. Multiple sessions for the same application and login appear together.
+
+1. Select **Evidence** to see the source, time and reason. **Inferred** is a suggestion based on a name supplied by a client or administrator. **Documented** agrees with inventory. **Check mapping** points to a different existing account, direction or owner and leaves it unchanged.
+2. Select **Review link** to recheck a suggestion and preview the exact changes. The application, login or queue, and direction are already selected. Cancel to leave inventory unchanged.
+3. **Confirm link** rechecks the evidence, destination and permissions. If the evidence disappears, run **Check again** or inspect later. New database and queue dependencies initially use full impact. Edit the instance to set a different severity or describe its purpose. Client ownership creates an OAuth account on the instance.
+4. Choose **Explore relationships** to follow the confirmed link. The recorded date describes a past confirmation. A later scan with no activity never removes the relationship.
+
+Application links require `application:read` in addition to inspection permissions. Saving a dependency needs `application:instance:update`. Creating or adopting an account or queue also requires its usual inventory write permission. No provider grants, credentials or broker messages are changed.
+
+The optional activity read is limited to 500 rows per list and a ten-second deadline. It reads connection metadata only. Session names, broker connection identifiers, SQL query text and message contents are never stored as evidence. Suggestions exist only in the open view and stay outside the graph and impact calculations until confirmed.
+
 ## Discover Docker workloads
 
 Discovery is off by default. Use a Debian or Ubuntu systemd host with Docker Engine, `/usr/bin/docker`, the `docker` group and the local `/var/run/docker.sock`. Pair or upgrade the [platform agent](../README.md#platform-agent-reporting) first. The agent must be running.

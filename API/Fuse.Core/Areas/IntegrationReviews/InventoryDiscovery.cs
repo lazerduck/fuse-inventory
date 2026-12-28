@@ -22,7 +22,7 @@ public sealed partial class ReviewImportService
     // Inspect provider inventory once. Read activity only for eligible viewers and
     // only where a named client can be matched to a visible inventory item.
     public async Task<Result<DiscoveryReport>> CompareAsync(ReviewSource source,
-        Func<Snapshot, ImportSelection, bool> canRead, CancellationToken ct, bool includeLinks = false)
+        Func<Snapshot, ImportSelection, bool> canRead, CancellationToken ct, Func<Snapshot, bool>? canReadApps = null)
     {
         var observation = await ObserveAsync(source.Provider, source.Id, ct);
         var snapshot = await store.GetAsync(ct);
@@ -31,8 +31,11 @@ public sealed partial class ReviewImportService
         if (observation.Coverage is "denied" or "unavailable")
             return Result<DiscoveryReport>.Success(new(observation.CheckedAt, observation.Coverage, []));
 
-        var activity = includeLinks && observation.Items.Count > 0
-            ? await ActivityAsync(snapshot, source, observation.Items, ct) : null;
+        var kind = source.Provider switch { "postgresql" => "account", "rabbitmq" => "queue", "keycloak" => "client", _ => null };
+        var eligible = kind is not null && canReadApps?.Invoke(snapshot) == true &&
+            snapshot.Applications.Any(a => a.Instances.Count > 0) && observation.Items.Any(i =>
+                i.Kind == kind && canRead(snapshot, new(source.Provider, source.Id, i)));
+        var activity = eligible ? await ActivityAsync(snapshot, source, observation.Items, ct) : null;
         if (activity is not null)
         {
             snapshot = await store.GetAsync(ct);
@@ -96,7 +99,8 @@ public sealed partial class ReviewImportService
             foreach (var queue in snapshot.MessageBrokers.FirstOrDefault(b => b.Id == source.TargetId)?.Queues ?? [])
                 AddPrevious(queue.Id, "queue", queue.ImportedFrom);
 
-        var links = activity is null ? null : ApplicationLinks.Resolve(snapshot, source, candidates, activity);
+        var links = activity is not null && canReadApps?.Invoke(snapshot) == true
+            ? ApplicationLinks.Resolve(snapshot, source, candidates, activity) : null;
         return Result<DiscoveryReport>.Success(new(observation.CheckedAt, observation.Coverage, candidates, links));
     }
 }

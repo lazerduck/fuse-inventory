@@ -57,6 +57,24 @@ describe('application links from discovery', () => {
     expect(canReviewLink(client, except('application:read'))).toBe(false)
   })
 
+  it('shows the origin of a client registration only when the source is visible', () => {
+    const raw = {
+      resources: [
+        { key: 'appi-1', id: '1', name: 'Worker', kind: 'Instance' },
+        { key: 'account-2', id: '2', kind: 'Account', name: 'worker' },
+        { key: 'realm', id: '3', kind: 'Integration', provider: 'keycloak', name: 'Example realm' }
+      ],
+      links: [
+        { source: 'account-2', target: 'appi-1', type: 'AccountFor' },
+        { source: 'account-2', target: 'realm', type: 'ImportedFrom', detail: 'Recorded 2026-12-28' }
+      ]
+    }
+    const description = () => relationshipIndex(RelationshipMap.fromJS(raw)).related.get('appi-1')?.[0]?.description
+    expect(description()).toBe('Keycloak client · Recorded 2026-12-28')
+    raw.resources.pop()
+    expect(description()).toBe('')
+  })
+
   it('carries a confirmed dependency date through to the scoped queue and both ends of the link', () => {
     const map = RelationshipMap.fromJS({
       resources: [

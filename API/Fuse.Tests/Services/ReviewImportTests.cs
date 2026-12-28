@@ -61,7 +61,7 @@ public class ReviewImportTests
             .ReturnsAsync(() => signals);
         var source = ReviewSources.All(store.Current!).Single();
         async Task<ApplicationLink> Link() => Assert.Single((await service.CompareAsync(source, (_, _) => true,
-            default, includeLinks: true)).Value!.ApplicationLinks!.Matches);
+            default, canReadApps: _ => true)).Value!.ApplicationLinks!.Matches);
         var hint = await Link();
         Assert.Equal(LinkDisposition.Suggested, hint.Disposition);
         Assert.Equal(instance, hint.InstanceId);
@@ -79,6 +79,20 @@ public class ReviewImportTests
         Assert.NotNull(saved.DiscoveryConfirmedAt);
         Assert.Equal(DependencyInteraction.Consumes, saved.Interaction);
         Assert.Equal(LinkDisposition.Documented, (await Link()).Disposition);
+    }
+
+    [Fact]
+    public async Task ActivityIsNotRequestedForUnreadableTargetsOrWhenOnlyBrokerUsersAreVisible()
+    {
+        await Seed();
+        var source = ReviewSources.All(store.Current!).Single();
+        foreach (var allowApps in new[] { true, false })
+        {
+            var report = (await service.CompareAsync(source, (_, row) => row.Item.Kind == "account",
+                default, _ => allowApps)).Value!;
+            Assert.Null(report.ApplicationLinks);
+        }
+        activity.Verify(x => x.ReadAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewSource>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

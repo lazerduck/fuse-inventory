@@ -24,6 +24,7 @@
       </div>
     </div>
     <p class="note" v-for="warning in warnings" :key="warning" role="status"><q-icon name="info_outline" size="17px" /> {{ warning }}</p>
+    <p v-if="!links.length && !busy" class="note">Only visible activity and registrations can be matched. Existing links stay in inventory.</p>
     <div v-if="links.length">
       <article v-for="item in shown" :key="item.key" class="link-row" :aria-label="'Application link for ' + item.link.application">
         <div class="pair">
@@ -49,6 +50,9 @@
         <div class="actions">
           <q-btn v-if="canReviewLink(item, store.hasPermission)" outline color="primary" no-caps label="Review link"
             :disable="busy" @click="active = item" />
+          <q-btn v-else-if="item.link.disposition === LinkDisposition.CheckExisting && item.row.candidate.ownerInstanceId"
+            flat color="primary" no-caps label="View owner" icon-right="arrow_forward"
+            :to="{ name: 'relationships', query: { focus: 'appi-' + item.row.candidate.ownerInstanceId } }" />
           <q-btn v-else-if="!isCurrent(item) || item.row.focus" flat color="primary" no-caps label="Explore" icon-right="arrow_forward"
             :to="isCurrent(item) ? { name: 'relationships', query: { focus: item.row.focus } } : instance(item)" />
           <span v-else class="muted">Read only</span>
@@ -116,7 +120,8 @@ const summary = computed(() => {
   }).filter(Boolean)
   const ambiguous = reports.value.reduce((sum, r) => sum + (r.report?.applicationLinks?.ambiguous ?? 0), 0)
   if (ambiguous && !props.scope) parts.push(ambiguous + ' ambiguous')
-  return parts.join(' · ') || (props.busy ? 'Checking visible activity…' : props.scope
+  return parts.join(' · ') || (props.busy ? 'Checking visible activity…' : reports.value.every(r =>
+    ['denied', 'unavailable'].includes(r.report?.applicationLinks?.coverage ?? '')) ? 'Client activity could not be checked.' : props.scope
     ? 'No unique match for this record in the visible results.' : 'No unique matches found. Check client names and visibility.')
 })
 const warnings = computed(() => reports.value.flatMap(({ source, report }) => {

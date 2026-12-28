@@ -46,7 +46,8 @@ export function linkScope(focus: RelationshipResource | undefined, index: Index,
   sources.sort((a, b) => sourceName(a).localeCompare(sourceName(b)))
   return {
     focus, sources,
-    includes: ({ row, link }) => instances.size ? instances.has(link.instanceId) :
+    includes: ({ row, link }) => instances.size
+      ? instances.has(link.instanceId) || (!!row.candidate.ownerInstanceId && instances.has(row.candidate.ownerInstanceId)) :
       focus.kind === 'Account' || focus.kind === 'Queue' ? row.focus === focus.key : true
   }
 }

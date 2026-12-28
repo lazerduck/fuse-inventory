@@ -55,7 +55,7 @@ public sealed class ClientActivityReader(IHttpClientFactory clients, Integration
         await using var command = new NpgsqlCommand("""
             SELECT usename, application_name
             FROM pg_catalog.pg_stat_activity
-            WHERE datname = current_database() AND pid <> pg_backend_pid()
+            WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()
               AND usename IS NOT NULL AND application_name <> 'Fuse read-only PostgreSQL inspection'
             ORDER BY pid LIMIT 501
             """, connection);

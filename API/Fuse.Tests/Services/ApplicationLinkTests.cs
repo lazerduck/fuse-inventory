@@ -33,7 +33,7 @@ public sealed class ApplicationLinkTests
         var report = Run(inventory, new("reader", "invoice-processor"), new("reader", "INVOICE_processor"),
             new("Reader", "invoice-processor"), new("reader", "Invoice processor v2"), new("reader", "private-value"),
             new("reader", "invoiceprocessor"), new("reader", ""));
-        Assert.Equal(5, report.Unmatched);
+        Assert.Equal(4, report.Unmatched); // The unseen "Reader" role is excluded entirely.
         var match = Assert.Single(report.Matches);
         Assert.Equal(2, match.Observations);
         Assert.Equal(instance, match.InstanceId);

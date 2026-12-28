@@ -29,6 +29,7 @@ Fuse Inventory lets development and DevOps teams:
 * Capture how systems actually work — not just where they run
 * Import and export core inventory and Uptime Kuma connections as YAML or JSON. Back up the Fuse data volume for a full restore.
 * [Trace connections](docs/connected-inventory.md) between inventory records and follow publishers, consumers and subscriptions
+* [Find application links](docs/connected-inventory.md#find-application-links) from PostgreSQL sessions, RabbitMQ consumers and Keycloak client IDs
 * Visualise applications and dependencies in a graph view with highlightable nodes
 * Explore the blast radius of a change across connected systems
 * Track risks, responsibilities, and documentation completeness

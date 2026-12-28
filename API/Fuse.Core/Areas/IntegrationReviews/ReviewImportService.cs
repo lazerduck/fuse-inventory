@@ -114,10 +114,12 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
         var source = Source(before, selection);
         if (source is null) return (Result<ImportPreview>.Failure("Connection not found.", ErrorType.NotFound), null);
         var visible = await DiscoverAsync(selection.Provider, selection.IntegrationId, ct);
-        var observed = visible.FirstOrDefault(i => i.Kind == selection.Item.Kind && i.Name == selection.Item.Name && i.Scope == selection.Item.Scope);
-        if (observed is null || selection.Item.NativeId is not null && observed.NativeId != selection.Item.NativeId)
+        var matches = visible.Where(i => i.Kind == selection.Item.Kind && i.Name == selection.Item.Name && i.Scope == selection.Item.Scope)
+            .Take(2).ToArray();
+        if (matches.Length != 1 || selection.Item.NativeId is not null && matches[0].NativeId != selection.Item.NativeId)
             return (Result<ImportPreview>.Failure("The selected item is no longer visible. Inspect again.", ErrorType.Conflict), null);
 
+        var observed = matches[0];
         ClientActivity? activity = null;
         if (selection.RequireEvidence)
         {
@@ -310,7 +312,7 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
         }, ct);
         if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin))
             await audit.LogAsync(AuditHelper.CreateLog(AuditAction.IntegrationReviewImported, AuditArea.IntegrationReview,
-                user.UserName, user.UserId, receipt.InventoryId, new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction }), ct);
+                user.UserName, user.UserId, receipt.InventoryId, new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction, selection.RequireEvidence }), ct);
         return result;
     }
 }

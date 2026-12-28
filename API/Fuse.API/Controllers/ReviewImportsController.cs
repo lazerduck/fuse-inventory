@@ -70,7 +70,8 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
         if (!CanRead(s, probe)) return StatusCode(403);
         var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
         if (source is null) return NotFound();
-        var result = await imports.CompareAsync(source, CanRead, ct, includeLinks: Can(s, AppAccess.ReadKey));
+        var result = await imports.CompareAsync(source, CanRead, ct,
+            Can(s, AppAccess.ReadKey) ? snapshot => Can(snapshot, AppAccess.ReadKey) : null);
         var current = await store.GetAsync(ct);
         if (!CanRead(current, probe)) return StatusCode(403);
         if (result.Value is not {} report) return Failed(result);

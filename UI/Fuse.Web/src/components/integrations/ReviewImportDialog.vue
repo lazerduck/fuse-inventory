@@ -44,7 +44,7 @@
             <div v-if="preview.linkDependency">
               <q-icon name="account_tree" /> {{ chosenInstance }}
               <template v-if="preview.selection?.item?.kind === 'account'">
-                will connect to <b>{{ preview.destination }}</b> as <b>{{ preview.selection.item.name }}</b>.
+                {{ inference ? 'connects to' : 'will connect to' }} <b>{{ preview.destination }}</b> as <b>{{ preview.selection.item.name }}</b>.
               </template>
               <template v-else> <b>{{ verb }}</b> {{ preview.selection?.item?.name }}.</template>
             </div>
@@ -52,6 +52,7 @@
             <div v-else-if="selected?.kind === 'client'"><q-icon name="badge" /> Owner · {{ chosenInstance }}</div>
           </div>
           <p v-if="preview.selection?.item?.coverage === 'limited'">The inspector observed this item with limited visibility.</p>
+          <p v-if="inference && selected?.kind !== 'client'" class="muted">Clients supply their own names. Confirm only if this is the right application.</p>
           <p v-if="inference && preview.linkDependency" class="muted">This creates a full dependency for impact previews. You can adjust the severity on the instance.</p>
           <p class="muted">This updates Fuse inventory only. Provider access and credentials stay unchanged.</p>
         </template>

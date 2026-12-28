@@ -63,6 +63,9 @@ export interface RelatedRow {
 
 export function relationshipIndex(map?: IRelationshipMap) {
   const nodes = new Map((map?.resources ?? []).map(n => [n.key, n]))
+  const clientOrigins = new Map((map?.links ?? [])
+    .filter(l => l.type === RelationshipType.ImportedFrom && nodes.get(l.target)?.provider === 'keycloak')
+    .map(l => [l.source, ['Keycloak client', l.detail].filter(Boolean).join(' · ')]))
   const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [dependencyKey(l), l.dependency]))
   const subscriptions = new Set((map?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && nodes.has(l.target))
     .map(dependencyKey))
@@ -86,7 +89,7 @@ export function relationshipIndex(map?: IRelationshipMap) {
     const confirmation = dep?.discoveryConfirmedAt ? 'Confirmed via discovery · ' + dep.discoveryConfirmedAt.toLocaleDateString() : undefined
     const context = operational ? [via ? undefined : dep?.subscription, dep?.purpose, credential ? 'As ' + credential.name : undefined, dep?.severity === 'Partial' ? 'Partial impact' : undefined,
       link.resolvedFromApplication ? 'Matched by environment' : undefined,
-      confirmation] : [link.detail]
+      confirmation] : [link.type === RelationshipType.AccountFor ? clientOrigins.get(link.source) ?? link.detail : link.detail]
     const channel = dep?.channelId && nodes.get(`channel-${dep.targetId}-${dep.channelId}`)
     const description = link.type === RelationshipType.AuthenticatesAs && link.detail
       ? ['For ' + link.detail, confirmation].filter(Boolean).join(' · ') : context.filter(Boolean).join(' · ')

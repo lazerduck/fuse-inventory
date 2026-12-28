@@ -52,7 +52,9 @@ public static class ApplicationLinks
         {
             var items = visible[group.Key.ItemName].Take(2).ToArray();
             var owners = byName[group.Key.Client].Take(2).ToArray();
-            if (items.Length == 0 || owners.Length == 0 || group.Key.Client.Length == 0)
+            // Do not even count activity for an item outside the visible listing.
+            if (items.Length == 0) continue;
+            if (owners.Length == 0 || group.Key.Client.Length == 0)
             {
                 unmatched += group.Count();
                 continue;
