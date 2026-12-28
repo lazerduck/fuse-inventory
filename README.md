@@ -28,6 +28,7 @@ Fuse Inventory lets development and DevOps teams:
 * Record dependencies, databases, and accounts with linked grants and roles
 * Capture how systems actually work — not just where they run
 * Import and export core inventory and Uptime Kuma connections as YAML or JSON. Back up the Fuse data volume for a full restore.
+* [Trace connections](docs/connected-inventory.md) between inventory records and follow publishers, consumers and subscriptions
 * Visualise applications and dependencies in a graph view with highlightable nodes
 * Explore the blast radius of a change across connected systems
 * Track risks, responsibilities, and documentation completeness
@@ -152,6 +153,7 @@ For an inventory count or a complete list, use the paged reporting tools.
 | Question | MCP tool and example arguments |
 | --- | --- |
 | How many applications are deployed in this environment? | `inventory_list_applications_page` with `{"environmentId":"<environment-id>","limit":1}`. Read `total` for the application count. |
+| What uses this deployment and what does it use? | `inventory_relationships` with `{"kind":"Instance","id":"<instance-id>"}`. Follow incoming and outgoing links. |
 | Which accounts are recorded? | `inventory_list_items_page` with `{"entityType":"Account","limit":100}`. The same tool accepts other inventory kinds such as `DataStore` or `MessageBroker`. |
 | Which Redis connections are configured? | `inventory_list_integrations` with `{"provider":"redis"}`. Use the returned ID to look up findings for that connection. |
 | What was last observed for this connection? | `inventory_list_findings` with `{"integrationId":"<integration-id>"}`. Each saved review appears once. |
@@ -228,6 +230,7 @@ The command verifies the installer and package, then tests the encrypted connect
 
 Open **Inventory → Registered devices** to see enrolled servers, container hosts and cluster nodes together. A device appears after its first service check-in. Use **Offline** for devices that have missed five minutes of check-ins, or **Updates pending** for devices whose latest APT assessment reported available packages. Select a device to open its reporting panel.
 
+- **[Docker discovery](docs/connected-inventory.md#discover-docker-workloads)** is optional. Enable the separate collector and label selected services to review proposed hosting links in **Discovery**.
 - **Current usage** shows whole-host CPU average and peak, available and total RAM, space on local filesystems, and GPU utilization where the installed driver exposes it. The CPU peak is the busiest sampled interval in a report. Each CPU sample spans at least five seconds. Unsupported readings appear as unavailable.
 - **Usage history** offers one-hour, one-day, seven-day and 30-day views. Fuse retains 30-second buckets for 24 hours and five-minute summaries for 30 days. Gaps show when readings were unavailable.
 - **OS updates** shows updates available from the host's local APT index, packages held or kept back, and the reboot indicator when available. The worker checks on startup, about every six hours, and after installed packages change. A signed-in operator with `platforms:check-updates` can request a new assessment at the next check-in. The assessment simulates an upgrade using the host's existing indexes. Hosts refresh their indexes on their own schedule. The panel shows the last successful index refresh when APT recorded it.
