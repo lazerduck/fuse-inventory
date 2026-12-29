@@ -130,7 +130,11 @@ test('inspection opens the matching schedule, and a decision link opens the acce
   await page.getByRole('button', { name: 'Inspect', exact: true }).click();
   await page.getByRole('link', { name: 'Edit schedule' }).click();
   await expect(page.getByRole('dialog')).toContainText('Orders database');
+  await expect(page).toHaveURL(/\/discovery\?tab=schedules$/);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole('article', { name: 'Schedule for Orders database' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto('/relationships?focus=' + from);
   const evidence = page.getByRole('link', { name: 'View discovery evidence for Orders' });
   await expect(evidence).toHaveAttribute('href', '/discovery?tab=queue&finding=' + findingId);

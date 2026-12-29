@@ -136,11 +136,13 @@ function edit(c: DiscoveryConnection) {
   error.value = ''
   editing.value = c
 }
-onMounted(() => {
-  if (!route.query.setup) return
-  const connection = props.connections.find(c => c.source?.id === route.query.setup && c.canConfigure && !c.removed)
+onMounted(async () => {
+  const setup = route.query.setup
+  if (!setup) return
+  // Quasar closes open dialogs on navigation. Consume the shortcut before opening the editor.
+  if (await router.replace({ name: 'discovery', query: { tab: 'schedules' } })) return
+  const connection = props.connections.find(c => c.source?.id === setup && c.canConfigure && !c.removed)
   if (connection) edit(connection)
-  void router.replace({ name: 'discovery', query: { tab: 'schedules' } })
 })
 async function perform(id: string, action: () => Promise<void>, message: string) {
   if (busy.value) return
