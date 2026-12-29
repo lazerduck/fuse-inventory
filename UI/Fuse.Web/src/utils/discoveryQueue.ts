@@ -57,6 +57,14 @@ export function canAccept(entry: QueueEntry, can: (permission: string) => boolea
     (entry.inference ? canReviewLink(entry.inference, can) : canImport(entry.row, can))
 }
 
+export function linkAction(entry: QueueEntry) {
+  switch (entry.row.source.provider) {
+    case 'rabbitmq': return 'Consumes from'
+    case 'keycloak': return entry.category === 'Accepted' ? 'Owns client' : 'May own client'
+    default: return 'Connects as'
+  }
+}
+
 export function reviewLabel(entry: QueueEntry) {
   const { finding, row, inference, connection } = entry
   switch (finding.decision) {

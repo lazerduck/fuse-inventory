@@ -33,6 +33,7 @@ public sealed class DiscoveryScheduleTests
     private readonly FakeAuditService audit = new();
     private readonly Mock<IRabbitMqIntegrationService> rabbit = new();
     private readonly Mock<IPostgreSqlIntegrationService> postgres = new();
+    private readonly Mock<IServiceBusIntegrationService> serviceBus = new();
     private readonly Mock<IClientActivityReader> activity = new();
     private readonly Guid connection = Guid.NewGuid(), target = Guid.NewGuid(), instance = Guid.NewGuid();
     private readonly Guid environment = Guid.NewGuid(), owner = Guid.NewGuid();
@@ -52,7 +53,7 @@ public sealed class DiscoveryScheduleTests
     {
         var current = Mock.Of<ICurrentUser>(u => u.UserName == "manager" && u.UserId == owner && u.IsAuthenticated);
         imports = new(store, audit, current, postgres.Object, Mock.Of<IRedisIntegrationService>(), Mock.Of<IMongoDbIntegrationService>(),
-            rabbit.Object, Mock.Of<IKeycloakIntegrationService>(), Mock.Of<IServiceBusIntegrationService>(), activity.Object);
+            rabbit.Object, Mock.Of<IKeycloakIntegrationService>(), serviceBus.Object, activity.Object);
         service = new(store, imports, current, audit, clock, NullLogger<DiscoveryScheduleService>.Instance);
         rabbit.Setup(r => r.DiscoverAsync(connection, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
             Result<RabbitMqDiscoveryResponse>.Success(new(connection, clock.Now.UtcDateTime, "east", "connected", coverage,
@@ -208,6 +209,7 @@ public sealed class DiscoveryScheduleTests
     [InlineData("limited activity")]
     [InlineData("missing signal")]
     [InlineData("shared login")]
+    [InlineData("unnamed client")]
     [InlineData("multiple logins")]
     [InlineData("ambiguous")]
     [InlineData("no access")]
@@ -225,6 +227,7 @@ public sealed class DiscoveryScheduleTests
             case "limited activity": activityStatus = "limited"; break;
             case "missing signal": signals = []; break;
             case "shared login": signals = [.. signals, new("orders", "other")]; break;
+            case "unnamed client": signals = [.. signals, new("orders", "")]; break;
             case "multiple logins": signals = [.. signals, new("other", "order worker")]; break;
             case "no access": activityStatus = "denied"; break;
             case "timeout": exists = false; coverage = "unavailable"; break;
@@ -372,6 +375,47 @@ public sealed class DiscoveryScheduleTests
         Assert.False((await service.SaveAsync(Settings(2) with { TrustedIds = [Guid.NewGuid()] }, Allow, default)).IsSuccess);
         Assert.False((await service.SaveAsync(Settings(2), (_, k) => k != ApplicationPermissions.UpdateInstanceKey, default)).IsSuccess);
         Assert.False((await service.SaveAsync(Settings(2) with { TrustedIds = [] }, Allow, default)).IsSuccess);
+        Assert.Empty(Instance.Dependencies);
+    }
+
+    [Fact]
+    public async Task ServiceBusSchedulesRequireInventoryReviewAndKeepTheSameFindingAcrossEquivalentPaths()
+    {
+        await Seed("servicebus", existing: false);
+        var now = clock.Now.UtcDateTime;
+        var ns = new ServiceBusConnection(connection, "Orders namespace", target,
+            $"/subscriptions/{Guid.NewGuid()}/resourceGroups/lab/providers/Microsoft.ServiceBus/namespaces/orders",
+            SecretProviderAuthMode.ManagedIdentity, now, now);
+        await store.UpdateAsync(s => s with {
+            ServiceBusIntegrations = [ns], MessageBrokers = [s.MessageBrokers.Single() with { Kind = "Azure Service Bus" }]
+        });
+        var name = "Orders/Payments";
+        serviceBus.Setup(x => x.DiscoverAsync(connection, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            Result<ServiceBusDiscoveryResponse>.Success(new(ns.NamespaceResourceId, clock.Now, "visible",
+                [new(name, "Active", new("unknown", []))], new("unknown", []), [])));
+        Assert.False((await service.SaveAsync(Settings(), Allow, default)).IsSuccess);
+        await Save(include: true);
+        await Scan();
+        var first = Row;
+        Assert.Equal(DiscoveryDecision.Pending, first.Decision);
+        Assert.Null(first.Link);
+        Assert.Empty(Instance.Dependencies);
+        var selection = new ImportSelection(provider, connection, first.Candidate.Item,
+            FindingId: first.Id, FindingRevision: first.Revision);
+        var preview = (await imports.PreviewAsync(selection, default)).Value!;
+        name = "orders~payments";
+        await Scan();
+        Assert.Equal(first.Id, Row.Id);
+        Assert.NotEqual(first.Revision, Row.Revision);
+        Assert.Equal(ErrorType.Conflict, (await imports.ApplyAsync(preview, default)).ErrorType);
+        preview = (await imports.PreviewAsync(selection with { Item = Row.Candidate.Item, FindingRevision = Row.Revision }, default)).Value!;
+        trusted = (await imports.ApplyAsync(preview, default)).Value!.InventoryId;
+        Assert.False((await service.SaveAsync(Settings(2, include: true), Allow, default)).IsSuccess);
+        await Scan();
+        Assert.Equal(first.Id, Row.Id);
+        Assert.Equal(DiscoveryDecision.Accepted, Row.Decision);
+        Assert.Equal(trusted, Assert.Single(store.Current!.MessageBrokers.Single().Queues!).Id);
+        Assert.Equal(0, activityReads);
         Assert.Empty(Instance.Dependencies);
     }
 

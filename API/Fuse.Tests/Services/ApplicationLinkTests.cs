@@ -105,6 +105,29 @@ public sealed class ApplicationLinkTests
     }
 
     [Fact]
+    public void UnknownConsumerStatePreventsAutomaticMatchesWhileKeepingVisibleEvidence()
+    {
+        var queue = new { vhost = "east", name = "orders" };
+        var channel_details = new { connection_name = "c" };
+        var known = new { active = true, queue, channel_details };
+        var connections = JsonSerializer.SerializeToElement(new[] {
+            new { name = "c", vhost = "east", client_properties = new { connection_name = "worker" } }
+        });
+        foreach (var unknown in new object[] { new { queue, channel_details }, new { active = "unknown", queue, channel_details } })
+        {
+            var result = ClientActivityReader.MatchConsumers("east",
+                JsonSerializer.SerializeToElement(new object[] { known, unknown }), connections);
+            Assert.Equal("limited", result.Coverage);
+            Assert.Equal(new ClientSignal("orders", "worker"), Assert.Single(result.Signals));
+        }
+        var explicitStandby = new { active = false, queue, channel_details };
+        var complete = ClientActivityReader.MatchConsumers("east",
+            JsonSerializer.SerializeToElement(new[] { known, explicitStandby }), connections);
+        Assert.Equal("visible", complete.Coverage);
+        Assert.Single(complete.Signals);
+    }
+
+    [Fact]
     public void ConsumersJoinOnlyThroughTheConfiguredVirtualHostAndActiveChannel()
     {
         var consumers = JsonSerializer.SerializeToElement(new[] {

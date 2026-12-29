@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DiscoveryConnection, DiscoveryDecision, DiscoveryFinding, DiscoveryRun, LinkDisposition } from 'api/client'
-import { bucket, canAccept, needsAttention, pending, queueEntries, reviewLabel, scheduleDraft, scheduleLabel } from '../src/utils/discoveryQueue'
+import { bucket, canAccept, linkAction, needsAttention, pending, queueEntries, reviewLabel, scheduleDraft, scheduleLabel } from '../src/utils/discoveryQueue'
 
 function fixture(provider = 'postgresql') {
   const item = { name: 'orders_read', kind: 'account', scope: 'cluster', coverage: 'complete' }
@@ -50,6 +50,15 @@ describe('shared discovery queue', () => {
     c.schedule!.suspension = 'Connection changed.'
     expect(reviewLabel(e)).toBe('On hold')
     expect(needsAttention(c.schedule)).toBe(true)
+  })
+
+  it('distinguishes a client ID hint from recorded ownership', () => {
+    const c = fixture('keycloak')
+    expect(linkAction(queueEntries([c])[0]!)).toBe('May own client')
+    c.findings![0]!.decision = DiscoveryDecision.Dismissed
+    expect(linkAction(queueEntries([c])[0]!)).toBe('May own client')
+    c.findings![0]!.decision = DiscoveryDecision.Accepted
+    expect(linkAction(queueEntries([c])[0]!)).toBe('Owns client')
   })
 
   it('tracks partial activity, truncated results and unavailable listings', () => {

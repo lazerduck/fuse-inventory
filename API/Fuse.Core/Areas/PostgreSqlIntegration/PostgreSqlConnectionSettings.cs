@@ -4,6 +4,8 @@ namespace Fuse.Core.Areas.PostgreSqlIntegration;
 
 public static class PostgreSqlConnectionSettings
 {
+    internal const string InspectionName = "Fuse read-only PostgreSQL inspection";
+
     public static Result Validate(Uri? endpoint, string? username, string? password)
     {
         if (endpoint is null || !endpoint.IsAbsoluteUri || endpoint.Scheme is not ("postgresql" or "postgresqls")
@@ -25,7 +27,7 @@ public static class PostgreSqlConnectionSettings
         Database = Database(endpoint), Username = username, Password = password ?? "",
         SslMode = endpoint.Scheme == "postgresqls" ? SslMode.VerifyFull : SslMode.Disable,
         Timeout = 5, CommandTimeout = 5, Pooling = false, PersistSecurityInfo = false,
-        IncludeErrorDetail = false, ApplicationName = "Fuse read-only PostgreSQL inspection",
+        IncludeErrorDetail = false, ApplicationName = InspectionName,
         Options = "-c default_transaction_read_only=on -c search_path=pg_catalog -c statement_timeout=5000"
     }.ConnectionString;
 }

@@ -53,7 +53,7 @@
               <div>
                 <template v-if="entry.inference">
                   <router-link class="app" :to="focus('appi-' + entry.inference.link.instanceId)">{{ entry.inference.link.application }}</router-link>
-                  <div class="descriptor">{{ verb(entry) }} <strong>{{ entry.row.candidate.item?.name }}</strong></div>
+                  <div class="descriptor">{{ linkAction(entry) }} <strong>{{ entry.row.candidate.item?.name }}</strong></div>
                 </template>
                 <template v-else>
                   <strong>{{ entry.row.candidate.item?.name }}</strong>
@@ -127,7 +127,7 @@ import { useFuseClient } from '../../composables/useFuseClient'
 import { useRelationships } from '../../composables/useRelationships'
 import { useFuseStore } from '../../stores/FuseStore'
 import { instanceOptions, sourceName } from '../../utils/discovery'
-import { canAccept, checkMapping, formatWhen, needsAttention, queueEntries, queueFilters, reviewLabel,
+import { canAccept, checkMapping, formatWhen, linkAction, needsAttention, queueEntries, queueFilters, reviewLabel,
   type QueueEntry, type QueueFilter } from '../../utils/discoveryQueue'
 import { providerNames, reviewError } from '../integrations/reviewDisplay'
 import ReviewImportDialog from '../integrations/ReviewImportDialog.vue'
@@ -175,8 +175,6 @@ const emptyText = computed(() => ({
   Dismissed: 'Dismissed findings stay here until you reopen them.',
   Earlier: 'Pending findings that a later scan could not confirm appear here.'
 })[filter.value])
-const verb = (entry: QueueEntry) => entry.row.source.provider === 'rabbitmq' ? 'Consumes from'
-  : entry.row.source.provider === 'keycloak' ? 'Owns client' : 'Connects as'
 const icon = (entry: QueueEntry) => entry.inference ? 'account_tree' :
   entry.row.candidate.item?.kind === 'queue' ? 'inbox' : entry.row.candidate.item?.kind === 'client' ? 'badge' : 'person_outline'
 const tone = (e: QueueEntry) => e.category === 'Accepted' ? 'Linked' : e.category !== 'To review' ? 'Documented'
