@@ -93,6 +93,8 @@ const props = defineProps<{
   inference?: LinkRow
   requireInstance?: boolean
   ownerInstanceId?: string
+  findingId?: string
+  findingRevision?: string
 }>()
 const emit = defineEmits<{ close: []; imported: []; explore: [] }>()
 const client = useFuseClient()
@@ -139,6 +141,7 @@ function inspect() {
   void run(async () => {
     preview.value = await client.reviewImportPreview(new ImportSelection({
       provider: props.source.provider, integrationId: props.source.id, item: selected.value,
+      findingId: props.findingId, findingRevision: props.findingRevision,
       instanceId: instanceId.value ?? undefined, requireEvidence: props.inference ? true : undefined, interaction: withQueue.value ? interaction.value : DependencyInteraction.DependsOn
     }), ctl.signal)
   })
@@ -146,7 +149,7 @@ function inspect() {
 function confirm() {
   void run(async () => {
     receipt.value = await client.reviewImportConfirm(preview.value!, ctl.signal)
-    for (const key of ['relationships', 'applications', 'messageBrokers', 'accounts'])
+    for (const key of ['relationships', 'applications', 'messageBrokers', 'accounts', 'discoveryBoard'])
       void cache.invalidateQueries({ queryKey: [key] })
     emit('imported')
   })
