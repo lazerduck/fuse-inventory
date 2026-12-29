@@ -69,6 +69,7 @@ export function reviewLabel(entry: QueueEntry) {
   if (connection.schedule?.suspension) return 'On hold'
   if (inference?.link.disposition === LinkDisposition.CheckExisting) return 'Check mapping'
   if (!inference) return matchDetails[row.match].label
+  if (finding.ruleNote || finding.manualOnly) return 'Manual review'
   if (connection.schedule?.autoAcceptAfter && !connection.schedule.paused && !finding.ruleNote && !finding.manualOnly)
     return (finding.consecutive ?? 0) + ' of ' + connection.schedule.autoAcceptAfter + ' checks'
   return 'Inferred'

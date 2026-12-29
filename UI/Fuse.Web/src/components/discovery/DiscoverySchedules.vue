@@ -11,7 +11,9 @@
       <q-input v-if="connections.length > 5" v-model="search" class="search" outlined dense clearable placeholder="Find a connection" aria-label="Find a connection">
         <template #prepend><q-icon name="search" /></template>
       </q-input>
-      <q-btn no-caps flat dense icon="refresh" label="Refresh" :loading="refreshing" @click="emit('refresh')" />
+      <q-btn no-caps flat dense class="refresh" aria-label="Refresh" :loading="refreshing" @click="emit('refresh')">
+        <q-icon name="refresh" /><span class="q-ml-sm">Refresh</span>
+      </q-btn>
     </div>
     <p class="note" v-if="!connections.some(c => c.canConfigure)">
       To manage schedules, sign in with direct permission to manage, refresh and import integration reviews and read the relevant inventory.

@@ -6,7 +6,9 @@
         <p class="subtitle">{{ subtitle }}</p>
       </div>
       <q-btn v-if="tab === 'docker'" flat no-caps icon="devices" label="Registered devices" :to="{ name: 'registeredDevices' }" />
-      <q-btn v-else-if="canInspect" flat no-caps icon="cloud_sync" label="Manage connections" :to="{ name: 'integrations' }" />
+      <q-btn v-else-if="canInspect" class="manage" aria-label="Manage connections" flat no-caps :to="{ name: 'integrations' }">
+        <q-icon name="cloud_sync" /><span class="manage-text q-ml-sm">Manage connections</span>
+      </q-btn>
     </div>
     <q-tabs v-if="canInspect" align="left" no-caps inline-label dense active-color="primary"
       :model-value="tab" @update:model-value="switchTab" class="tabs">
@@ -101,5 +103,9 @@ const count = computed(() => failed.value ? 0 : connections.value.reduce((sum, c
   .tabs :deep(.q-tab__content) { min-width: 0; }
   .page-header { flex-wrap: wrap; gap: .5rem; }
   .page-header .q-btn { padding-left: 0; }
+  .page-header:has(.manage) { flex-wrap: nowrap; }
+  .page-header:has(.manage) .subtitle, .manage-text { display: none; }
+  .page-header .manage { min-width: 40px; padding: .4rem; }
+  .page-container { gap: .65rem; padding-top: 1rem; }
 }
 </style>

@@ -31,7 +31,7 @@
         <div v-if="eligibleProvider" class="group">
           <div class="switch-line">
             <h3><q-icon name="auto_awesome" size="18px" /> Auto-accept links</h3>
-            <q-toggle v-model="enabled" aria-label="Auto-accept links" :disable="!canEnable" />
+            <q-toggle :model-value="!!auto" aria-label="Auto-accept links" :disable="!canEnable" @update:model-value="value => enabled = value" />
           </div>
           <p v-if="!scheduled">Choose a recurring schedule to enable automatic checks. Manual scans always require review.</p>
           <p v-else-if="!connection.canAutomate">Updating application instances requires an explicit role or administrator access.
@@ -117,7 +117,7 @@ function save() {
 </script>
 
 <style scoped>
-.schedule-dialog { width: 35rem; max-width: 96vw; color: var(--fuse-text); background: var(--fuse-card-bg); border-radius: 16px; overflow-wrap: anywhere; }
+.schedule-dialog { display: flex; flex-direction: column; flex-wrap: nowrap; max-height: calc(100dvh - 48px); overflow: hidden; width: 35rem; max-width: 96vw; color: var(--fuse-text); background: var(--fuse-card-bg); border-radius: 16px; overflow-wrap: anywhere; }
 .dialog-title, .switch-line, .cadence, .included, h3, .callout { display: flex; gap: .7rem; align-items: center; }
 .dialog-title, .switch-line { justify-content: space-between; }
 .dialog-title, .fields { padding: 1.25rem 1.45rem; }
@@ -127,6 +127,8 @@ h3 { font-size: .98rem; }
 p { margin: 0; color: var(--fuse-text-muted); font-size: .84rem; line-height: 1.5; }
 .dialog-title p { margin-top: .25rem; }
 .fields, .group { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.fields { overflow-y: auto; grid-auto-rows: max-content; }
+.dialog-title, .q-card__actions { flex: none; }
 .group { border-top: 1px solid var(--fuse-panel-border); padding-top: .95rem; gap: .8rem; }
 .cadence { align-items: flex-start; }
 .cadence .q-field { flex: 1; min-width: 0; }

@@ -10,7 +10,9 @@
       </div>
       <q-select v-if="sources.length" v-model="source" class="picker" outlined dense label="Connection"
         :options="sourceOptions" map-options emit-value />
-      <q-btn no-caps flat dense icon="refresh" label="Refresh" :loading="refreshing" @click="emit('refresh')" />
+      <q-btn no-caps flat dense class="refresh" aria-label="Refresh" :loading="refreshing" @click="emit('refresh')">
+        <q-icon name="refresh" /><span class="q-ml-sm">Refresh</span>
+      </q-btn>
     </div>
     <div v-if="!sources.length" class="empty">
       <q-icon name="event_repeat" size="34px" color="primary" />
@@ -21,7 +23,7 @@
     <template v-else>
       <div v-if="attention" class="attention" role="status">
         <q-icon name="info_outline" size="18px" />
-        <span>{{ attention }} {{ attention === 1 ? 'connection needs' : 'connections need' }} attention. Some findings may be missing.</span>
+        <span>{{ attention }} {{ attention === 1 ? 'connection needs' : 'connections need' }} attention.<span class="extra"> Some findings may be missing.</span></span>
         <router-link :to="schedules">View schedules</router-link>
       </div>
       <div class="controls">
@@ -177,10 +179,10 @@ const verb = (entry: QueueEntry) => entry.row.source.provider === 'rabbitmq' ? '
 const icon = (entry: QueueEntry) => entry.inference ? 'account_tree' :
   entry.row.candidate.item?.kind === 'queue' ? 'inbox' : entry.row.candidate.item?.kind === 'client' ? 'badge' : 'person_outline'
 const tone = (e: QueueEntry) => e.category === 'Accepted' ? 'Linked' : e.category !== 'To review' ? 'Documented'
-  : checkMapping(e) || e.connection.schedule?.suspension ? 'Conflict' : ''
+  : checkMapping(e) || e.connection.schedule?.suspension || e.finding.ruleNote ? 'Conflict' : ''
 const mark = (e: QueueEntry) => e.finding.decision === DiscoveryDecision.AutoAccepted ? 'auto_awesome'
   : e.category === 'Accepted' ? 'check_circle_outline' : e.category !== 'To review' ? 'history'
-    : checkMapping(e) ? 'difference' : e.finding.consecutive ? 'event_repeat' : 'rate_review'
+    : checkMapping(e) ? 'difference' : e.finding.ruleNote ? 'info_outline' : e.finding.consecutive ? 'event_repeat' : 'rate_review'
 function expand(e: QueueEntry) { expanded.value = expanded.value === e.row.key ? '' : e.row.key }
 async function decide(e: QueueEntry, dismiss: boolean) {
   if (busy.value) return
@@ -243,13 +245,14 @@ dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
   .origin { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: .2rem .55rem; align-items: baseline; font-size: .84rem; }
   .origin .muted { margin: 0; }
   .actions { justify-content: flex-start; }
-  .attention { margin-inline: 1rem; flex-wrap: wrap; }
-  .attention span { flex: 1; }
-  .attention a { flex: 1 1 100%; margin-left: 1.65rem; }
+  .attention { margin: 0 1rem; font-size: .79rem; padding: .45rem .6rem; }
+  .attention .extra { display: none; }
+  .controls { gap: .5rem; padding-block: .65rem; }
   .evidence { grid-template-columns: minmax(0,1fr); margin-inline: 1rem; padding: .9rem; }
 }
 @media (max-width: 480px) {
-  .symbol { display: none; }
+  .symbol, .attention .q-icon { display: none; }
+  .filters button { padding: .4rem; }
   .decision .muted { font-size: .77rem; }
   .decision .match { font-size: .75rem; }
   .actions { gap: .25rem; }
