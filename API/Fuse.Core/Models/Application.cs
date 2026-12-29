@@ -65,4 +65,8 @@ public record ApplicationInstanceDependency
     Guid? ChannelId = null,
     string? Subscription = null,
     string? Purpose = null
-);
+)
+{
+    // Only a successful, rechecked import sets this. Session names and traffic stay out of inventory.
+    public DateTime? DiscoveryConfirmedAt { get; init; }
+}

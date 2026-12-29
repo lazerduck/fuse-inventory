@@ -28347,6 +28347,7 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
   channelId?: string | undefined;
   subscription?: string | undefined;
   purpose?: string | undefined;
+  discoveryConfirmedAt?: Date | undefined;
 
   constructor(data?: IApplicationInstanceDependency) {
     if (data) {
@@ -28371,6 +28372,9 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
       this.channelId = _data["channelId"];
       this.subscription = _data["subscription"];
       this.purpose = _data["purpose"];
+      this.discoveryConfirmedAt = _data["discoveryConfirmedAt"]
+        ? new Date(_data["discoveryConfirmedAt"].toString())
+        : (undefined as any);
     }
   }
 
@@ -28395,6 +28399,9 @@ export class ApplicationInstanceDependency implements IApplicationInstanceDepend
     data["channelId"] = this.channelId;
     data["subscription"] = this.subscription;
     data["purpose"] = this.purpose;
+    data["discoveryConfirmedAt"] = this.discoveryConfirmedAt
+      ? this.discoveryConfirmedAt.toISOString()
+      : (undefined as any);
     return data;
   }
 }
@@ -28412,6 +28419,7 @@ export interface IApplicationInstanceDependency {
   channelId?: string | undefined;
   subscription?: string | undefined;
   purpose?: string | undefined;
+  discoveryConfirmedAt?: Date | undefined;
 }
 
 export class ApplicationInstanceHealth implements IApplicationInstanceHealth {
@@ -28476,6 +28484,128 @@ export interface IApplicationInstanceHealth {
   versionSet?: boolean;
   dependencyCount?: number;
   tagCount?: number;
+}
+
+export class ApplicationLink implements IApplicationLink {
+  item?: ObservedItem;
+  instanceId?: string;
+  application?: string | undefined;
+  destination?: string | undefined;
+  disposition?: LinkDisposition;
+  observations?: number;
+
+  constructor(data?: IApplicationLink) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.item = _data["item"]
+        ? ObservedItem.fromJS(_data["item"])
+        : (undefined as any);
+      this.instanceId = _data["instanceId"];
+      this.application = _data["application"];
+      this.destination = _data["destination"];
+      this.disposition = _data["disposition"];
+      this.observations = _data["observations"];
+    }
+  }
+
+  static fromJS(data: any): ApplicationLink {
+    data = typeof data === "object" ? data : {};
+    let result = new ApplicationLink();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["item"] = this.item ? this.item.toJSON() : (undefined as any);
+    data["instanceId"] = this.instanceId;
+    data["application"] = this.application;
+    data["destination"] = this.destination;
+    data["disposition"] = this.disposition;
+    data["observations"] = this.observations;
+    return data;
+  }
+}
+
+export interface IApplicationLink {
+  item?: ObservedItem;
+  instanceId?: string;
+  application?: string | undefined;
+  destination?: string | undefined;
+  disposition?: LinkDisposition;
+  observations?: number;
+}
+
+export class ApplicationLinkReport implements IApplicationLinkReport {
+  coverage?: string | undefined;
+  checkedAt?: Date;
+  unmatched?: number;
+  ambiguous?: number;
+  matches?: ApplicationLink[] | undefined;
+
+  constructor(data?: IApplicationLinkReport) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.coverage = _data["coverage"];
+      this.checkedAt = _data["checkedAt"]
+        ? new Date(_data["checkedAt"].toString())
+        : (undefined as any);
+      this.unmatched = _data["unmatched"];
+      this.ambiguous = _data["ambiguous"];
+      if (Array.isArray(_data["matches"])) {
+        this.matches = [] as any;
+        for (let item of _data["matches"])
+          this.matches!.push(ApplicationLink.fromJS(item));
+      }
+    }
+  }
+
+  static fromJS(data: any): ApplicationLinkReport {
+    data = typeof data === "object" ? data : {};
+    let result = new ApplicationLinkReport();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["coverage"] = this.coverage;
+    data["checkedAt"] = this.checkedAt
+      ? this.checkedAt.toISOString()
+      : (undefined as any);
+    data["unmatched"] = this.unmatched;
+    data["ambiguous"] = this.ambiguous;
+    if (Array.isArray(this.matches)) {
+      data["matches"] = [];
+      for (let item of this.matches)
+        data["matches"].push(item ? item.toJSON() : (undefined as any));
+    }
+    return data;
+  }
+}
+
+export interface IApplicationLinkReport {
+  coverage?: string | undefined;
+  checkedAt?: Date;
+  unmatched?: number;
+  ambiguous?: number;
+  matches?: ApplicationLink[] | undefined;
 }
 
 export class ApplicationPipeline implements IApplicationPipeline {
@@ -33544,6 +33674,7 @@ export class DiscoveryReport implements IDiscoveryReport {
   checkedAt?: Date;
   coverage?: string | undefined;
   candidates?: DiscoveryCandidate[] | undefined;
+  applicationLinks?: ApplicationLinkReport;
 
   constructor(data?: IDiscoveryReport) {
     if (data) {
@@ -33565,6 +33696,9 @@ export class DiscoveryReport implements IDiscoveryReport {
         for (let item of _data["candidates"])
           this.candidates!.push(DiscoveryCandidate.fromJS(item));
       }
+      this.applicationLinks = _data["applicationLinks"]
+        ? ApplicationLinkReport.fromJS(_data["applicationLinks"])
+        : (undefined as any);
     }
   }
 
@@ -33586,6 +33720,9 @@ export class DiscoveryReport implements IDiscoveryReport {
       for (let item of this.candidates)
         data["candidates"].push(item ? item.toJSON() : (undefined as any));
     }
+    data["applicationLinks"] = this.applicationLinks
+      ? this.applicationLinks.toJSON()
+      : (undefined as any);
     return data;
   }
 }
@@ -33594,6 +33731,7 @@ export interface IDiscoveryReport {
   checkedAt?: Date;
   coverage?: string | undefined;
   candidates?: DiscoveryCandidate[] | undefined;
+  applicationLinks?: ApplicationLinkReport;
 }
 
 export class DockerCandidate implements IDockerCandidate {
@@ -35418,6 +35556,7 @@ export class ImportSelection implements IImportSelection {
   item?: ObservedItem;
   instanceId?: string | undefined;
   interaction?: DependencyInteraction;
+  requireEvidence?: boolean;
 
   constructor(data?: IImportSelection) {
     if (data) {
@@ -35437,6 +35576,7 @@ export class ImportSelection implements IImportSelection {
         : (undefined as any);
       this.instanceId = _data["instanceId"];
       this.interaction = _data["interaction"];
+      this.requireEvidence = _data["requireEvidence"];
     }
   }
 
@@ -35454,6 +35594,7 @@ export class ImportSelection implements IImportSelection {
     data["item"] = this.item ? this.item.toJSON() : (undefined as any);
     data["instanceId"] = this.instanceId;
     data["interaction"] = this.interaction;
+    data["requireEvidence"] = this.requireEvidence;
     return data;
   }
 }
@@ -35464,6 +35605,7 @@ export interface IImportSelection {
   item?: ObservedItem;
   instanceId?: string | undefined;
   interaction?: DependencyInteraction;
+  requireEvidence?: boolean;
 }
 
 export class InstanceAccessResponse implements IInstanceAccessResponse {
@@ -36703,6 +36845,12 @@ export interface ILicenseStatusResponse {
   lastCheckedUtc?: Date | undefined;
   message?: string | undefined;
   customerName?: string | undefined;
+}
+
+export enum LinkDisposition {
+  Suggested = "Suggested",
+  Documented = "Documented",
+  CheckExisting = "CheckExisting",
 }
 
 export class LinkEntraAccount implements ILinkEntraAccount {

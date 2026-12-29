@@ -51,6 +51,7 @@ public static class FuseCodeModule
     {
         services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IntegrationReviewService>();
         services.AddScoped<Fuse.Core.Areas.IntegrationReviews.ReviewImportService>();
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IClientActivityReader, Fuse.Core.Areas.IntegrationReviews.ClientActivityReader>();
         services.AddScoped<Fuse.Core.Areas.PlatformAgent.DockerDiscoveryService>();
         services.AddScoped<Fuse.Core.Areas.SecretProvider.IntegrationPasswords>();
         services.AddScoped<PostgreSqlGrantRepairService>();

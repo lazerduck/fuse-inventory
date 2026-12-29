@@ -70,14 +70,18 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
         if (!CanRead(s, probe)) return StatusCode(403);
         var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
         if (source is null) return NotFound();
-        var result = await imports.CompareAsync(source, CanRead, ct);
+        var result = await imports.CompareAsync(source, CanRead, ct,
+            Can(s, AppAccess.ReadKey) ? snapshot => Can(snapshot, AppAccess.ReadKey) : null);
         var current = await store.GetAsync(ct);
         if (!CanRead(current, probe)) return StatusCode(403);
         if (result.Value is not {} report) return Failed(result);
         if (!ReviewSources.All(current).Contains(source)) return Conflict(new { error = "The connection changed. Inspect again." });
         // A broker scan can include both queues and accounts with different permissions.
         var visible = report.Candidates.Where(row => CanRead(current, probe with { Item = row.Item, InstanceId = row.OwnerInstanceId }));
-        return Ok(report with { Candidates = visible.ToArray() });
+        return Ok(report with {
+            Candidates = visible.ToArray(),
+            ApplicationLinks = Can(current, AppAccess.ReadKey) ? report.ApplicationLinks : null
+        });
     }
 
     [HttpPost("preview"), SwaggerOperation(OperationId = "reviewImportPreview"), RequirePermissionKey(IntegrationReviewPermissions.ImportKey)]

@@ -77,6 +77,8 @@
             <q-btn v-if="startKey" color="primary" flat dense no-caps icon="open_in_full" label="Full explorer"
               :to="{ name: 'relationships', query: { focus: focusKey, from: origin } }" />
           </div>
+          <FindApplicationLinks v-if="checking && scope" :scope="scope" :resources="query.data.value?.resources"
+            @close="closeCheck" />
           <div class="diagram">
             <article class="focus-card" tabindex="-1" ref="focusCard" aria-live="polite">
               <div class="focus-kind"><q-icon :name="styleFor(focus)[1]" size="19px" /> {{ styleFor(focus)[0] }}</div>
@@ -88,11 +90,15 @@
                 <template v-if="focus.version"><dt>Version</dt><dd>{{ focus.version }}</dd></template>
                 <template v-if="focus.checkedAt"><dt>Checked</dt><dd>{{ focus.checkedAt.toLocaleString() }}</dd></template>
               </dl>
-              <div v-if="record || impact" class="actions">
+              <div v-if="record || impact || scope" class="actions">
                 <q-btn v-if="record" dense flat color="primary" no-caps icon="description" :label="recordLabel" :to="record" />
                 <q-btn v-if="focus.kind === 'Platform' && store.hasPermission('application:read')" dense flat no-caps
                   color="primary" icon="view_in_ar" label="Docker workloads"
                   :to="{ name: 'discovery', query: { tab: 'docker', platformId: focus.id } }" />
+                <q-btn v-if="scope" dense flat color="primary" no-caps icon="radar" :aria-expanded="checking"
+                  :label="checking ? 'Close results' : 'Find links'" @click="checking = !checking">
+                  <q-tooltip>Check {{ scope.sources.length }} {{ scope.sources.length === 1 ? 'connection' : 'connections' }} for this record</q-tooltip>
+                </q-btn>
                 <q-btn v-if="impact" dense flat color="primary" no-caps icon="crisis_alert" label="Preview impact" :to="impact" />
               </div>
             </article>
@@ -130,7 +136,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { linkScope } from '../../utils/linkScope'
 import { useRoute, useRouter } from 'vue-router'
 import type { RelationshipResource } from 'api/client'
 import { useRelationships } from '../../composables/useRelationships'
@@ -141,6 +148,7 @@ import { validateDocumentationOrigin } from '../../utils/documentationNavigation
 import InstanceHealth from './InstanceHealth.vue'
 import { impactRoute, overviewGroups, overviewNames, recordRoute, relationshipIndex, resourceStyle, type RelatedRow } from '../../utils/relationships'
 
+const FindApplicationLinks = defineAsyncComponent(() => import('./FindApplicationLinks.vue'))
 const props = defineProps<{ startKey?: string }>()
 const route = useRoute()
 const router = useRouter()
@@ -153,6 +161,15 @@ const localKey = ref(props.startKey)
 const focusKey = computed(() => props.startKey ? localKey.value : typeof route.query.focus === 'string' ? route.query.focus : undefined)
 const focus = computed(() => index.value.nodes.get(focusKey.value))
 const focusCard = ref<HTMLElement>()
+const checking = ref(false)
+const scope = computed(() => linkScope(focus.value, index.value, store.hasPermission))
+const checkContext = computed(() => JSON.stringify([store.currentUser?.id, store.isAdmin, store.userPermissions,
+  store.posturePermissions, scope.value?.sources.map(s => [s.provider, s.id, s.targetId])]))
+async function closeCheck() {
+  checking.value = false
+  await nextTick()
+  focusCard.value?.focus()
+}
 const start = computed(() => index.value.nodes.get(props.startKey))
 const initial = computed(() => index.value.related.get(props.startKey ?? '') ?? [])
 const summaries = computed(() => overviewGroups(initial.value).map(bucket => ({
@@ -222,6 +239,7 @@ function follow(key?: string) {
   if (focusKey.value) trail.value.push(focusKey.value)
   navigate(key)
 }
+watch([focusKey, checkContext, expanded, tracing], () => { checking.value = false })
 watch(() => props.startKey, key => { expanded.value = false; trail.value = []; localKey.value = key })
 watch(focusKey, async key => {
   const previous = key ? trail.value.indexOf(key) : -1

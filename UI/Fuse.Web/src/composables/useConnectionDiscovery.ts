@@ -18,6 +18,16 @@ export function useConnectionDiscovery() {
     .sort((a, b) => sourceName(a).localeCompare(sourceName(b))))
   const selected = ref<string>('')
   const targets = computed(() => sources.value.filter(s => !selected.value || s.id === selected.value))
+  const checks = useInspections()
+  watch([selected, sources], checks.reset)
+  const inspect = (single?: ReviewSource) => checks.inspect(single ? [single] : targets.value, !!single)
+  return { ...checks, loading: catalog.isPending, failed: catalog.isError, refresh: catalog.refetch, selected,
+    sources, targets, inspect }
+}
+
+// Keep the results local to the open view and discard outstanding reads on navigation.
+export function useInspections() {
+  const client = useFuseClient()
   const results = shallowRef<ScanResult[]>([])
   const rows = computed(() => discoveryRows(results.value))
   const progress = ref('')
@@ -35,12 +45,10 @@ export function useConnectionDiscovery() {
     results.value = []
   }
   onBeforeUnmount(cancel)
-  watch([selected, sources], reset)
 
-  async function inspect(single?: ReviewSource) {
+  async function inspect(batch: ReviewSource[], keepOthers = false) {
     if (controller) return
-    const batch = single ? [single] : targets.value
-    if (!single) results.value = []
+    if (!keepOthers) results.value = []
     cancelled.value = false
     controller = new AbortController()
     const signal = controller.signal
@@ -56,12 +64,11 @@ export function useConnectionDiscovery() {
       }
       if (signal.aborted) return
       // Replace just one source after an import. Do not silently mix stale results with a failed retry.
-      results.value = [...results.value.filter(r => r.source.id !== source.id), result]
+      results.value = [...results.value.filter(r => r.source.id !== source.id || r.source.provider !== source.provider), result]
         .sort((a, b) => sourceName(a.source).localeCompare(sourceName(b.source)))
     }
     progress.value = ''
     controller = undefined
   }
-  return { loading: catalog.isPending, failed: catalog.isError, refresh: catalog.refetch, selected,
-    sources, targets, results, rows, progress, cancelled, inspect, cancel }
+  return { results, rows, progress, cancelled, inspect, cancel, reset }
 }
