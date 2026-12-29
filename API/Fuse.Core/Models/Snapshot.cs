@@ -26,6 +26,7 @@ public record Snapshot(
     LicenseState? License = null
 )
 {
+    public IReadOnlyList<Fuse.Core.Areas.IntegrationReviews.DiscoverySchedule> DiscoverySchedules { get; init; } = [];
     public IReadOnlyList<Fuse.Core.Areas.IntegrationReviews.ReviewDefinition> IntegrationReviews { get; init; } = [];
 
     public IReadOnlyList<RabbitMqIntegration> RabbitMqIntegrations { get; init; } = Array.Empty<RabbitMqIntegration>();

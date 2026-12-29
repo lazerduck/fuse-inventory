@@ -664,6 +664,50 @@ export interface IFuseApiClient {
   /**
    * @return OK
    */
+  discoveryBoard(signal?: AbortSignal): Promise<DiscoveryConnection[]>;
+
+  /**
+   * @param body (optional)
+   * @return No Content
+   */
+  discoverySaveSchedule(
+    body: SaveDiscoverySchedule | undefined,
+    signal?: AbortSignal,
+  ): Promise<void>;
+
+  /**
+   * @param revision (optional)
+   * @return No Content
+   */
+  discoveryRemoveSchedule(
+    id: string,
+    revision: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void>;
+
+  /**
+   * @param revision (optional)
+   * @return No Content
+   */
+  discoveryRunNow(
+    id: string,
+    revision: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void>;
+
+  /**
+   * @param body (optional)
+   * @return No Content
+   */
+  discoveryDecide(
+    id: string,
+    body: ReviewDecision | undefined,
+    signal?: AbortSignal,
+  ): Promise<void>;
+
+  /**
+   * @return OK
+   */
   dockerDiscovery(signal?: AbortSignal): Promise<DockerHostView[]>;
 
   /**
@@ -8440,6 +8484,273 @@ export class FuseApiClient implements IFuseApiClient {
           _headers,
           result404,
         );
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<void>(null as any);
+  }
+
+  /**
+   * @return OK
+   */
+  discoveryBoard(signal?: AbortSignal): Promise<DiscoveryConnection[]> {
+    let url_ = this.baseUrl + "/api/Discovery";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "GET",
+      signal,
+      headers: {
+        Accept: "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoveryBoard(_response);
+    });
+  }
+
+  protected processDiscoveryBoard(
+    response: Response,
+  ): Promise<DiscoveryConnection[]> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 200) {
+      return response.text().then((_responseText) => {
+        let result200: any = null;
+        let resultData200 =
+          _responseText === ""
+            ? null
+            : JSON.parse(_responseText, this.jsonParseReviver);
+        if (Array.isArray(resultData200)) {
+          result200 = [] as any;
+          for (let item of resultData200)
+            result200!.push(DiscoveryConnection.fromJS(item));
+        } else {
+          result200 = null as any;
+        }
+        return result200;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<DiscoveryConnection[]>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return No Content
+   */
+  discoverySaveSchedule(
+    body: SaveDiscoverySchedule | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let url_ = this.baseUrl + "/api/Discovery/schedules";
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "PUT",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoverySaveSchedule(_response);
+    });
+  }
+
+  protected processDiscoverySaveSchedule(response: Response): Promise<void> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 204) {
+      return response.text().then((_responseText) => {
+        return;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<void>(null as any);
+  }
+
+  /**
+   * @param revision (optional)
+   * @return No Content
+   */
+  discoveryRemoveSchedule(
+    id: string,
+    revision: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let url_ = this.baseUrl + "/api/Discovery/schedules/{id}?";
+    if (id === undefined || id === null)
+      throw new globalThis.Error("The parameter 'id' must be defined.");
+    url_ = url_.replace("{id}", encodeURIComponent("" + id));
+    if (revision === null)
+      throw new globalThis.Error("The parameter 'revision' cannot be null.");
+    else if (revision !== undefined)
+      url_ += "revision=" + encodeURIComponent("" + revision) + "&";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "DELETE",
+      signal,
+      headers: {},
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoveryRemoveSchedule(_response);
+    });
+  }
+
+  protected processDiscoveryRemoveSchedule(response: Response): Promise<void> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 204) {
+      return response.text().then((_responseText) => {
+        return;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<void>(null as any);
+  }
+
+  /**
+   * @param revision (optional)
+   * @return No Content
+   */
+  discoveryRunNow(
+    id: string,
+    revision: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let url_ = this.baseUrl + "/api/Discovery/schedules/{id}/run?";
+    if (id === undefined || id === null)
+      throw new globalThis.Error("The parameter 'id' must be defined.");
+    url_ = url_.replace("{id}", encodeURIComponent("" + id));
+    if (revision === null)
+      throw new globalThis.Error("The parameter 'revision' cannot be null.");
+    else if (revision !== undefined)
+      url_ += "revision=" + encodeURIComponent("" + revision) + "&";
+    url_ = url_.replace(/[?&]$/, "");
+
+    let options_: RequestInit = {
+      method: "POST",
+      signal,
+      headers: {},
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoveryRunNow(_response);
+    });
+  }
+
+  protected processDiscoveryRunNow(response: Response): Promise<void> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 204) {
+      return response.text().then((_responseText) => {
+        return;
+      });
+    } else if (status !== 200 && status !== 204) {
+      return response.text().then((_responseText) => {
+        return throwException(
+          "An unexpected server error occurred.",
+          status,
+          _responseText,
+          _headers,
+        );
+      });
+    }
+    return Promise.resolve<void>(null as any);
+  }
+
+  /**
+   * @param body (optional)
+   * @return No Content
+   */
+  discoveryDecide(
+    id: string,
+    body: ReviewDecision | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    let url_ = this.baseUrl + "/api/Discovery/findings/{id}";
+    if (id === undefined || id === null)
+      throw new globalThis.Error("The parameter 'id' must be defined.");
+    url_ = url_.replace("{id}", encodeURIComponent("" + id));
+    url_ = url_.replace(/[?&]$/, "");
+
+    const content_ = JSON.stringify(body);
+
+    let options_: RequestInit = {
+      body: content_,
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+      },
+    };
+
+    return this.http.fetch(url_, options_).then((_response: Response) => {
+      return this.processDiscoveryDecide(_response);
+    });
+  }
+
+  protected processDiscoveryDecide(response: Response): Promise<void> {
+    const status = response.status;
+    let _headers: any = {};
+    if (response.headers && response.headers.forEach) {
+      response.headers.forEach((v: any, k: any) => (_headers[k] = v));
+    }
+    if (status === 204) {
+      return response.text().then((_responseText) => {
+        return;
       });
     } else if (status !== 200 && status !== 204) {
       return response.text().then((_responseText) => {
@@ -28854,6 +29165,10 @@ export enum AuditAction {
   PlatformAgentRevoked = "PlatformAgentRevoked",
   PlatformAgentAssessmentRequested = "PlatformAgentAssessmentRequested",
   DockerWorkloadLinked = "DockerWorkloadLinked",
+  DiscoveryScheduleSaved = "DiscoveryScheduleSaved",
+  DiscoveryScheduleDeleted = "DiscoveryScheduleDeleted",
+  DiscoveryFindingReviewed = "DiscoveryFindingReviewed",
+  DiscoveryLinkAutoAccepted = "DiscoveryLinkAutoAccepted",
 }
 
 export enum AuditArea {
@@ -33661,6 +33976,202 @@ export interface IDiscoveryCandidate {
   ownerInstanceId?: string | undefined;
 }
 
+export class DiscoveryConnection implements IDiscoveryConnection {
+  source?: ReviewSource;
+  canConfigure?: boolean;
+  canAutomate?: boolean;
+  canDecide?: boolean;
+  options?: TrustedInventory[] | undefined;
+  schedule?: DiscoveryScheduleView;
+  findings?: DiscoveryFinding[] | undefined;
+  removed?: boolean;
+
+  constructor(data?: IDiscoveryConnection) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.source = _data["source"]
+        ? ReviewSource.fromJS(_data["source"])
+        : (undefined as any);
+      this.canConfigure = _data["canConfigure"];
+      this.canAutomate = _data["canAutomate"];
+      this.canDecide = _data["canDecide"];
+      if (Array.isArray(_data["options"])) {
+        this.options = [] as any;
+        for (let item of _data["options"])
+          this.options!.push(TrustedInventory.fromJS(item));
+      }
+      this.schedule = _data["schedule"]
+        ? DiscoveryScheduleView.fromJS(_data["schedule"])
+        : (undefined as any);
+      if (Array.isArray(_data["findings"])) {
+        this.findings = [] as any;
+        for (let item of _data["findings"])
+          this.findings!.push(DiscoveryFinding.fromJS(item));
+      }
+      this.removed = _data["removed"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryConnection {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryConnection();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["source"] = this.source ? this.source.toJSON() : (undefined as any);
+    data["canConfigure"] = this.canConfigure;
+    data["canAutomate"] = this.canAutomate;
+    data["canDecide"] = this.canDecide;
+    if (Array.isArray(this.options)) {
+      data["options"] = [];
+      for (let item of this.options)
+        data["options"].push(item ? item.toJSON() : (undefined as any));
+    }
+    data["schedule"] = this.schedule
+      ? this.schedule.toJSON()
+      : (undefined as any);
+    if (Array.isArray(this.findings)) {
+      data["findings"] = [];
+      for (let item of this.findings)
+        data["findings"].push(item ? item.toJSON() : (undefined as any));
+    }
+    data["removed"] = this.removed;
+    return data;
+  }
+}
+
+export interface IDiscoveryConnection {
+  source?: ReviewSource;
+  canConfigure?: boolean;
+  canAutomate?: boolean;
+  canDecide?: boolean;
+  options?: TrustedInventory[] | undefined;
+  schedule?: DiscoveryScheduleView;
+  findings?: DiscoveryFinding[] | undefined;
+  removed?: boolean;
+}
+
+export enum DiscoveryDecision {
+  Pending = "Pending",
+  Dismissed = "Dismissed",
+  Accepted = "Accepted",
+  AutoAccepted = "AutoAccepted",
+  Resolved = "Resolved",
+}
+
+export class DiscoveryFinding implements IDiscoveryFinding {
+  id?: string;
+  revision?: string;
+  candidate?: DiscoveryCandidate;
+  link?: ApplicationLink;
+  decision?: DiscoveryDecision;
+  current?: boolean;
+  firstSeen?: Date;
+  lastSeen?: Date;
+  sightings?: number;
+  consecutive?: number;
+  ruleNote?: string | undefined;
+  decidedAt?: Date | undefined;
+  manualOnly?: boolean;
+
+  constructor(data?: IDiscoveryFinding) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.revision = _data["revision"];
+      this.candidate = _data["candidate"]
+        ? DiscoveryCandidate.fromJS(_data["candidate"])
+        : (undefined as any);
+      this.link = _data["link"]
+        ? ApplicationLink.fromJS(_data["link"])
+        : (undefined as any);
+      this.decision = _data["decision"];
+      this.current = _data["current"];
+      this.firstSeen = _data["firstSeen"]
+        ? new Date(_data["firstSeen"].toString())
+        : (undefined as any);
+      this.lastSeen = _data["lastSeen"]
+        ? new Date(_data["lastSeen"].toString())
+        : (undefined as any);
+      this.sightings = _data["sightings"];
+      this.consecutive = _data["consecutive"];
+      this.ruleNote = _data["ruleNote"];
+      this.decidedAt = _data["decidedAt"]
+        ? new Date(_data["decidedAt"].toString())
+        : (undefined as any);
+      this.manualOnly = _data["manualOnly"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryFinding {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryFinding();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["revision"] = this.revision;
+    data["candidate"] = this.candidate
+      ? this.candidate.toJSON()
+      : (undefined as any);
+    data["link"] = this.link ? this.link.toJSON() : (undefined as any);
+    data["decision"] = this.decision;
+    data["current"] = this.current;
+    data["firstSeen"] = this.firstSeen
+      ? this.firstSeen.toISOString()
+      : (undefined as any);
+    data["lastSeen"] = this.lastSeen
+      ? this.lastSeen.toISOString()
+      : (undefined as any);
+    data["sightings"] = this.sightings;
+    data["consecutive"] = this.consecutive;
+    data["ruleNote"] = this.ruleNote;
+    data["decidedAt"] = this.decidedAt
+      ? this.decidedAt.toISOString()
+      : (undefined as any);
+    data["manualOnly"] = this.manualOnly;
+    return data;
+  }
+}
+
+export interface IDiscoveryFinding {
+  id?: string;
+  revision?: string;
+  candidate?: DiscoveryCandidate;
+  link?: ApplicationLink;
+  decision?: DiscoveryDecision;
+  current?: boolean;
+  firstSeen?: Date;
+  lastSeen?: Date;
+  sightings?: number;
+  consecutive?: number;
+  ruleNote?: string | undefined;
+  decidedAt?: Date | undefined;
+  manualOnly?: boolean;
+}
+
 export enum DiscoveryMatch {
   New = "New",
   Documented = "Documented",
@@ -33732,6 +34243,158 @@ export interface IDiscoveryReport {
   coverage?: string | undefined;
   candidates?: DiscoveryCandidate[] | undefined;
   applicationLinks?: ApplicationLinkReport;
+}
+
+export class DiscoveryRun implements IDiscoveryRun {
+  checkedAt?: Date;
+  scheduled?: boolean;
+  coverage?: string | undefined;
+  activityCoverage?: string | undefined;
+  truncated?: boolean;
+
+  constructor(data?: IDiscoveryRun) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.checkedAt = _data["checkedAt"]
+        ? new Date(_data["checkedAt"].toString())
+        : (undefined as any);
+      this.scheduled = _data["scheduled"];
+      this.coverage = _data["coverage"];
+      this.activityCoverage = _data["activityCoverage"];
+      this.truncated = _data["truncated"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryRun {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryRun();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["checkedAt"] = this.checkedAt
+      ? this.checkedAt.toISOString()
+      : (undefined as any);
+    data["scheduled"] = this.scheduled;
+    data["coverage"] = this.coverage;
+    data["activityCoverage"] = this.activityCoverage;
+    data["truncated"] = this.truncated;
+    return data;
+  }
+}
+
+export interface IDiscoveryRun {
+  checkedAt?: Date;
+  scheduled?: boolean;
+  coverage?: string | undefined;
+  activityCoverage?: string | undefined;
+  truncated?: boolean;
+}
+
+export class DiscoveryScheduleView implements IDiscoveryScheduleView {
+  id?: string;
+  revision?: string;
+  intervalMinutes?: number;
+  includeInventory?: boolean;
+  paused?: boolean;
+  autoAcceptAfter?: number;
+  trustedIds?: string[] | undefined;
+  nextRun?: Date | undefined;
+  lastRun?: DiscoveryRun;
+  lastComplete?: Date | undefined;
+  running?: boolean;
+  suspension?: string | undefined;
+
+  constructor(data?: IDiscoveryScheduleView) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.revision = _data["revision"];
+      this.intervalMinutes = _data["intervalMinutes"];
+      this.includeInventory = _data["includeInventory"];
+      this.paused = _data["paused"];
+      this.autoAcceptAfter = _data["autoAcceptAfter"];
+      if (Array.isArray(_data["trustedIds"])) {
+        this.trustedIds = [] as any;
+        for (let item of _data["trustedIds"]) this.trustedIds!.push(item);
+      }
+      this.nextRun = _data["nextRun"]
+        ? new Date(_data["nextRun"].toString())
+        : (undefined as any);
+      this.lastRun = _data["lastRun"]
+        ? DiscoveryRun.fromJS(_data["lastRun"])
+        : (undefined as any);
+      this.lastComplete = _data["lastComplete"]
+        ? new Date(_data["lastComplete"].toString())
+        : (undefined as any);
+      this.running = _data["running"];
+      this.suspension = _data["suspension"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryScheduleView {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryScheduleView();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["revision"] = this.revision;
+    data["intervalMinutes"] = this.intervalMinutes;
+    data["includeInventory"] = this.includeInventory;
+    data["paused"] = this.paused;
+    data["autoAcceptAfter"] = this.autoAcceptAfter;
+    if (Array.isArray(this.trustedIds)) {
+      data["trustedIds"] = [];
+      for (let item of this.trustedIds) data["trustedIds"].push(item);
+    }
+    data["nextRun"] = this.nextRun
+      ? this.nextRun.toISOString()
+      : (undefined as any);
+    data["lastRun"] = this.lastRun ? this.lastRun.toJSON() : (undefined as any);
+    data["lastComplete"] = this.lastComplete
+      ? this.lastComplete.toISOString()
+      : (undefined as any);
+    data["running"] = this.running;
+    data["suspension"] = this.suspension;
+    return data;
+  }
+}
+
+export interface IDiscoveryScheduleView {
+  id?: string;
+  revision?: string;
+  intervalMinutes?: number;
+  includeInventory?: boolean;
+  paused?: boolean;
+  autoAcceptAfter?: number;
+  trustedIds?: string[] | undefined;
+  nextRun?: Date | undefined;
+  lastRun?: DiscoveryRun;
+  lastComplete?: Date | undefined;
+  running?: boolean;
+  suspension?: string | undefined;
 }
 
 export class DockerCandidate implements IDockerCandidate {
@@ -35557,6 +36220,8 @@ export class ImportSelection implements IImportSelection {
   instanceId?: string | undefined;
   interaction?: DependencyInteraction;
   requireEvidence?: boolean;
+  findingId?: string | undefined;
+  findingRevision?: string | undefined;
 
   constructor(data?: IImportSelection) {
     if (data) {
@@ -35577,6 +36242,8 @@ export class ImportSelection implements IImportSelection {
       this.instanceId = _data["instanceId"];
       this.interaction = _data["interaction"];
       this.requireEvidence = _data["requireEvidence"];
+      this.findingId = _data["findingId"];
+      this.findingRevision = _data["findingRevision"];
     }
   }
 
@@ -35595,6 +36262,8 @@ export class ImportSelection implements IImportSelection {
     data["instanceId"] = this.instanceId;
     data["interaction"] = this.interaction;
     data["requireEvidence"] = this.requireEvidence;
+    data["findingId"] = this.findingId;
+    data["findingRevision"] = this.findingRevision;
     return data;
   }
 }
@@ -35606,6 +36275,8 @@ export interface IImportSelection {
   instanceId?: string | undefined;
   interaction?: DependencyInteraction;
   requireEvidence?: boolean;
+  findingId?: string | undefined;
+  findingRevision?: string | undefined;
 }
 
 export class InstanceAccessResponse implements IInstanceAccessResponse {
@@ -40796,6 +41467,46 @@ export interface IReviewCheck {
   requiresAccount?: boolean;
 }
 
+export class ReviewDecision implements IReviewDecision {
+  revision?: string;
+  dismiss?: boolean;
+
+  constructor(data?: IReviewDecision) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.revision = _data["revision"];
+      this.dismiss = _data["dismiss"];
+    }
+  }
+
+  static fromJS(data: any): ReviewDecision {
+    data = typeof data === "object" ? data : {};
+    let result = new ReviewDecision();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["revision"] = this.revision;
+    data["dismiss"] = this.dismiss;
+    return data;
+  }
+}
+
+export interface IReviewDecision {
+  revision?: string;
+  dismiss?: boolean;
+}
+
 export class ReviewDefinition implements IReviewDefinition {
   id?: string;
   revision?: string;
@@ -41567,6 +42278,76 @@ export interface ISaveAzureProfile {
   clientId?: string;
   clientSecret?: string | undefined;
   directoryLookup?: boolean;
+}
+
+export class SaveDiscoverySchedule implements ISaveDiscoverySchedule {
+  provider?: string | undefined;
+  integrationId?: string;
+  intervalMinutes?: number;
+  includeInventory?: boolean;
+  paused?: boolean;
+  autoAcceptAfter?: number;
+  trustedIds?: string[] | undefined;
+  expectedRevision?: string | undefined;
+
+  constructor(data?: ISaveDiscoverySchedule) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.provider = _data["provider"];
+      this.integrationId = _data["integrationId"];
+      this.intervalMinutes = _data["intervalMinutes"];
+      this.includeInventory = _data["includeInventory"];
+      this.paused = _data["paused"];
+      this.autoAcceptAfter = _data["autoAcceptAfter"];
+      if (Array.isArray(_data["trustedIds"])) {
+        this.trustedIds = [] as any;
+        for (let item of _data["trustedIds"]) this.trustedIds!.push(item);
+      }
+      this.expectedRevision = _data["expectedRevision"];
+    }
+  }
+
+  static fromJS(data: any): SaveDiscoverySchedule {
+    data = typeof data === "object" ? data : {};
+    let result = new SaveDiscoverySchedule();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["provider"] = this.provider;
+    data["integrationId"] = this.integrationId;
+    data["intervalMinutes"] = this.intervalMinutes;
+    data["includeInventory"] = this.includeInventory;
+    data["paused"] = this.paused;
+    data["autoAcceptAfter"] = this.autoAcceptAfter;
+    if (Array.isArray(this.trustedIds)) {
+      data["trustedIds"] = [];
+      for (let item of this.trustedIds) data["trustedIds"].push(item);
+    }
+    data["expectedRevision"] = this.expectedRevision;
+    return data;
+  }
+}
+
+export interface ISaveDiscoverySchedule {
+  provider?: string | undefined;
+  integrationId?: string;
+  intervalMinutes?: number;
+  includeInventory?: boolean;
+  paused?: boolean;
+  autoAcceptAfter?: number;
+  trustedIds?: string[] | undefined;
+  expectedRevision?: string | undefined;
 }
 
 export class SaveReview implements ISaveReview {
@@ -44485,6 +45266,58 @@ export class TestSqlConnection implements ITestSqlConnection {
 
 export interface ITestSqlConnection {
   connectionString?: string | undefined;
+}
+
+export class TrustedInventory implements ITrustedInventory {
+  id?: string;
+  name?: string | undefined;
+  scope?: string | undefined;
+  recordedAt?: Date | undefined;
+
+  constructor(data?: ITrustedInventory) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.id = _data["id"];
+      this.name = _data["name"];
+      this.scope = _data["scope"];
+      this.recordedAt = _data["recordedAt"]
+        ? new Date(_data["recordedAt"].toString())
+        : (undefined as any);
+    }
+  }
+
+  static fromJS(data: any): TrustedInventory {
+    data = typeof data === "object" ? data : {};
+    let result = new TrustedInventory();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["id"] = this.id;
+    data["name"] = this.name;
+    data["scope"] = this.scope;
+    data["recordedAt"] = this.recordedAt
+      ? this.recordedAt.toISOString()
+      : (undefined as any);
+    return data;
+  }
+}
+
+export interface ITrustedInventory {
+  id?: string;
+  name?: string | undefined;
+  scope?: string | undefined;
+  recordedAt?: Date | undefined;
 }
 
 export class UndoChangeResult implements IUndoChangeResult {

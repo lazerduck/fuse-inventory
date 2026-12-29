@@ -65,6 +65,9 @@ public static class FuseCodeModule
         services.AddScoped<Fuse.Core.Areas.IntegrationReviews.IIntegrationReviewProvider, KeycloakReviewProvider>();
         services.AddSingleton<AreaPermissions, Fuse.Core.Areas.IntegrationReviews.IntegrationReviewPermissions>();
         services.AddHostedService<Fuse.Core.Areas.IntegrationReviews.ReviewRefreshWorker>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<Fuse.Core.Areas.IntegrationReviews.DiscoveryScheduleService>();
+        services.AddHostedService<Fuse.Core.Areas.IntegrationReviews.DiscoveryWorker>();
         services.AddScoped<IRabbitMqIntegrationService, RabbitMqIntegrationService>();
         services.AddScoped<IRabbitMqInspector, RabbitMqInspector>();
         services.AddSingleton<AreaPermissions, RabbitMqIntegrationPermissions>();

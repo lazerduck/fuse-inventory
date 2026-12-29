@@ -89,6 +89,7 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
 
         )
         {
+            DiscoverySchedules = await ReadAsync<Fuse.Core.Areas.IntegrationReviews.DiscoverySchedule>("discoveryschedules.json", ct),
             IntegrationReviews = await ReadAsync<Fuse.Core.Areas.IntegrationReviews.ReviewDefinition>("integrationreviews.json", ct),
             RedisIntegrations = await ReadAsync<RedisIntegration>("redisintegrations.json", ct),
             PostgreSqlIntegrations = await ReadAsync<PostgreSqlIntegration>("postgresqlintegrations.json", ct),
@@ -152,6 +153,8 @@ public sealed class JsonFuseStore : IFuseStore, IBackupCapableFuseStore, IDispos
             batch.Add("secretproviders.json", snapshot.SecretProviders);
         if (_cache is null || !ReferenceEquals(_cache.SqlIntegrations, snapshot.SqlIntegrations))
             batch.Add("sqlintegrations.json", snapshot.SqlIntegrations);
+        if (_cache is null || !ReferenceEquals(_cache.DiscoverySchedules, snapshot.DiscoverySchedules))
+            batch.Add("discoveryschedules.json", snapshot.DiscoverySchedules);
         if (_cache is null || !ReferenceEquals(_cache.IntegrationReviews, snapshot.IntegrationReviews))
             batch.Add("integrationreviews.json", snapshot.IntegrationReviews);
         if (_cache is null || !ReferenceEquals(_cache.RedisIntegrations, snapshot.RedisIntegrations))

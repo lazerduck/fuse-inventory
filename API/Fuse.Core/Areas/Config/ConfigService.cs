@@ -350,6 +350,7 @@ public class ConfigService : IConfigService
                 License: current.License
             )
             {
+                DiscoverySchedules = current.DiscoverySchedules,
                 IntegrationReviews = current.IntegrationReviews,
                 RedisIntegrations = current.RedisIntegrations,
                 PostgreSqlIntegrations = current.PostgreSqlIntegrations,

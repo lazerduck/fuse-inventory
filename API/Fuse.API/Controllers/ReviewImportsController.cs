@@ -7,10 +7,7 @@ using Fuse.Core.Interfaces;
 using Fuse.Core.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
-using AccountAccess = Fuse.Core.Areas.Account.AccountPermissions;
 using AppAccess = Fuse.Core.Areas.Application.ApplicationPermissions;
-using BrokerAccess = Fuse.Core.Areas.MessageBroker.MessageBrokerPermissions;
-using StoreAccess = Fuse.Core.Areas.DataStore.DataStorePermissions;
 
 namespace Fuse.API.Controllers;
 
@@ -21,23 +18,8 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
     IDataProtectionProvider protection) : ControllerBase
 {
     private bool Can(Snapshot s, string key) => access.Allows(User, s, key);
-    private bool ReadSource(Snapshot s, string provider) => Can(s, IntegrationReviewPermissions.ImportKey) &&
-        Can(s, IntegrationReviewPermissions.ReadKey) && Can(s, provider + "integrations:read");
-    private bool CanRead(Snapshot s, ImportSelection item)
-    {
-        if (!ReadSource(s, item.Provider) || item.Item is null || item.InstanceId.HasValue && !Can(s, AppAccess.ReadKey)) return false;
-        var target = item.Provider switch {
-            "rabbitmq" or "servicebus" => BrokerAccess.ReadKey, "keycloak" => AppAccess.ReadKey,
-            "redis" or "postgresql" or "mongodb" => StoreAccess.ReadKey, _ => null
-        };
-        return target is not null && Can(s, target) && (item.Item.Kind == "queue" || Can(s, AccountAccess.ReadKey));
-    }
-    private bool CanWrite(Snapshot s, ImportPreview p)
-    {
-        if (!CanRead(s, p.Selection) || p.LinkDependency && !Can(s, AppAccess.UpdateInstanceKey)) return false;
-        if (p.ExistingId.HasValue && !p.RecordOrigin) return true;
-        return Can(s, p.Selection.Item.Kind == "queue" ? BrokerAccess.UpdateKey : p.RecordOrigin ? AccountAccess.UpdateKey : AccountAccess.CreateKey);
-    }
+    private bool CanRead(Snapshot s, ImportSelection item) => DiscoveryAccess.Read(item, key => Can(s, key));
+    private bool CanWrite(Snapshot s, ImportPreview preview) => DiscoveryAccess.Write(preview, key => Can(s, key));
     private ObjectResult Failed(Fuse.Core.Helpers.IResult result) => StatusCode(result.ErrorType switch {
         ErrorType.NotFound => 404, ErrorType.Unauthorized => 403, ErrorType.Conflict => 409, _ => 400
     }, new { error = result.Error });
@@ -49,8 +31,7 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
     public async Task<ActionResult<IReadOnlyList<ObservedItem>>> Choices([FromQuery] string provider, [FromQuery] Guid integrationId, CancellationToken ct)
     {
         var s = await store.GetAsync(ct);
-        var kind = provider is "rabbitmq" or "servicebus" ? "queue" : provider == "keycloak" ? "client" : "account";
-        var probe = new ImportSelection(provider, integrationId, new(kind, "", ""));
+        var probe = DiscoveryAccess.Probe(provider, integrationId);
         if (!CanRead(s, probe)) return StatusCode(403);
         var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
         if (source is null) return NotFound();
@@ -65,8 +46,7 @@ public sealed class ReviewImportsController(ReviewImportService imports, IFuseSt
     public async Task<ActionResult<DiscoveryReport>> Compare([FromQuery] string provider, [FromQuery] Guid integrationId, CancellationToken ct)
     {
         var s = await store.GetAsync(ct);
-        var kind = provider is "rabbitmq" or "servicebus" ? "queue" : provider == "keycloak" ? "client" : "account";
-        var probe = new ImportSelection(provider, integrationId, new(kind, "", ""));
+        var probe = DiscoveryAccess.Probe(provider, integrationId);
         if (!CanRead(s, probe)) return StatusCode(403);
         var source = ReviewSources.All(s).FirstOrDefault(x => x.Provider == provider && x.Id == integrationId);
         if (source is null) return NotFound();

@@ -160,7 +160,11 @@ public enum AuditAction
     PlatformAgentInvitationIssued,
     PlatformAgentRevoked,
     PlatformAgentAssessmentRequested,
-    DockerWorkloadLinked
+    DockerWorkloadLinked,
+    DiscoveryScheduleSaved,
+    DiscoveryScheduleDeleted,
+    DiscoveryFindingReviewed,
+    DiscoveryLinkAutoAccepted
 }
 
 /// <summary>
