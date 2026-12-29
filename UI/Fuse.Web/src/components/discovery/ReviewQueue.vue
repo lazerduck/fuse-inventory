@@ -14,6 +14,7 @@
         <q-icon name="refresh" /><span class="q-ml-sm">Refresh</span>
       </q-btn>
     </div>
+    <p v-if="route.query.finding && !linked" role="status" class="note">The requested evidence is no longer available to you.</p>
     <div v-if="!sources.length" class="empty">
       <q-icon name="event_repeat" size="34px" color="primary" />
       <h2>Choose a connection to start</h2>
@@ -45,7 +46,7 @@
       </div>
       <template v-else>
         <div class="review-row labels"><span>Finding</span><span>Connection</span><span>Decision</span><span class="end">Actions</span></div>
-        <article v-for="entry in visible" :key="entry.row.key" :aria-label="'Finding for ' + entry.row.candidate.item?.name">
+        <article v-for="entry in visible" :key="entry.row.key" :id="'finding-' + entry.row.key" :aria-label="'Finding for ' + entry.row.candidate.item?.name">
           <div class="review-row">
             <div class="subject">
               <span class="symbol" :class="{ inferred: entry.inference }"><q-icon :name="icon(entry)" size="20px" /></span>
@@ -118,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { DiscoveryDecision, DiscoveryMatch, ReviewDecision, type DiscoveryConnection } from 'api/client'
@@ -194,7 +195,20 @@ async function decide(e: QueueEntry, dismiss: boolean) {
     q.notify({ type: 'negative', message: reviewError(error) })
   } finally { busy.value = ''; emit('refresh') }
 }
-watch([filter, source, search], () => { page.value = 1; expanded.value = '' })
+watch([filter, source, search], () => { page.value = 1; expanded.value = '' }, { flush: 'sync' })
+const linked = computed(() => entries.value.find(e => e.row.key === route.query.finding))
+// Navigate once. A periodic update should not move someone reading another finding.
+watch(() => linked.value?.row.key, async id => {
+  if (!id || !linked.value) return
+  search.value = ''
+  filter.value = linked.value.category
+  page.value = Math.floor(filtered.value.findIndex(e => e.row.key === id) / size) + 1
+  expanded.value = id
+  await nextTick()
+  const row = document.getElementById('finding-' + id)
+  row?.scrollIntoView({ block: 'center' })
+  row?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus({ preventScroll: true })
+}, { immediate: true })
 watch(filtered, rows => { page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / size))) })
 </script>
 

@@ -118,6 +118,12 @@
                   </span>
                   <q-icon name="chevron_right" class="more" />
                 </button>
+                <router-link v-if="row.discovery?.findingId" class="decision-link"
+                  :to="{ name: 'discovery', query: { tab: 'queue', finding: row.discovery.findingId } }"
+                  :aria-label="'View discovery evidence for ' + row.resource.name">
+                  <q-icon :name="row.discovery.automatic ? 'auto_awesome' : 'fact_check'" size="15px" />
+                  View discovery evidence <q-icon name="arrow_forward" size="14px" />
+                </router-link>
                 </div>
                 <div v-if="!side.rows.length" class="empty">No visible {{ side.name }} links</div>
               </div>

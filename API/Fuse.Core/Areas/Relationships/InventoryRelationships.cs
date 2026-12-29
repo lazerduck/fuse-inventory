@@ -35,9 +35,11 @@ public sealed record RelationshipResource(string Key, ResourceType Kind, Guid Id
     string? Owner = null, string? Version = null, string? Description = null,
     string? Provider = null, string? Status = null, DateTimeOffset? CheckedAt = null);
 
+public sealed record DiscoveryReference(Guid FindingId, bool Automatic);
+
 public sealed record InventoryRelationship(string Source, string Target, RelationshipType Type,
     string? Detail = null, Guid? DependencyId = null, ApplicationInstanceDependency? Dependency = null,
-    bool ResolvedFromApplication = false);
+    bool ResolvedFromApplication = false, DiscoveryReference? Discovery = null);
 
 public sealed record RelationshipMap(IReadOnlyList<RelationshipResource> Resources,
     IReadOnlyList<InventoryRelationship> Links, IReadOnlyList<string> Warnings,
@@ -58,6 +60,7 @@ public sealed class InventoryRelationships
     private readonly Dictionary<Guid, string> environments;
     private readonly Dictionary<Guid, Models.Application> applications;
     private readonly HashSet<Guid> duplicateInstances;
+    private readonly Dictionary<(Guid Instance, Guid Record), DiscoveryFinding> decisions = [];
 
     private InventoryRelationships(Snapshot snapshot, Func<string, bool> can)
     {
@@ -65,6 +68,20 @@ public sealed class InventoryRelationships
         this.can = can;
         environments = can(EnvironmentPermissions.ReadKey) ? snapshot.Environments.ToDictionary(e => e.Id, e => e.Name) : [];
         applications = can(ApplicationPermissions.ReadKey) ? snapshot.Applications.ToDictionary(a => a.Id) : [];
+        // Keep proposals out of the graph. Expose just a route to a retained
+        // decision, and only to callers who can open the corresponding finding.
+        if (applications.Count > 0 && can(IntegrationReviewPermissions.ImportKey) && can(IntegrationReviewPermissions.ReadKey))
+        {
+            var sources = ReviewSources.All(snapshot).Select(x => (x.Provider, x.Id)).ToHashSet();
+            foreach (var plan in snapshot.DiscoverySchedules.Where(p => sources.Contains((p.Provider, p.IntegrationId))))
+            foreach (var finding in plan.Findings)
+            {
+                if (finding.Decision is not (DiscoveryDecision.Accepted or DiscoveryDecision.AutoAccepted) ||
+                    finding.Link is not { } link || !DiscoveryAccess.Visible(plan, finding, can)) continue;
+                var record = finding.DependencyId ?? (plan.Provider == "keycloak" ? finding.Candidate.InventoryId : null);
+                if (record.HasValue) decisions[(link.InstanceId, record.Value)] = finding;
+            }
+        }
         // Old snapshots can contain duplicate instance IDs. Never join two
         // deployments' credentials, dependencies or owners through one key.
         duplicateInstances = applications.Values.SelectMany(a => a.Instances).CountBy(i => i.Id)
@@ -91,10 +108,11 @@ public sealed class InventoryRelationships
         return true;
     }
 
-    private void Link(string source, string target, RelationshipType type, string? detail = null, Guid? dependencyId = null)
+    private void Link(string source, string target, RelationshipType type, string? detail = null, Guid? dependencyId = null,
+        DiscoveryReference? discovery = null)
     {
         if (nodes.ContainsKey(source) && nodes.ContainsKey(target))
-            links.Add(new(source, target, type, detail, dependencyId));
+            links.Add(new(source, target, type, detail, dependencyId, Discovery: discovery));
     }
 
     // Subscribers in the persisted broker model are scoped, case-sensitive names.
@@ -227,7 +245,11 @@ public sealed class InventoryRelationships
                 AccountId = d.AuthKind == DependencyAuthKind.Account && nodes.ContainsKey($"account-{d.AccountId}") ? d.AccountId : null,
                 IdentityId = d.AuthKind == DependencyAuthKind.Identity && nodes.ContainsKey($"identity-{d.IdentityId}") ? d.IdentityId : null
             };
-            links.Add(new(source, target, RelationshipType.DependsOn, d.Purpose, d.Id, safe, legacy));
+            DiscoveryReference? decision = null;
+            if (d.DiscoveryConfirmedAt.HasValue && decisions.TryGetValue((instance.Id, d.Id), out var finding) &&
+                finding.DependencyId == d.Id && finding.Candidate.InventoryId == (safe.ChannelId ?? safe.AccountId))
+                decision = new(finding.Id, finding.Decision == DiscoveryDecision.AutoAccepted);
+            links.Add(new(source, target, RelationshipType.DependsOn, d.Purpose, d.Id, safe, legacy, decision));
             if (d.ChannelId is Guid id && d.TargetKind == TargetKind.MessageBroker)
             {
                 var channel = $"channel-{d.TargetId}-{id}";
@@ -252,7 +274,16 @@ public sealed class InventoryRelationships
             {
                 var key = $"account-{account.Id}";
                 if (Target(account.TargetKind, account.TargetId) is {} target)
-                    Link(key, target, RelationshipType.AccountFor);
+                {
+                    DiscoveryReference? decision = null;
+                    if (account.TargetKind == TargetKind.Application && account.ImportedFrom?.Provider == "keycloak" &&
+                        decisions.TryGetValue((account.TargetId, account.Id), out var finding) && finding.DependencyId is null
+                        && finding.Candidate.Item.Name == account.ImportedFrom.ExternalName &&
+                        finding.Candidate.Item.Scope == account.ImportedFrom.Scope &&
+                        finding.Candidate.Item.NativeId == account.ImportedFrom.NativeId)
+                        decision = new(finding.Id, false);
+                    Link(key, target, RelationshipType.AccountFor, discovery: decision);
+                }
                 if (account.SecretBinding is { Kind: SecretBindingKind.AzureKeyVault, AzureKeyVault: {} binding })
                     Link(key, $"vault-{binding.ProviderId}", RelationshipType.UsesVault);
             }

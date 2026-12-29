@@ -46,7 +46,7 @@ internal static class DiscoveryQueue
             {
                 var closed = resolved && old.Decision == DiscoveryDecision.Pending;
                 rows.Add(old with {
-                    Current = true, LastSeen = now,
+                    Current = true, LastSeen = now, Sightings = old.Sightings + 1,
                     Decision = closed ? DiscoveryDecision.Resolved : old.Decision,
                     DecidedAt = closed ? now : old.DecidedAt,
                     Candidate = old.Decision == DiscoveryDecision.Dismissed ? candidate : old.Candidate,
@@ -103,13 +103,14 @@ internal static class DiscoveryQueue
         return !selection.RequireEvidence && (row.Candidate.OwnerInstanceId is null || row.Candidate.OwnerInstanceId == selection.InstanceId);
     }
 
-    public static Snapshot Accept(Snapshot s, ImportSelection selection, Guid inventoryId, DateTimeOffset now, bool automatic)
+    public static Snapshot Accept(Snapshot s, ImportSelection selection, Guid inventoryId, Guid? dependencyId,
+        DateTimeOffset now, bool automatic)
     {
         if (selection.FindingId is null) return s;
         var plan = s.DiscoverySchedules.Single(p => p.Provider == selection.Provider && p.IntegrationId == selection.IntegrationId);
         var finding = Find(plan, selection)!;
         var approved = finding with {
-            Revision = Guid.NewGuid(), DecidedAt = now,
+            Revision = Guid.NewGuid(), DecidedAt = now, DependencyId = dependencyId,
             Candidate = finding.Candidate with { InventoryId = inventoryId, OwnerInstanceId =
                 selection.Item.Kind == "client" ? selection.InstanceId : finding.Candidate.OwnerInstanceId },
             Decision = automatic ? DiscoveryDecision.AutoAccepted : DiscoveryDecision.Accepted,

@@ -316,18 +316,20 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                     s = s with { Accounts = s.Accounts.Select(a => a.Id == id ? a with { ImportedFrom = origin, UpdatedAt = now } : a).ToArray() };
                 recordedOrigin = true;
             }
+            Guid? dependencyId = null;
             if (current.LinkDependency)
             {
                 var dep = new ApplicationInstanceDependency(Guid.NewGuid(), target, kind, null,
                     item.Kind == "queue" ? DependencyAuthKind.None : DependencyAuthKind.Account, item.Kind == "queue" ? null : id, null,
                     Interaction: selection.Interaction, ChannelId: item.Kind == "queue" ? id : null)
                     { DiscoveryConfirmedAt = selection.RequireEvidence ? now : null };
+                if (selection.RequireEvidence) dependencyId = dep.Id;
                 s = s with { Applications = s.Applications.Select(a => a.Instances.Any(i => i.Id == selection.InstanceId)
                     ? a with { UpdatedAt = now, Instances = a.Instances.Select(i => i.Id == selection.InstanceId
                         ? i with { Dependencies = [.. i.Dependencies, dep], UpdatedAt = now } : i).ToArray() } : a).ToArray() };
             }
             result = Result<ImportReceipt>.Success(new(id, current.ExistingId is null, current.LinkDependency));
-            return DiscoveryQueue.Accept(s, selection, id, now, automation is not null);
+            return DiscoveryQueue.Accept(s, selection, id, dependencyId, now, automation is not null);
         }, ct);
         if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin || selection.FindingId.HasValue))
             await audit.LogAsync(AuditHelper.CreateLog(automation is null ? AuditAction.IntegrationReviewImported : AuditAction.DiscoveryLinkAutoAccepted,

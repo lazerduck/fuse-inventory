@@ -59,6 +59,7 @@ export interface RelatedRow {
   group: string
   description: string
   incoming: boolean
+  discovery?: InventoryRelationship['discovery']
 }
 
 export function relationshipIndex(map?: IRelationshipMap) {
@@ -66,7 +67,7 @@ export function relationshipIndex(map?: IRelationshipMap) {
   const clientOrigins = new Map((map?.links ?? [])
     .filter(l => l.type === RelationshipType.ImportedFrom && nodes.get(l.target)?.provider === 'keycloak')
     .map(l => [l.source, ['Keycloak client', l.detail].filter(Boolean).join(' · ')]))
-  const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [dependencyKey(l), l.dependency]))
+  const dependencies = new Map((map?.links ?? []).filter(l => l.dependency && l.dependencyId).map(l => [dependencyKey(l), l]))
   const subscriptions = new Set((map?.links ?? []).filter(l => l.type === RelationshipType.ConsumesVia && nodes.has(l.target))
     .map(dependencyKey))
   const related = new Map<string, RelatedRow[]>()
@@ -81,12 +82,16 @@ export function relationshipIndex(map?: IRelationshipMap) {
     const target = nodes.get(link.target)
     if (!source?.kind || !target?.kind) continue
     const [group, verb] = captions[link.type]
-    const dep = dependencies.get(dependencyKey(link))
+    const dependency = dependencies.get(dependencyKey(link))
+    const dep = dependency?.dependency
+    const discovery = link.discovery ?? dependency?.discovery
     const via = link.type === RelationshipType.ConsumesVia
     const operational = link.type === RelationshipType.DependsOn || link.type === RelationshipType.UsesChannel || via
     const caption = operational && !via && dep?.interaction ? interactionLabels[dep.interaction] : verb
     const credential = dep?.accountId ? nodes.get('account-' + dep.accountId) : dep?.identityId ? nodes.get('identity-' + dep.identityId) : undefined
-    const confirmation = dep?.discoveryConfirmedAt ? 'Confirmed via discovery · ' + dep.discoveryConfirmedAt.toLocaleDateString() : undefined
+    const confirmation = dep?.discoveryConfirmedAt
+      ? (discovery?.automatic ? 'Auto-accepted' : 'Confirmed via discovery') + ' · ' + dep.discoveryConfirmedAt.toLocaleDateString()
+      : undefined
     const context = operational ? [via ? undefined : dep?.subscription, dep?.purpose, credential ? 'As ' + credential.name : undefined, dep?.severity === 'Partial' ? 'Partial impact' : undefined,
       link.resolvedFromApplication ? 'Matched by environment' : undefined,
       confirmation] : [link.type === RelationshipType.AccountFor ? clientOrigins.get(link.source) ?? link.detail : link.detail]
@@ -98,11 +103,11 @@ export function relationshipIndex(map?: IRelationshipMap) {
     const summarized = (link.type === RelationshipType.DependsOn && channel) ||
       (link.type === RelationshipType.UsesChannel && subscriptions.has(dependencyKey(link)))
     if (!summarized) {
-      append(link.source, { link, resource: target, group, caption, description, incoming: false })
+      append(link.source, { link, resource: target, group, caption, description, discovery, incoming: false })
     }
     if (source !== target) {
       const detail = link.type === RelationshipType.DependsOn && channel ? [channel.name, description].filter(Boolean).join(' · ') : description
-      append(link.target, { link, resource: source, group, caption, description: detail, incoming: true })
+      append(link.target, { link, resource: source, group, caption, description: detail, discovery, incoming: true })
     }
   }
   function context(node: RelationshipResource) {

@@ -34084,6 +34084,7 @@ export class DiscoveryFinding implements IDiscoveryFinding {
   ruleNote?: string | undefined;
   decidedAt?: Date | undefined;
   manualOnly?: boolean;
+  dependencyId?: string | undefined;
 
   constructor(data?: IDiscoveryFinding) {
     if (data) {
@@ -34119,6 +34120,7 @@ export class DiscoveryFinding implements IDiscoveryFinding {
         ? new Date(_data["decidedAt"].toString())
         : (undefined as any);
       this.manualOnly = _data["manualOnly"];
+      this.dependencyId = _data["dependencyId"];
     }
   }
 
@@ -34152,6 +34154,7 @@ export class DiscoveryFinding implements IDiscoveryFinding {
       ? this.decidedAt.toISOString()
       : (undefined as any);
     data["manualOnly"] = this.manualOnly;
+    data["dependencyId"] = this.dependencyId;
     return data;
   }
 }
@@ -34170,6 +34173,7 @@ export interface IDiscoveryFinding {
   ruleNote?: string | undefined;
   decidedAt?: Date | undefined;
   manualOnly?: boolean;
+  dependencyId?: string | undefined;
 }
 
 export enum DiscoveryMatch {
@@ -34179,6 +34183,46 @@ export enum DiscoveryMatch {
   SelectOwner = "SelectOwner",
   Conflict = "Conflict",
   Unobserved = "Unobserved",
+}
+
+export class DiscoveryReference implements IDiscoveryReference {
+  findingId?: string;
+  automatic?: boolean;
+
+  constructor(data?: IDiscoveryReference) {
+    if (data) {
+      for (var property in data) {
+        if (data.hasOwnProperty(property))
+          (this as any)[property] = (data as any)[property];
+      }
+    }
+  }
+
+  init(_data?: any) {
+    if (_data) {
+      this.findingId = _data["findingId"];
+      this.automatic = _data["automatic"];
+    }
+  }
+
+  static fromJS(data: any): DiscoveryReference {
+    data = typeof data === "object" ? data : {};
+    let result = new DiscoveryReference();
+    result.init(data);
+    return result;
+  }
+
+  toJSON(data?: any) {
+    data = typeof data === "object" ? data : {};
+    data["findingId"] = this.findingId;
+    data["automatic"] = this.automatic;
+    return data;
+  }
+}
+
+export interface IDiscoveryReference {
+  findingId?: string;
+  automatic?: boolean;
 }
 
 export class DiscoveryReport implements IDiscoveryReport {
@@ -36859,6 +36903,7 @@ export class InventoryRelationship implements IInventoryRelationship {
   dependencyId?: string | undefined;
   dependency?: ApplicationInstanceDependency;
   resolvedFromApplication?: boolean;
+  discovery?: DiscoveryReference;
 
   constructor(data?: IInventoryRelationship) {
     if (data) {
@@ -36880,6 +36925,9 @@ export class InventoryRelationship implements IInventoryRelationship {
         ? ApplicationInstanceDependency.fromJS(_data["dependency"])
         : (undefined as any);
       this.resolvedFromApplication = _data["resolvedFromApplication"];
+      this.discovery = _data["discovery"]
+        ? DiscoveryReference.fromJS(_data["discovery"])
+        : (undefined as any);
     }
   }
 
@@ -36901,6 +36949,9 @@ export class InventoryRelationship implements IInventoryRelationship {
       ? this.dependency.toJSON()
       : (undefined as any);
     data["resolvedFromApplication"] = this.resolvedFromApplication;
+    data["discovery"] = this.discovery
+      ? this.discovery.toJSON()
+      : (undefined as any);
     return data;
   }
 }
@@ -36913,6 +36964,7 @@ export interface IInventoryRelationship {
   dependencyId?: string | undefined;
   dependency?: ApplicationInstanceDependency;
   resolvedFromApplication?: boolean;
+  discovery?: DiscoveryReference;
 }
 
 export class KeyVaultVersion implements IKeyVaultVersion {

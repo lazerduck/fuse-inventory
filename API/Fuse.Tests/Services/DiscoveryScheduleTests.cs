@@ -5,6 +5,7 @@ using Fuse.Core.Areas.MongoDbIntegration;
 using Fuse.Core.Areas.PostgreSqlIntegration;
 using Fuse.Core.Areas.RabbitMqIntegration;
 using Fuse.Core.Areas.RedisIntegration;
+using Fuse.Core.Areas.Relationships;
 using Fuse.Core.Areas.ServiceBusIntegration;
 using Fuse.Core.Configs;
 using Fuse.Core.Helpers;
@@ -137,6 +138,12 @@ public sealed class DiscoveryScheduleTests
         Assert.Equal(trusted, kind == "rabbitmq" ? dep.ChannelId : dep.AccountId);
         Assert.Equal(kind == "rabbitmq" ? DependencyInteraction.Consumes : DependencyInteraction.DependsOn, dep.Interaction);
         Assert.NotNull(dep.DiscoveryConfirmedAt);
+        Assert.Equal(dep.Id, Row.DependencyId);
+        var link = Assert.Single(InventoryRelationships.Build(store.Current!, _ => true).Links, x => x.DependencyId == dep.Id && x.Dependency is not null);
+        Assert.Equal(Row.Id, link.Discovery!.FindingId);
+        Assert.True(link.Discovery.Automatic);
+        foreach (var denied in new[] { kind + "integrations:read", IntegrationReviewPermissions.ReadKey, IntegrationReviewPermissions.ImportKey })
+            Assert.DoesNotContain(InventoryRelationships.Build(store.Current!, key => key != denied).Links, x => x.Discovery is not null);
         await Scan();
         Assert.Single(Instance.Dependencies);
         var log = Assert.Single(audit.Logs, l => l.Action == AuditAction.DiscoveryLinkAutoAccepted);

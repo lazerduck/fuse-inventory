@@ -4,7 +4,7 @@ public enum DiscoveryDecision { Pending, Dismissed, Accepted, AutoAccepted, Reso
 
 public sealed record DiscoveryFinding(Guid Id, Guid Revision, DiscoveryCandidate Candidate, ApplicationLink? Link,
     DiscoveryDecision Decision, bool Current, DateTimeOffset FirstSeen, DateTimeOffset LastSeen, int Sightings,
-    int Consecutive, string? RuleNote = null, DateTimeOffset? DecidedAt = null, bool ManualOnly = false);
+    int Consecutive, string? RuleNote = null, DateTimeOffset? DecidedAt = null, bool ManualOnly = false, Guid? DependencyId = null);
 
 public sealed record TrustedInventory(Guid Id, string Name, string Scope, DateTime? RecordedAt);
 
