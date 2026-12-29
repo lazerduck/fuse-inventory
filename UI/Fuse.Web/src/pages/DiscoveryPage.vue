@@ -20,7 +20,7 @@
       <q-tab v-if="canSeeDocker" name="docker" label="Docker workloads" icon="view_in_ar" />
     </q-tabs>
     <div v-if="canInspect && openedConnections" v-show="tab === 'connections'" class="connections">
-      <ConnectionDiscovery :key="viewer" />
+      <ConnectionDiscovery :key="viewer" :schedules="connections" />
     </div>
     <DockerDiscovery v-if="tab === 'docker'" :key="viewer" />
     <p v-else-if="!canInspect" role="status">You do not have permission to discover connections or Docker workloads.</p>

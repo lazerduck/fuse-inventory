@@ -1,6 +1,6 @@
 # Integration reviews
 
-For an inventory comparison across connections, open **Discovery**. See [Inspect integration connections](connected-inventory.md#inspect-integration-connections) for match statuses, required access and import previews.
+For an inventory comparison across connections, open **Discovery**. See [Inspect integration connections](connected-inventory.md#inspect-integration-connections) for match statuses, required access and import previews. [Discovery schedules](connected-inventory.md#schedule-discovery) find new relationships and inventory changes. A scheduled integration review checks an expectation you have already documented.
 
 An integration review records what an application needs from one saved connection. For example, document that the orders worker's PostgreSQL account needs `SELECT` on `app.orders`, and that it should have no `DELETE` access. Create a separate expectation for each privilege. Either expectation can drift independently.
 

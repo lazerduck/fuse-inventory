@@ -96,3 +96,48 @@ test('review queue explains evidence and prevents stale or dismissed previews fr
   await expect(confirm).toHaveCount(0);
   expect(confirmations).toBe(1);
 });
+
+test('inspection opens the matching schedule, and a decision link opens the accepted evidence', async ({ authenticatedPage: page }) => {
+  const source = { id: randomUUID(), provider: 'postgresql', name: 'Orders database', targetId: randomUUID() };
+  const instanceId = randomUUID(), findingId = randomUUID(), dependencyId = randomUUID();
+  const accountId = randomUUID(), checkedAt = new Date().toISOString();
+  const item = { name: 'orders_reader', kind: 'account', scope: 'cluster', coverage: 'complete' };
+  const candidate = { item, match: 'Linked', inventoryId: accountId };
+  const from = 'appi-' + instanceId;
+  await page.route('**/api/Discovery', route => route.fulfill({ json: [{
+    source, canConfigure: true, canAutomate: true, schedule: { id: randomUUID(), revision: randomUUID(), intervalMinutes: 60 },
+    findings: [{
+      id: findingId, revision: randomUUID(), candidate, decision: 'AutoAccepted', decidedAt: checkedAt,
+      link: { item, instanceId, application: 'Order Worker', observations: 2, disposition: 'Suggested' },
+      ruleNote: 'Verified again after 2 scheduled scans.'
+    }]
+  }] }));
+  await page.route('**/api/IntegrationReviews/catalog', route => route.fulfill({ json: [{ provider: source.provider, sources: [source] }] }));
+  await page.route('**/api/IntegrationReviews/imports/compare?**', route => route.fulfill({ json: {
+    coverage: 'complete', checkedAt, candidates: [candidate]
+  } }));
+  await page.route('**/api/relationships', route => route.fulfill({ json: {
+    resources: [
+      { key: from, kind: 'Instance', name: 'Order Worker', id: instanceId },
+      { key: 'ds-' + source.targetId, kind: 'DataStore', name: 'Orders', id: source.targetId }
+    ], readableKinds: ['Instance', 'DataStore'], links: [{
+      source: from, target: 'ds-' + source.targetId, type: 'DependsOn', dependencyId,
+      dependency: { id: dependencyId, targetKind: 'DataStore', targetId: source.targetId, discoveryConfirmedAt: checkedAt },
+      discovery: { findingId, automatic: true }
+    }]
+  } }));
+  await page.goto('/discovery');
+  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
+  await page.getByRole('link', { name: 'Edit schedule' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Orders database');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.goto('/relationships?focus=' + from);
+  const evidence = page.getByRole('link', { name: 'View discovery evidence for Orders' });
+  await expect(evidence).toHaveAttribute('href', '/discovery?tab=queue&finding=' + findingId);
+  await evidence.click();
+  const finding = page.getByRole('article', { name: 'Finding for orders_reader' });
+  await expect(finding).toContainText('Verified again after 2 scheduled scans.');
+  await page.reload();
+  await expect(finding).toContainText('Auto-accepted');
+  await expect(finding.getByRole('button', { name: 'Evidence' })).toHaveAttribute('aria-expanded', 'true');
+});

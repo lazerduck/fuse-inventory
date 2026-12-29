@@ -263,6 +263,7 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
     {
         var selection = preview.Selection;
         var actor = user.UserName;
+        Guid? findingId = null;
         var result = Result<ImportReceipt>.Failure("Inventory or connection changed. Preview the import again.", ErrorType.Conflict);
         var recordedOrigin = false;
         await store.UpdateAsync(s =>
@@ -329,13 +330,13 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                         ? i with { Dependencies = [.. i.Dependencies, dep], UpdatedAt = now } : i).ToArray() } : a).ToArray() };
             }
             result = Result<ImportReceipt>.Success(new(id, current.ExistingId is null, current.LinkDependency));
-            return DiscoveryQueue.Accept(s, selection, id, dependencyId, now, automation is not null);
+            return DiscoveryQueue.Accept(s, source, selection, id, dependencyId, now, automation is not null, out findingId);
         }, ct);
-        if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin || selection.FindingId.HasValue))
+        if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin || findingId.HasValue))
             await audit.LogAsync(AuditHelper.CreateLog(automation is null ? AuditAction.IntegrationReviewImported : AuditAction.DiscoveryLinkAutoAccepted,
                 AuditArea.IntegrationReview, actor, automation?.OwnerId ?? user.UserId, receipt.InventoryId,
                 new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction,
-                    selection.RequireEvidence, selection.FindingId, ScheduleId = automation?.Id, ScheduleRevision = automation?.Revision,
+                    selection.RequireEvidence, FindingId = findingId, ScheduleId = automation?.Id, ScheduleRevision = automation?.Revision,
                     RequiredScans = automation?.AutoAcceptAfter, Run = automation?.RunId }), ct);
         return result;
     }

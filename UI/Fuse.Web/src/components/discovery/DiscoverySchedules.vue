@@ -90,7 +90,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import type { DiscoveryConnection, DiscoveryScheduleView, SaveDiscoverySchedule } from 'api/client'
 import { useFuseClient } from '../../composables/useFuseClient'
@@ -101,6 +102,8 @@ import ScheduleDialog from './ScheduleDialog.vue'
 
 const props = defineProps<{ connections: DiscoveryConnection[]; refreshing: boolean }>()
 const emit = defineEmits<{ refresh: [] }>()
+const route = useRoute()
+const router = useRouter()
 const client = useFuseClient()
 const q = useQuasar()
 const search = ref('')
@@ -133,6 +136,12 @@ function edit(c: DiscoveryConnection) {
   error.value = ''
   editing.value = c
 }
+onMounted(() => {
+  if (!route.query.setup) return
+  const connection = props.connections.find(c => c.source?.id === route.query.setup && c.canConfigure && !c.removed)
+  if (connection) edit(connection)
+  void router.replace({ name: 'discovery', query: { tab: 'schedules' } })
+})
 async function perform(id: string, action: () => Promise<void>, message: string) {
   if (busy.value) return
   busy.value = id

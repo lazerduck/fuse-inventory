@@ -251,6 +251,7 @@ public sealed class DiscoveryScheduleTests
     }
 
     [Theory]
+    [InlineData("timeout")]
     [InlineData("renamed")]
     [InlineData("shared")]
     [InlineData("revoked")]
@@ -268,6 +269,7 @@ public sealed class DiscoveryScheduleTests
                 {
                     switch (change)
                     {
+                        case "timeout": throw new TimeoutException();
                         case "renamed": return new ClientActivity("visible", [new("orders", "other")]);
                         case "shared": return new ClientActivity("visible", [.. signals, new("orders", "other")]);
                         case "revoked": await DisableUser(); break;
@@ -282,6 +284,11 @@ public sealed class DiscoveryScheduleTests
         Assert.Equal(3, activityReads);
         Assert.Empty(Instance.Dependencies);
         Assert.DoesNotContain(audit.Logs, log => log.Action == AuditAction.DiscoveryLinkAutoAccepted);
+        if (change == "timeout")
+        {
+            Assert.Equal(0, Row.Consecutive);
+            Assert.Contains("verification", Row.RuleNote);
+        }
         if (change == "dismissed") Assert.Equal(DiscoveryDecision.Dismissed, Row.Decision);
         if (change == "removed") Assert.Empty(store.Current!.DiscoverySchedules);
     }
@@ -436,5 +443,123 @@ public sealed class DiscoveryScheduleTests
             Assert.DoesNotContain("exclusive", saved, StringComparison.OrdinalIgnoreCase);
         }
         finally { path.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ConfirmationInConnectionsClosesTheExactQueueEntryAndPreservesTheEvidenceLink()
+    {
+        await Seed();
+        await Save(2);
+        await Scan();
+        var rowId = Row.Id;
+        var fromConnections = Proposal() with { FindingId = null, FindingRevision = null };
+        var preview = (await imports.PreviewAsync(fromConnections, default)).Value!;
+        Assert.True((await imports.ApplyAsync(preview, default)).Value!.Linked);
+        Assert.Equal(DiscoveryDecision.Accepted, Row.Decision);
+        Assert.Equal(rowId, Row.Id);
+        Assert.Equal(Assert.Single(Instance.Dependencies).Id, Row.DependencyId);
+        Assert.Contains(rowId.ToString(), audit.Logs[^1].ChangeDetails);
+        await Scan();
+        Assert.Equal(DiscoveryDecision.Accepted, Row.Decision);
+        Assert.Single(Instance.Dependencies);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissedIntervalsAndAbandonedScansCannotBuildAgreement(bool interrupted)
+    {
+        await Seed();
+        await Save(2);
+        await Scan();
+        if (interrupted)
+        {
+            var abandoned = Plan with { RunId = Guid.NewGuid(), LeaseUntil = clock.Now.AddMinutes(4) };
+            await store.UpdateAsync(s => s with { DiscoverySchedules = [abandoned] });
+        }
+        else clock.Now = clock.Now.AddHours(4);
+        await Scan();
+        Assert.Equal(1, Row.Consecutive);
+        Assert.Empty(Instance.Dependencies);
+        await Scan();
+        Assert.Equal(DiscoveryDecision.AutoAccepted, Row.Decision);
+    }
+
+    [Fact]
+    public async Task ReviewCompletedWhileScanIsInFlightRetainsTheDecisionAndExactEvidence()
+    {
+        await Seed();
+        await Save(2);
+        await Scan();
+        var preview = (await imports.PreviewAsync(Proposal(), default)).Value!;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<ClientActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        activity.SetupSequence(a => a.ReadAsync(It.IsAny<Snapshot>(), It.IsAny<ReviewSource>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { started.TrySetResult(); return reply.Task; })
+            .ReturnsAsync(new ClientActivity("visible", signals));
+        var scan = Scan();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True((await imports.ApplyAsync(preview, default)).IsSuccess);
+        var reviewed = Row;
+        reply.SetResult(new("unavailable", []));
+        await scan;
+        Assert.Equal(reviewed, Row);
+        Assert.Equal(DiscoveryDecision.Accepted, Row.Decision);
+        Assert.Single(Instance.Dependencies);
+    }
+
+    [Fact]
+    public async Task RotatingCredentialsRetainsDecisionsButChangingTheDestinationStartsFresh()
+    {
+        await Seed();
+        await Save();
+        await Scan();
+        var preview = (await imports.PreviewAsync(Proposal(), default)).Value!;
+        Assert.True((await imports.ApplyAsync(preview, default)).Value!.Linked);
+        var accepted = Row.Id;
+        var original = store.Current!.RabbitMqIntegrations[0];
+        var rotated = original with { UpdatedAt = original.UpdatedAt.AddHours(1) };
+        await store.UpdateAsync(s => s with { RabbitMqIntegrations = [rotated] });
+        Assert.NotNull(service.Board(store.Current!, owner, _ => true).Single().Schedule!.Suspension);
+        await Save();
+        Assert.Equal(accepted, Row.Id);
+        Assert.Equal(DiscoveryDecision.Accepted, Row.Decision);
+        Assert.Null(Plan.LastRun);
+        await store.UpdateAsync(s => s with { RabbitMqIntegrations = [rotated with { VirtualHost = "west" }] });
+        await Save();
+        Assert.Empty(Plan.Findings);
+        Assert.Single(Instance.Dependencies);
+    }
+
+    [Fact]
+    public async Task SchedulingRequiresDurableRolePermissionsEvenOnAnUnrestrictedSite()
+    {
+        await Seed();
+        var role = Guid.NewGuid();
+        var person = store.Current!.SecurityContext.Users[0] with { IsAdmin = false, RoleIds = [role] };
+        var keys = new[] { IntegrationReviewPermissions.ManageKey, IntegrationReviewPermissions.ReadKey,
+            IntegrationReviewPermissions.RefreshKey, IntegrationReviewPermissions.ImportKey, ApplicationPermissions.ReadKey,
+            ApplicationPermissions.UpdateInstanceKey, "rabbitmqintegrations:read", "messagebrokers:read" };
+        Task Grant(params string[] permissions) => store.UpdateAsync(s => s with {
+            SecurityContext = s.SecurityContext with {
+                Users = [person], Roles = [new(role, "reviewer", "", permissions, DateTime.UtcNow, DateTime.UtcNow)],
+                Posture = SecurityPosture.Unrestricted
+            }
+        });
+        await Grant();
+        Assert.Equal(ErrorType.Unauthorized, (await service.SaveAsync(Settings(), Allow, default)).ErrorType);
+        await Grant(keys);
+        await Save(2);
+        await Scan();
+        Assert.Equal(1, Row.Consecutive);
+        await Grant(keys.Except([ApplicationPermissions.UpdateInstanceKey]).ToArray());
+        var card = Assert.Single(service.Board(store.Current!, owner, _ => true));
+        Assert.True(card.CanConfigure);
+        Assert.False(card.CanAutomate);
+        Assert.Empty(card.Schedule!.TrustedIds);
+        Assert.NotNull(card.Schedule.Suspension);
+        clock.Now = Plan.NextRun!.Value;
+        Assert.False((await service.RunDueAsync(Plan.Id, Plan.Revision, default)).IsSuccess);
+        Assert.Empty(Instance.Dependencies);
     }
 }

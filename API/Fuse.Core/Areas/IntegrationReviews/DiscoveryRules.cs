@@ -14,9 +14,12 @@ internal static class DiscoveryRules
         _ => null
     };
 
-    public static bool SameSource(Snapshot s, DiscoverySchedule plan, ReviewSource source) =>
-        plan.Provider == source.Provider && plan.IntegrationId == source.Id && plan.ConnectionVersion == source.UpdatedAt &&
+    public static bool SameDestination(Snapshot s, DiscoverySchedule plan, ReviewSource source) =>
+        plan.Provider == source.Provider && plan.IntegrationId == source.Id &&
         plan.Scope == Scope(s, source) && plan.EnvironmentId == EnvironmentId(s, source);
+
+    public static bool SameSource(Snapshot s, DiscoverySchedule plan, ReviewSource source) =>
+        plan.ConnectionVersion == source.UpdatedAt && SameDestination(s, plan, source);
 
     public static string? Blocked(Snapshot s, DiscoverySchedule plan, ReviewSource? source)
     {

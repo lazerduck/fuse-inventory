@@ -45,8 +45,17 @@ public sealed partial class DiscoveryScheduleService
                 result = Result.Failure(reason, ErrorType.Conflict);
                 return DiscoveryQueue.Replace(s, plan with { Suspension = reason, NextRun = null });
             }
-            lease = plan with { RunId = runId, LeaseUntil = now.AddMinutes(4),
-                NextRun = scheduled ? now.AddMinutes(plan.IntervalMinutes) : plan.NextRun };
+            // A process can stop after claiming a slot. Do not count evidence
+            // across an abandoned attempt or a whole missed interval.
+            var interrupted = plan.RunId.HasValue ||
+                plan.NextRun is { } due && now >= due.AddMinutes(plan.IntervalMinutes);
+            lease = plan with {
+                RunId = runId, LeaseUntil = now.AddMinutes(4),
+                NextRun = scheduled ? now.AddMinutes(plan.IntervalMinutes) : plan.NextRun,
+                Findings = !interrupted ? plan.Findings : plan.Findings.Select(f =>
+                    f.Decision == DiscoveryDecision.Pending && f.Consecutive > 0
+                        ? f with { Consecutive = 0, Revision = Guid.NewGuid() } : f).ToArray()
+            };
             return DiscoveryQueue.Replace(s, lease);
         }, ct);
         if (lease is null || source is null) return result;
@@ -95,8 +104,18 @@ public sealed partial class DiscoveryScheduleService
                     result = Result.Failure(reason, ErrorType.Conflict);
                     return DiscoveryQueue.Replace(s, plan with { Suspension = reason, NextRun = null });
                 }
-                finished = DiscoveryQueue.Reconcile(s, plan, report, now, scheduled);
-                return DiscoveryQueue.Replace(s, finished);
+                var updated = DiscoveryQueue.Reconcile(s, plan, report, now, scheduled);
+                if (!ReferenceEquals(plan.Findings, lease.Findings))
+                {
+                    // A human can finish a review while the provider is responding.
+                    // Never let the older response overwrite that newer decision.
+                    var start = lease.Findings.ToDictionary(f => f.Id, f => f.Revision);
+                    var changed = plan.Findings.Where(f => start.GetValueOrDefault(f.Id) != f.Revision)
+                        .ToDictionary(f => f.Id);
+                    updated = updated with { Findings = [.. changed.Values, .. updated.Findings.Where(f => !changed.ContainsKey(f.Id))] };
+                }
+                finished = updated;
+                return DiscoveryQueue.Replace(s, updated);
             }, CancellationToken.None);
         }
     }
@@ -107,8 +126,16 @@ public sealed partial class DiscoveryScheduleService
             f.Link is not null && f.Consecutive >= plan.AutoAcceptAfter && f.RuleNote is null).Take(8))
         {
             ct.ThrowIfCancellationRequested();
-            var accepted = await imports.AutoAcceptAsync(plan, row, clock, ct);
-            if (accepted.IsSuccess) continue;
+            try
+            {
+                if ((await imports.AutoAcceptAsync(plan, row, clock, ct)).IsSuccess) continue;
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning("Automatic verification for {Finding} stopped with {ErrorType}", row.Id, e.GetType().Name);
+            }
+            // A failed re-read needs a new series of qualifying scans, including
+            // when a timeout cancelled the original provider call.
             await store.UpdateAsync(s =>
             {
                 var current = s.DiscoverySchedules.FirstOrDefault(p => p.Id == plan.Id && p.RunId == plan.RunId);
@@ -118,7 +145,8 @@ public sealed partial class DiscoveryScheduleService
                         ? f with { Revision = Guid.NewGuid(), Consecutive = 0, RuleNote = "Live verification changed. Review manually." }
                         : f).ToArray()
                 });
-            }, ct);
+            }, CancellationToken.None);
+            ct.ThrowIfCancellationRequested();
         }
     }
 }

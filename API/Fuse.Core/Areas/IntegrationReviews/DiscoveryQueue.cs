@@ -44,12 +44,13 @@ internal static class DiscoveryQueue
             }
             if (old is not null && (resolved || old.Decision == DiscoveryDecision.Dismissed))
             {
-                var closed = resolved && old.Decision == DiscoveryDecision.Pending;
+                var closed = resolved && old.Decision is DiscoveryDecision.Pending or DiscoveryDecision.Dismissed;
                 rows.Add(old with {
                     Current = true, LastSeen = now, Sightings = old.Sightings + 1,
                     Decision = closed ? DiscoveryDecision.Resolved : old.Decision,
                     DecidedAt = closed ? now : old.DecidedAt,
-                    Candidate = old.Decision == DiscoveryDecision.Dismissed ? candidate : old.Candidate,
+                    RuleNote = closed ? "Saved outside this queue." : old.RuleNote,
+                    Candidate = closed || old.Decision == DiscoveryDecision.Dismissed ? candidate : old.Candidate,
                     Link = old.Decision == DiscoveryDecision.Dismissed ? link : old.Link,
                     Revision = closed ? Guid.NewGuid() : old.Revision
                 });
@@ -60,14 +61,17 @@ internal static class DiscoveryQueue
             // recreate it on the next pass without a fresh human decision.
             var manual = old is { ManualOnly: true } || old?.Decision is
                 DiscoveryDecision.Accepted or DiscoveryDecision.AutoAccepted or DiscoveryDecision.Resolved;
-            var reason = manual ? "Previously documented. Review the change manually."
+            var reason = old?.ManualOnly == true ? old.RuleNote ?? "Held for manual review."
+                : manual ? "Previously documented. Review the change manually."
                 : plan.AutoAcceptAfter == 0 || link is null ? null
                 : report.Coverage != "complete" || activity?.Coverage != "visible" ? "Incomplete scan. Review manually."
                 : DiscoveryRules.Ineligible(s, plan, candidate, link);
             var same = old is { Current: true } && old.Candidate.InventoryId == candidate.InventoryId &&
                 old.Link?.Application == link?.Application && old.Link?.Destination == link?.Destination;
             var eligible = plan.AutoAcceptAfter > 0 && !plan.Paused && link is not null && reason is null;
-            var count = eligible ? (same ? old!.Consecutive : 0) + (scheduled ? 1 : 0) : 0;
+            var count = eligible
+                ? Math.Min(plan.AutoAcceptAfter, (same ? old!.Consecutive : 0) + (scheduled ? 1 : 0))
+                : 0;
             rows.Add(new(old?.Id ?? Guid.NewGuid(), Guid.NewGuid(), candidate, link,
                 DiscoveryDecision.Pending, true, old?.FirstSeen ?? now, now, (old?.Sightings ?? 0) + 1,
                 count, reason, ManualOnly: manual));
@@ -94,21 +98,31 @@ internal static class DiscoveryQueue
     {
         if (!selection.FindingId.HasValue) return !selection.FindingRevision.HasValue;
         var plan = s.DiscoverySchedules.FirstOrDefault(p => p.IntegrationId == source.Id && p.Provider == source.Provider);
-        if (plan is null || !DiscoveryRules.SameSource(s, plan, source) ||
-            Find(plan, selection) is not { Current: true, Decision: DiscoveryDecision.Pending } row ||
-            row.Candidate.Item != selection.Item || row.Candidate.Match is DiscoveryMatch.Conflict or DiscoveryMatch.Unobserved)
-            return false;
+        return plan is not null && DiscoveryRules.SameSource(s, plan, source) &&
+            Find(plan, selection) is { } row && Matches(row, selection);
+    }
+
+    private static bool Matches(DiscoveryFinding row, ImportSelection selection)
+    {
+        if (!row.Current || row.Decision != DiscoveryDecision.Pending || row.Candidate.Item != selection.Item ||
+            row.Candidate.Match is DiscoveryMatch.Conflict or DiscoveryMatch.Unobserved) return false;
         if (row.Link is { } link)
             return link.Disposition == LinkDisposition.Suggested && selection.RequireEvidence && selection.InstanceId == link.InstanceId;
         return !selection.RequireEvidence && (row.Candidate.OwnerInstanceId is null || row.Candidate.OwnerInstanceId == selection.InstanceId);
     }
 
-    public static Snapshot Accept(Snapshot s, ImportSelection selection, Guid inventoryId, Guid? dependencyId,
-        DateTimeOffset now, bool automatic)
+    public static Snapshot Accept(Snapshot s, ReviewSource source, ImportSelection selection, Guid inventoryId,
+        Guid? dependencyId, DateTimeOffset now, bool automatic, out Guid? findingId)
     {
-        if (selection.FindingId is null) return s;
-        var plan = s.DiscoverySchedules.Single(p => p.Provider == selection.Provider && p.IntegrationId == selection.IntegrationId);
-        var finding = Find(plan, selection)!;
+        findingId = null;
+        var plan = s.DiscoverySchedules.FirstOrDefault(p => p.Provider == source.Provider && p.IntegrationId == source.Id);
+        if (plan is null || !DiscoveryRules.SameSource(s, plan, source)) return s;
+        // A user can also confirm the same evidence from Connections or Relationships.
+        // Never use a loose name match or override an explicit dismissal.
+        var finding = selection.FindingId.HasValue ? Find(plan, selection)
+            : plan.Findings.FirstOrDefault(row => Matches(row, selection));
+        if (finding is null) return s;
+        findingId = finding.Id;
         var approved = finding with {
             Revision = Guid.NewGuid(), DecidedAt = now, DependencyId = dependencyId,
             Candidate = finding.Candidate with { InventoryId = inventoryId, OwnerInstanceId =

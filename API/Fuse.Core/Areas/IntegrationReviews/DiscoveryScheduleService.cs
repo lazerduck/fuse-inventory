@@ -31,7 +31,7 @@ public sealed partial class DiscoveryScheduleService(IFuseStore store, ReviewImp
             var plan = s.DiscoverySchedules.FirstOrDefault(x => x.Provider == source.Provider && x.IntegrationId == source.Id);
             var configure = DiscoveryAccess.Configure(source, granted);
             var automate = DiscoveryAccess.Automate(source, granted);
-            var view = plan is null ? null : View(plan, DiscoveryRules.Blocked(s, plan, source));
+            var view = plan is null ? null : View(plan, DiscoveryRules.Blocked(s, plan, source), automate);
             var findings = plan?.Findings.Where(f => DiscoveryAccess.Visible(plan, f, can)).ToArray() ?? [];
             rows.Add(new(source, configure, automate, configure, automate ? DiscoveryRules.Options(s, source) : [], view, findings));
         }
@@ -44,9 +44,9 @@ public sealed partial class DiscoveryScheduleService(IFuseStore store, ReviewImp
         }
         return rows.OrderBy(r => r.Source.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        DiscoveryScheduleView View(DiscoverySchedule p, string? suspension) =>
+        DiscoveryScheduleView View(DiscoverySchedule p, string? suspension, bool showRule = false) =>
             new(p.Id, p.Revision, p.IntervalMinutes, p.IncludeInventory, p.Paused, p.AutoAcceptAfter,
-                p.Trusted.Select(t => t.Id).ToArray(), suspension is null ? p.NextRun : null,
+                showRule ? p.Trusted.Select(t => t.Id).ToArray() : [], suspension is null ? p.NextRun : null,
                 can(ApplicationPermissions.ReadKey) || p.LastRun is null ? p.LastRun : p.LastRun with { ActivityCoverage = null },
                 p.LastComplete, p.Running(clock.GetUtcNow()), suspension);
     }
@@ -78,10 +78,13 @@ public sealed partial class DiscoveryScheduleService(IFuseStore store, ReviewImp
                 return s;
             }
 
-            var same = prior is not null && DiscoveryRules.SameSource(s, prior, source);
-            var previous = same ? prior!.Findings.Select(f => f.Decision == DiscoveryDecision.Pending
-                ? f with { Revision = Guid.NewGuid(), Consecutive = 0, RuleNote = null,
-                    Current = f.Current && (input.IncludeInventory || f.Link is not null) } : f).ToArray() : [];
+            // Reauthorising rotated credentials should retain decisions for the
+            // same destination. Never transfer them to another scope or environment.
+            var retain = prior is not null && DiscoveryRules.SameDestination(s, prior, source);
+            var same = retain && prior!.ConnectionVersion == source.UpdatedAt;
+            var previous = retain ? prior!.Findings.Select(f => f.Decision == DiscoveryDecision.Pending
+                ? f with { Revision = Guid.NewGuid(), Consecutive = 0, RuleNote = f.ManualOnly ? f.RuleNote : null,
+                    Current = same && f.Current && (input.IncludeInventory || f.Link is not null) } : f).ToArray() : [];
             saved = new(prior?.Id ?? Guid.NewGuid(), Guid.NewGuid(), source.Provider, source.Id, source.UpdatedAt,
                 DiscoveryRules.Scope(s, source), DiscoveryRules.EnvironmentId(s, source), owner, input.IntervalMinutes,
                 input.IncludeInventory, input.Paused, input.AutoAcceptAfter, trusted,

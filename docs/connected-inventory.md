@@ -57,7 +57,7 @@ You need `integrationreviews:read`, `integrationreviews:import`, the provider re
 
 Review the destination and dependency in the preview, then confirm. The server binds a preview to the user for ten minutes, checks current permissions, re-reads the provider and validates the inventory update. A changed destination, identity or scope can require a new preview. Existing records and links are reused on repeat imports. Provider credentials, permissions and running services stay unchanged.
 
-Connection inspection is on demand. For recurring checks of a documented expectation, see [integration reviews](integration-reviews.md).
+**Inspect** is a one-off comparison. To keep findings between visits, use [Schedules](#schedule-discovery). For recurring checks of a documented expectation, see [integration reviews](integration-reviews.md).
 
 ## Find application links
 
@@ -78,7 +78,47 @@ For example, `invoice-processor` matches **Invoice processor**. Case, spaces, hy
 
 Application links require `application:read` in addition to inspection permissions. Saving a dependency needs `application:instance:update`. Creating or adopting an account or queue also requires its usual inventory write permission. No provider grants, credentials or broker messages are changed.
 
-The optional activity read is limited to 500 rows per list and a ten-second deadline. It reads connection metadata only. Session names, broker connection identifiers, SQL query text and message contents are never stored as evidence. Suggestions exist only in the open view and stay outside the graph and impact calculations until confirmed.
+The optional activity read is limited to 500 rows per list and a ten-second deadline. It reads connection metadata only. Session names, broker connection identifiers, SQL query text and message contents are never stored as evidence. One-off suggestions live in the open view. Scheduled discovery stores findings in the review queue. Only confirmed inventory contributes to the graph and impact calculations.
+
+## Schedule discovery
+
+Every connection starts with scheduling and automatic changes off. Open **Discovery → Schedules** and choose **Set up** next to a saved connection. You can also open its settings directly after inspecting it in **Connections**.
+
+1. For a single saved check, choose **Manual only → Save and scan**. For a recurring check, choose an interval from 15 minutes to 7 days. The first check becomes due when you save.
+2. PostgreSQL, RabbitMQ and Keycloak start with application links. Select **Also include new inventory and changes** to include individual accounts, queues, clients, conflicts and missing imports. Redis, MongoDB and Azure Service Bus always use the inventory comparison.
+3. Leave **Auto-accept links** off to review every change. Save the schedule. Check **Latest scan** for coverage and use the pending count to open the queue for that connection.
+4. Use **Run now** to update findings without waiting for the next run. It cannot trigger automatic approval or add a qualifying check. **Pause schedule** keeps the queue and stops recurring scans. Removing a schedule clears its findings and rules. Inventory and audit entries remain.
+
+The Fuse server checks for due work every 30 seconds and processes up to eight connections per pass. Busy servers can start later. Each connection has a single active scan with a three-minute timeout. If Fuse stops mid-scan, the claim expires after four minutes. A failed or interrupted scan, or a whole missed interval, breaks the series of qualifying checks. Editing a schedule resets the count.
+
+### Review findings
+
+Open **Discovery → Review queue**. Search by application, observed name or scope, or filter by connection. Two sessions using the same login for the same application produce one finding. Its **Evidence** distinguishes how many sessions were visible in one scan from how many scans saw the match.
+
+| View | What you can do |
+| --- | --- |
+| To review | Read the evidence, then preview the changes. **Review** checks the live source. Confirmation checks again and records the decision with the inventory change. Conflicting mappings and missing records need investigation. |
+| Accepted | Distinguish manual acceptance, automatic acceptance and items already saved in inventory. From **Relationships**, use **View discovery evidence** to return to a retained decision for a confirmed dependency or client owner. |
+| Dismissed | Hide an unwanted suggestion from the shared work list. A repeated observation leaves it dismissed. **Reopen** returns it to manual review. |
+| Earlier | A later scan could not confirm the finding. Review connection access and run another scan. Fuse never removes an existing inventory record because a signal disappeared. |
+
+A scan or decision can invalidate an open preview. Refresh the queue and inspect the new evidence. Confirming the same suggestion from **Connections** or **Find links** also closes its matching pending review. The saved report contains observed inventory names and scopes, matched applications, counts, times and decisions. Each connection keeps up to 500 findings from its current scan and 500 earlier findings. A result limit warning blocks automatic changes for that scan. The queue is a working history. Use the audit log for changes over time.
+
+### Allow a rule to accept a link
+
+For example, import the existing PostgreSQL login `orders_reader` from the Orders connection. In the schedule editor, enable **Auto-accept links**, select that trusted login, choose **2** consecutive scheduled checks and save. If two sessions named `invoice-processor` use the login, they count as one check. A second complete scheduled scan must see the same unique match to **Invoice processor** in the Orders environment. Fuse reads the provider once more before adding the dependency.
+
+Clients supply their own application names. Only enable a rule for dedicated logins or queues used by trusted clients. A rule selects 1–50 existing records imported through that connection and requires 2–5 consecutive scheduled checks. It can add a **Depends on** dependency using an existing PostgreSQL account or a **Consumes from** dependency using an existing RabbitMQ queue. A new dependency starts with full impact. Review its severity in the instance editor.
+
+- Shared or ambiguous activity, a different existing mapping, partial visibility and other applications using the record keep the proposal in manual review. A broker can list a queue completely while lacking user visibility. Its overall scan still has limited coverage.
+- Rules cannot create accounts, queues, clients, applications or provider grants, change a credential, replace a dependency or assign a Keycloak owner. If a previously accepted dependency is removed, the retained finding requires a person to review it before it can be added again.
+- Manual review and automatic approval both recheck the destination and evidence. Approval also checks the current inventory, rule, owner and decision before committing. Fuse verifies up to eight qualifying links per run. The audit log records the schedule owner and the identifiers of the rule revision, finding, inventory record and run.
+
+### Access and changes
+
+The review queue follows the same visibility and import permissions as **Connections**. Saving, running and managing a schedule, including dismissing or reopening findings, requires a signed-in administrator or a directly assigned role with inspection permissions plus `integrationreviews:manage` and `integrationreviews:refresh`. Application matching also requires `application:read`. Auto-accept additionally requires `application:instance:update`. Temporary group membership, API keys and permissions implied by an unrestricted site cannot authorise a background schedule.
+
+The user saving the schedule becomes its owner. Fuse rechecks their direct permissions and the selected connection. A disabled owner, revoked permissions or a changed connection or trusted record can suspend scanning. Review the destination, select trusted records again if appropriate and save with an authorised account. The schedule and decisions live in the server data directory. An inventory configuration export does not transfer them to another server.
 
 ## Discover Docker workloads
 
