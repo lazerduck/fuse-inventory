@@ -93,6 +93,8 @@ const props = defineProps<{
   inference?: LinkRow
   requireInstance?: boolean
   ownerInstanceId?: string
+  findingId?: string
+  findingRevision?: string
 }>()
 const emit = defineEmits<{ close: []; imported: []; explore: [] }>()
 const client = useFuseClient()
@@ -139,6 +141,7 @@ function inspect() {
   void run(async () => {
     preview.value = await client.reviewImportPreview(new ImportSelection({
       provider: props.source.provider, integrationId: props.source.id, item: selected.value,
+      findingId: props.findingId, findingRevision: props.findingRevision,
       instanceId: instanceId.value ?? undefined, requireEvidence: props.inference ? true : undefined, interaction: withQueue.value ? interaction.value : DependencyInteraction.DependsOn
     }), ctl.signal)
   })
@@ -146,17 +149,19 @@ function inspect() {
 function confirm() {
   void run(async () => {
     receipt.value = await client.reviewImportConfirm(preview.value!, ctl.signal)
-    for (const key of ['relationships', 'applications', 'messageBrokers', 'accounts'])
+    for (const key of ['relationships', 'applications', 'messageBrokers', 'accounts', 'discoveryBoard'])
       void cache.invalidateQueries({ queryKey: [key] })
     emit('imported')
   })
 }
 </script>
 <style scoped>
-.import-dialog { width: 35rem; max-width: 95vw; overflow-wrap: anywhere; background: var(--fuse-card-bg); border-radius: 16px; }
+.import-dialog { display: flex; flex-direction: column; flex-wrap: nowrap; max-height: calc(100dvh - 48px); overflow: hidden; width: 35rem; max-width: 95vw; overflow-wrap: anywhere; background: var(--fuse-card-bg); border-radius: 16px; }
 .heading, .observed { display: flex; align-items: center; justify-content: space-between; gap: .9rem; }
 h2 { font-size: 1.2rem; line-height: 1.5; font-weight: 650; margin: 0 0 .2rem; }
 .content, .changes { display: grid; gap: 1rem; padding-top: .25rem; }
+.content { overflow-y: auto; grid-auto-rows: max-content; }
+.heading, .q-card__actions { flex: none; }
 .content > * { min-width: 0; }
 .observed { justify-content: flex-start; padding: .85rem 1rem; border-radius: 10px; background: var(--fuse-accent-soft); }
 .basis { display: flex; align-items: flex-start; gap: .7rem; }

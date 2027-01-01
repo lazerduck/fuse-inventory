@@ -76,6 +76,15 @@
   .filters { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
   .filters button { justify-content: space-between; padding: .5rem; font-size: .81rem; }
 }
+@media (max-width: 760px) {
+  .toolbar:has(.refresh) { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .75rem; }
+  .toolbar:has(.refresh) .heading { gap: .55rem; }
+  .toolbar:has(.refresh) .heading .icon { width: 32px; height: 32px; border-radius: 9px; }
+  .toolbar:has(.refresh) .muted { font-size: .78rem; }
+  .toolbar:has(.refresh) .search, .toolbar:has(.refresh) .picker { grid-column: 1/-1; }
+  .toolbar .refresh { grid-column: 2; grid-row: 1; min-width: 38px; }
+  .toolbar .refresh span { display: none; }
+}
 @media (max-width: 450px) {
   .picker, .toolbar > .q-btn { flex: 1 1 100%; }
   .item { grid-template-columns: minmax(0,1fr) auto; }

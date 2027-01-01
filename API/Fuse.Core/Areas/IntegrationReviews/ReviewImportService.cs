@@ -13,7 +13,8 @@ namespace Fuse.Core.Areas.IntegrationReviews;
 
 public sealed record ObservedItem(string Kind, string Name, string Scope, string Coverage = "observed", string? NativeId = null);
 public sealed record ImportSelection(string Provider, Guid IntegrationId, ObservedItem Item, Guid? InstanceId = null,
-    DependencyInteraction Interaction = DependencyInteraction.DependsOn, bool RequireEvidence = false);
+    DependencyInteraction Interaction = DependencyInteraction.DependsOn, bool RequireEvidence = false,
+    Guid? FindingId = null, Guid? FindingRevision = null);
 public sealed record ImportPreview(ImportSelection Selection, DateTime ConnectionVersion, Guid? ExistingId, string Destination, bool LinkDependency,
     Guid DestinationId, string ResourceFingerprint, bool RecordOrigin, string? Application, Guid? ApplicationId, Guid? EnvironmentId, string? ConfirmationToken = null);
 public sealed record ImportReceipt(Guid InventoryId, bool Created, bool Linked);
@@ -106,15 +107,18 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
 
     // Keep the live signals on the server, including for the second check under
     // the inventory lock. A client-supplied name never authorises a change.
-    private async Task<(Result<ImportPreview> Preview, ClientActivity? Activity)> CheckAsync(ImportSelection selection, CancellationToken ct)
+    private async Task<(Result<ImportPreview> Preview, ClientActivity? Activity)> CheckAsync(ImportSelection selection, CancellationToken ct, bool automatic = false)
     {
         if (selection.Item is null || string.IsNullOrWhiteSpace(selection.Item.Name))
             return (Result<ImportPreview>.Failure("Select an observed item."), null);
         var before = await store.GetAsync(ct);
         var source = Source(before, selection);
         if (source is null) return (Result<ImportPreview>.Failure("Connection not found.", ErrorType.NotFound), null);
-        var visible = await DiscoverAsync(selection.Provider, selection.IntegrationId, ct);
-        var matches = visible.Where(i => i.Kind == selection.Item.Kind && i.Name == selection.Item.Name && i.Scope == selection.Item.Scope)
+        if (!DiscoveryQueue.Current(before, source, selection))
+            return (Result<ImportPreview>.Failure("This finding changed. Refresh the review queue.", ErrorType.Conflict), null);
+        var observation = await ObserveAsync(selection.Provider, selection.IntegrationId, ct);
+        if (automatic && observation.Coverage != "complete") return (MissingEvidence(), null);
+        var matches = observation.Items.Where(i => i.Kind == selection.Item.Kind && i.Name == selection.Item.Name && i.Scope == selection.Item.Scope)
             .Take(2).ToArray();
         if (matches.Length != 1 || selection.Item.NativeId is not null && matches[0].NativeId != selection.Item.NativeId)
             return (Result<ImportPreview>.Failure("The selected item is no longer visible. Inspect again.", ErrorType.Conflict), null);
@@ -139,6 +143,8 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
 
     private static Result<ImportPreview> Prepare(Snapshot s, ImportSelection selection, ReviewSource source, ClientActivity? activity = null)
     {
+        if (!DiscoveryQueue.Current(s, source, selection))
+            return Result<ImportPreview>.Failure("This finding changed. Refresh the review queue.", ErrorType.Conflict);
         var item = selection.Item;
         Models.Application? application = null;
         ApplicationInstance? instance = null;
@@ -226,7 +232,7 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
 
     // Azure Resource Manager addresses Service Bus queues case-insensitively
     // and encodes path separators as '~'. RabbitMQ names remain exact.
-    private static string NameKey(string provider, string name) =>
+    internal static string NameKey(string provider, string name) =>
         provider == "servicebus" ? name.Replace('/', '~').ToUpperInvariant() : name;
 
     private static Guid[] Existing(Snapshot s, ImportSelection selection, Guid target)
@@ -249,6 +255,15 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
         var selection = preview.Selection;
         var (observed, activity) = await CheckAsync(selection, ct);
         if (!observed.IsSuccess) return Result<ImportReceipt>.Failure(observed.Error!, observed.ErrorType!.Value);
+        return await CommitAsync(preview, observed.Value!, activity, allowed, null, ct);
+    }
+
+    private async Task<Result<ImportReceipt>> CommitAsync(ImportPreview preview, ImportPreview observed, ClientActivity? activity,
+        Func<Snapshot, ImportPreview, bool>? allowed, DiscoverySchedule? automation, CancellationToken ct)
+    {
+        var selection = preview.Selection;
+        var actor = user.UserName;
+        Guid? findingId = null;
         var result = Result<ImportReceipt>.Failure("Inventory or connection changed. Preview the import again.", ErrorType.Conflict);
         var recordedOrigin = false;
         await store.UpdateAsync(s =>
@@ -260,12 +275,17 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
             }
             var source = Source(s, selection);
             if (source is null || source.UpdatedAt != preview.ConnectionVersion) return s;
-            var current = Prepare(s, observed.Value!.Selection, source, activity).Value;
+            var current = Prepare(s, observed.Selection, source, activity).Value;
             if (current is null || current.Selection.Item.Coverage != preview.Selection.Item.Coverage ||
                 current.ResourceFingerprint != preview.ResourceFingerprint || current.Destination != preview.Destination ||
                 current.DestinationId != preview.DestinationId || current.Application != preview.Application || current.ApplicationId != preview.ApplicationId ||
                 current.EnvironmentId != preview.EnvironmentId ||
                 current.RecordOrigin && !preview.RecordOrigin || current.LinkDependency && !preview.LinkDependency || preview.ExistingId.HasValue && current.ExistingId != preview.ExistingId) return s;
+            if (automation is not null)
+            {
+                if (!current.LinkDependency || current.RecordOrigin || current.ExistingId is null) return s;
+                actor = s.SecurityContext.Users.Single(u => u.Id == automation.OwnerId).UserName;
+            }
             var item = selection.Item;
             var now = DateTime.UtcNow;
             var origin = Origin(s, selection) with { RecordedAt = now };
@@ -297,22 +317,27 @@ public sealed partial class ReviewImportService(IFuseStore store, IAuditService 
                     s = s with { Accounts = s.Accounts.Select(a => a.Id == id ? a with { ImportedFrom = origin, UpdatedAt = now } : a).ToArray() };
                 recordedOrigin = true;
             }
+            Guid? dependencyId = null;
             if (current.LinkDependency)
             {
                 var dep = new ApplicationInstanceDependency(Guid.NewGuid(), target, kind, null,
                     item.Kind == "queue" ? DependencyAuthKind.None : DependencyAuthKind.Account, item.Kind == "queue" ? null : id, null,
                     Interaction: selection.Interaction, ChannelId: item.Kind == "queue" ? id : null)
                     { DiscoveryConfirmedAt = selection.RequireEvidence ? now : null };
+                if (selection.RequireEvidence) dependencyId = dep.Id;
                 s = s with { Applications = s.Applications.Select(a => a.Instances.Any(i => i.Id == selection.InstanceId)
                     ? a with { UpdatedAt = now, Instances = a.Instances.Select(i => i.Id == selection.InstanceId
                         ? i with { Dependencies = [.. i.Dependencies, dep], UpdatedAt = now } : i).ToArray() } : a).ToArray() };
             }
             result = Result<ImportReceipt>.Success(new(id, current.ExistingId is null, current.LinkDependency));
-            return s;
+            return DiscoveryQueue.Accept(s, source, selection, id, dependencyId, now, automation is not null, out findingId);
         }, ct);
-        if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin))
-            await audit.LogAsync(AuditHelper.CreateLog(AuditAction.IntegrationReviewImported, AuditArea.IntegrationReview,
-                user.UserName, user.UserId, receipt.InventoryId, new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction, selection.RequireEvidence }), ct);
+        if (result.Value is { } receipt && (receipt.Created || receipt.Linked || recordedOrigin || findingId.HasValue))
+            await audit.LogAsync(AuditHelper.CreateLog(automation is null ? AuditAction.IntegrationReviewImported : AuditAction.DiscoveryLinkAutoAccepted,
+                AuditArea.IntegrationReview, actor, automation?.OwnerId ?? user.UserId, receipt.InventoryId,
+                new { selection.Provider, selection.IntegrationId, selection.Item, selection.InstanceId, selection.Interaction,
+                    selection.RequireEvidence, FindingId = findingId, ScheduleId = automation?.Id, ScheduleRevision = automation?.Revision,
+                    RequiredScans = automation?.AutoAcceptAfter, Run = automation?.RunId }), ct);
         return result;
     }
 }

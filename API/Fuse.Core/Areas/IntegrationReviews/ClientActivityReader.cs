@@ -56,11 +56,11 @@ public sealed class ClientActivityReader(IHttpClientFactory clients, Integration
         // hiding backend_type. Exclude known background workers without requiring
         // extra access to pg_stat_activity.
         await using var command = new NpgsqlCommand("""
-            SELECT usename, application_name
+            SELECT usename, COALESCE(application_name, '')
             FROM pg_catalog.pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
               AND (backend_type = 'client backend' OR backend_type IS NULL)
-              AND usename IS NOT NULL AND application_name <> 'Fuse read-only PostgreSQL inspection'
+              AND usename IS NOT NULL
             ORDER BY pid LIMIT 501
             """, connection);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -71,7 +71,10 @@ public sealed class ClientActivityReader(IHttpClientFactory clients, Integration
             var name = reader.GetString(1);
             // A name clipped to 63 bytes may end up three bytes shorter when
             // the next UTF-8 code point does not fit. Never match that prefix.
-            rows.Add(new(reader.GetString(0), Encoding.UTF8.GetByteCount(name) >= 60 ? "" : name));
+            // An unnamed or reserved client is still using the login. It can
+            // rule out exclusive use even though it cannot suggest an app.
+            var unknown = name == PostgreSqlConnectionSettings.InspectionName || Encoding.UTF8.GetByteCount(name) >= 60;
+            rows.Add(new(reader.GetString(0), unknown ? "" : name));
         }
         return new("visible", rows);
     }
@@ -104,7 +107,13 @@ public sealed class ClientActivityReader(IHttpClientFactory clients, Integration
         var signals = new List<ClientSignal>();
         foreach (var row in consumers.EnumerateArray().Take(Limit))
         {
-            if (!row.TryGetProperty("active", out var active) || active.ValueKind != JsonValueKind.True) continue;
+            if (!row.TryGetProperty("active", out var active) || active.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                // Unknown activity cannot establish that a queue has only one consumer.
+                limited = true;
+                continue;
+            }
+            if (active.ValueKind == JsonValueKind.False) continue;
             var queue = row.GetProperty("queue");
             if (Text(queue, "vhost") != vhost || Text(queue, "name").Length == 0) { limited = true; continue; }
             var connection = Text(row.GetProperty("channel_details"), "connection_name");

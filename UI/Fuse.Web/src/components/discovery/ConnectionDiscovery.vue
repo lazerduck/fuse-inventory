@@ -39,6 +39,11 @@
           <span v-else-if="report?.coverage === 'denied'">Access denied · Check the inspector’s read permissions</span>
           <span v-else>Unavailable · Check the connection and access</span>
           <span class="muted checked" v-if="report?.checkedAt">{{ report.checkedAt.toLocaleString() }}</span>
+          <q-btn v-if="schedule(source)?.canConfigure" dense flat no-caps color="primary" icon="event_repeat"
+            :label="schedule(source)?.schedule ? 'Edit schedule' : 'Set up discovery'"
+            :to="{ name: 'discovery', query: { tab: 'schedules', setup: source.id } }" :disable="!!progress">
+            <q-tooltip>Choose manual or recurring scans for this connection</q-tooltip>
+          </q-btn>
           <q-btn dense flat no-caps color="primary" icon="refresh" :aria-label="'Recheck ' + source.name"
             :disable="!!progress" @click="inspect(source)"><q-tooltip>Recheck connection</q-tooltip></q-btn>
         </div>
@@ -113,7 +118,7 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { DiscoveryMatch, type ReviewSource } from 'api/client'
+import { DiscoveryMatch, type DiscoveryConnection, type ReviewSource } from 'api/client'
 import { useFuseStore } from '../../stores/FuseStore'
 import { useConnectionDiscovery } from '../../composables/useConnectionDiscovery'
 import { useRelationships } from '../../composables/useRelationships'
@@ -123,6 +128,8 @@ import { providerNames } from '../integrations/reviewDisplay'
 import ApplicationLinks from './ApplicationLinks.vue'
 import ReviewImportDialog from '../integrations/ReviewImportDialog.vue'
 
+const props = defineProps<{ schedules: DiscoveryConnection[] }>()
+const schedule = (source: ReviewSource) => props.schedules.find(c => c.source?.id === source.id && c.source?.provider === source.provider)
 const store = useFuseStore()
 const { loading, failed, refresh, selected, sources, targets, results, rows, progress, cancelled, inspect, cancel } = useConnectionDiscovery()
 const { data } = useRelationships()

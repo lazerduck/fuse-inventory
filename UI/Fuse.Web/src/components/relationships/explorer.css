@@ -110,6 +110,13 @@ dd { color: var(--fuse-text); margin: 0; }
   border: 1px solid var(--fuse-panel-border); border-radius: 10px; padding: 10px 12px;
   width: 100%; min-width: 0; text-align: left; transition: border-color .15s, box-shadow .15s;
 }
+.branch:has(.decision-link) .neighbour { border-radius: 10px 10px 0 0; }
+.decision-link {
+  display: flex; align-items: center; gap: .35rem; font-size: .78rem; font-weight: 550;
+  border: 1px solid var(--fuse-panel-border); border-top: none; border-radius: 0 0 10px 10px;
+  color: var(--q-primary); background: var(--fuse-accent-soft); text-decoration: none; padding: .48rem .72rem;
+}
+.decision-link:hover { text-decoration: underline; }
 .neighbour:hover { border-color: var(--q-primary); box-shadow: var(--fuse-shadow-1); }
 .resource-icon {
   background: var(--fuse-panel-bg); color: var(--fuse-text-muted); display: grid; place-items: center;

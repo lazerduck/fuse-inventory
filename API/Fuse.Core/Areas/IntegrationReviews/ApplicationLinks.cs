@@ -5,7 +5,11 @@ namespace Fuse.Core.Areas.IntegrationReviews;
 public enum LinkDisposition { Suggested, Documented, CheckExisting }
 
 public sealed record ApplicationLink(ObservedItem Item, Guid InstanceId, string Application,
-    string Destination, LinkDisposition Disposition, int Observations);
+    string Destination, LinkDisposition Disposition, int Observations)
+{
+    // Computed afresh from the full signal set, never accepted from the wire or stored.
+    internal bool Exclusive { get; init; }
+}
 public sealed record ApplicationLinkReport(string Coverage, DateTimeOffset CheckedAt,
     int Unmatched, int Ambiguous, IReadOnlyList<ApplicationLink> Matches);
 
@@ -48,7 +52,10 @@ public static class ApplicationLinks
         var unmatched = 0;
         var ambiguous = 0;
         var matches = new List<ApplicationLink>();
-        foreach (var group in activity.Signals.GroupBy(s => (s.ItemName, Client: Key(s.Client))))
+        var pairs = activity.Signals.GroupBy(s => (s.ItemName, Client: Key(s.Client))).ToArray();
+        var itemsPerClient = pairs.ToLookup(g => g.Key.Client);
+        var clientsPerItem = pairs.ToLookup(g => g.Key.ItemName);
+        foreach (var group in pairs)
         {
             var items = visible[group.Key.ItemName].Take(2).ToArray();
             var owners = byName[group.Key.Client].Take(2).ToArray();
@@ -68,7 +75,11 @@ public static class ApplicationLinks
             var (app, instance) = owners[0];
             var candidate = items[0];
             var disposition = State(instance, candidate, source);
-            matches.Add(new(candidate.Item, instance.Id, app.Name, destination, disposition, group.Count()));
+            matches.Add(new(candidate.Item, instance.Id, app.Name, destination, disposition, group.Count())
+            {
+                Exclusive = activity.Coverage == "visible" && itemsPerClient[group.Key.Client].Count() == 1
+                    && clientsPerItem[group.Key.ItemName].Count() == 1
+            });
         }
         return new(activity.Coverage, DateTimeOffset.UtcNow, unmatched, ambiguous,
             matches.OrderBy(m => m.Application, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Item.Name, StringComparer.Ordinal).ToArray());
